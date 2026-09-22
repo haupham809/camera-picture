@@ -44,6 +44,7 @@ Máy ảnh là ổ lưu trữ; điện thoại là màn hình và bộ não.
 mobile/src/capture/     Hợp đồng capture — ranh giới quan trọng nhất
   types.ts              CaptureSource, CameraCapability, ImageHandle
   NativeCaptureSource.ts Spec Turbo Module (lớp vận chuyển, cố ý nghèo nàn)
+  createNativeCaptureSource.ts  Adapter: kiểm tra và mở gói payload native
   index.ts              Xử lý trường hợp Android chưa có tether
 mobile/src/color/       Áp LUT trên GPU
   haldLut.ts            Shader SkSL + factory runtime effect
@@ -225,6 +226,18 @@ mô phỏng được cả rớt kết nối và trường hợp không có previ
 luồng app phát triển và kiểm thử được trước khi tích hợp CascableCore. Xem
 [mobile/ios/CaptureSource/README.md](mobile/ios/CaptureSource/README.md).
 
+Tầng JavaScript của capture kiểm thử được ngay trên Windows, không cần máy ảnh:
+
+```bash
+cd preview && npx tsx capture-test.ts   # adapter native ↔ CaptureSource
+```
+
+Thứ hay hỏng ở ranh giới này không phải logic mà là **sự trôi dạt giữa Swift và
+TypeScript** — đổi tên trường, thêm loại sự kiện, số thành chuỗi. Loại lỗi đó
+không làm gãy build, không crash, và chỉ lộ ra khi có máy ảnh cắm vào. Vì
+`createNativeCaptureSource` nhận `Spec` và emitter qua tham số, toàn bộ phần đó
+kiểm thử được bằng đồ giả.
+
 ## Xem trước giao diện
 
 Máy phát triển là Windows nên không có iOS Simulator. `preview/` nạp **thẳng cùng
@@ -257,7 +270,7 @@ Hai điều cần biết để không hiểu nhầm bản xem trước:
 | Giao diện mobile | ✅ 7 màn hình, xem và bấm được trên trình duyệt |
 | API client | ✅ 37 kiểm thử tích hợp với backend thật |
 | Native module capture | ✅ Bridging + MockBackend; ⚠️ CascableCore là khung sườn |
-| Hợp đồng capture | Scaffold — **chưa tether được** |
+| Hợp đồng capture | ✅ Adapter JS ↔ native, 56 test; **chưa tether được với máy thật** |
 | Lược đồ Postgres | ✅ Đã chạy và test với Postgres thật |
 | Xác thực | **Chưa có** — userID đang hardcode |
 
