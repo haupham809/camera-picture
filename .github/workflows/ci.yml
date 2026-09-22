@@ -104,3 +104,15 @@ jobs:
       - name: tsc
         working-directory: mobile
         run: npx tsc --noEmit
+
+      - name: npm ci (preview)
+        working-directory: preview
+        run: npm ci
+
+      # Adapter capture chạy được không cần máy ảnh, không cần macOS, không cần
+      # license SDK — nên nó là chỗ DUY NHẤT bắt được trôi dạt giữa Swift và
+      # TypeScript trước khi có phần cứng. Đúng loại test phải chạy tự động: sai
+      # lệch tên trường không làm gãy build và không crash, chỉ lộ ra khi cắm máy.
+      - name: test adapter capture
+        working-directory: preview
+        run: npx tsx capture-test.ts
