@@ -171,7 +171,8 @@ Hai quyết định đáng chú ý:
 
 **File không đi qua Go API.** Client xin chỗ bằng `assets/upload-url`, upload thẳng lên
 nơi lưu trữ, rồi gọi `assets/confirm`. Cho một NEF 60MB chảy qua handler sẽ giữ goroutine
-và băng thông suốt thời gian upload.
+và băng thông suốt thời gian upload. Ngoại lệ duy nhất là thumb và preview của ảnh trên
+Drive trong album cho khách, xem [ADR 0002](docs/adr/0002-auth-and-storage.md).
 
 Khoá do **máy chủ** đặt (`<buổi>/<ảnh>/<tầng>`), để client không ghi đè được file của buổi
 khác. Riêng Google Drive là nơi người dùng tự mở ra xem, nên file được xếp vào thư mục
@@ -251,7 +252,9 @@ lượng ngay, file bị dọn sau khoảng một giờ.
 **Google Drive (`google_drive`)** — client tải thẳng lên Google qua phiên
 resumable, server không chạm vào bytes. Refresh token được **mã hoá AES-GCM và
 buộc vào ngữ cảnh** (userID + provider), nên bản mã bị chép sang dòng khác trong
-cơ sở dữ liệu là vô dụng.
+cơ sở dữ liệu là vô dụng. App tải ảnh thẳng từ Google thành file tạm ở phía native;
+bản xuất ghi vào `da-chinh` trên chính Drive đó, xuất lại thì đè lên file cũ. Người dùng
+gỡ quyền thì app, album và việc xuất đều nói là cần liên kết lại, không nói ảnh đã mất.
 
 ```bash
 docker compose up -d --wait   # minio + postgres
@@ -437,7 +440,7 @@ cd preview && npx tsx capture-test.ts
 | Đăng nhập Apple/Google, IAP | ⚠️ Server xong; app cần thư viện native |
 | Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |
 | Giữ đăng nhập | ⚠️ iOS: đã viết bằng Keychain, **chưa chạy trên máy thật**. Android: tắt app là phải đăng nhập lại |
-| Google Drive | ⚠️ Mới test với Google giả; ảnh trên Drive chưa hiển thị được trong app |
+| Google Drive | ⚠️ Xem, xuất, chọn ảnh và album đều chạy, nhưng mới test với Google giả; phần tải ảnh native **chưa chạy trên máy thật** |
 
 Đường đi của một tấm ảnh đã nối liền: máy ảnh → native module → adapter →
 `useTether` → lưới ảnh, và metadata → `images/batch`. Thứ chưa kiểm chứng được
