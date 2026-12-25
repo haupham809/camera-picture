@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"sync"
 	"time"
 )
 
@@ -60,6 +62,8 @@ var (
 	ErrNotLinked        = errors.New("chưa liên kết tài khoản lưu trữ")
 	ErrUnsupported      = errors.New("nhà cung cấp không hỗ trợ thao tác này")
 	ErrProviderNotFound = errors.New("không tìm thấy nhà cung cấp")
+	ErrObjectNotFound   = errors.New("không tìm thấy file ở nơi lưu trữ")
+	ErrKeyMismatch      = errors.New("file không thuộc về ảnh này")
 )
 
 // Target là chỉ dẫn để client tự upload.
@@ -97,11 +101,32 @@ func (u Usage) Remaining() int64 {
 	return 0
 }
 
+// UserPrefix là tiền tố chứa mọi object của một người dùng trên hạ tầng của ta.
+func UserPrefix(userID string) string { return "users/" + userID + "/" }
+
+// UploadSpec mô tả file sắp tải lên.
+type UploadSpec struct {
+	// Key do SERVER đặt: "<sessionId>/<imageId>/<tier><ext>".
+	Key  string
+	Size int64
+	// Name là tên cho con người đọc. Chỉ có ý nghĩa ở nơi người dùng tự mở ra xem,
+	// như Drive — ở đó mà file nào cũng tên "original.nef" thì vô dụng.
+	Name string
+}
+
 type Provider interface {
 	ID() ProviderID
 	Capabilities() []Capability
-	// Upload trả chỉ dẫn để client tự tải lên.
-	Upload(ctx context.Context, userID, key string, size int64) (Target, error)
+	// Upload trả chỉ dẫn để client tự tải lên. KHÔNG kiểm tra hạn mức: provider
+	// không biết upload này có thay thế một file cũ hay không, nên con số nó tính
+	// ra sẽ sai. Tầng gọi kiểm tra.
+	Upload(ctx context.Context, userID string, spec UploadSpec) (Target, error)
+	// Confirm hỏi thẳng nơi lưu trữ rằng storageKey có tồn tại, thuộc về userID và
+	// đúng là file đã cấp cho key hay không, rồi trả kích thước THẬT.
+	//
+	// Không ghi nhận dung lượng: việc đó phải nằm cùng giao dịch với bản ghi asset,
+	// nếu không thì mỗi lần client retry lại cộng thêm một lần.
+	Confirm(ctx context.Context, userID, key, storageKey string) (int64, error)
 	// Download trả chỉ dẫn để client tự tải về.
 	//
 	// Trả Target chứ không phải một chuỗi URL: S3 ký sẵn quyền vào URL nên không
@@ -155,16 +180,73 @@ type Option struct {
 	Warning string `json:"warning,omitempty"`
 }
 
+// Options luôn có `device` đứng đầu, kể cả khi chưa cấu hình nhà cung cấp nào: nó
+// không cần hạ tầng gì. Thứ tự cố định vì duyệt map của Go là ngẫu nhiên, và danh
+// sách nhảy chỗ mỗi lần mở màn hình khiến người dùng bấm nhầm.
 func (r *Registry) Options() []Option {
-	out := make([]Option, 0, len(r.providers))
-	for id, p := range r.providers {
+	out := []Option{{
+		Provider:     ProviderDevice,
+		Capabilities: []Capability{},
+		Warning:      warningFor(ProviderDevice),
+	}}
+	ids := make([]ProviderID, 0, len(r.providers))
+	for id := range r.providers {
+		if id != ProviderDevice {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		if a, b := optionRank(ids[i]), optionRank(ids[j]); a != b {
+			return a < b
+		}
+		return ids[i] < ids[j]
+	})
+	for _, id := range ids {
 		out = append(out, Option{
 			Provider:     id,
-			Capabilities: p.Capabilities(),
+			Capabilities: r.providers[id].Capabilities(),
 			Warning:      warningFor(id),
 		})
 	}
 	return out
+}
+
+func optionRank(id ProviderID) int {
+	switch id {
+	case ProviderManaged:
+		return 0
+	case ProviderGoogleDrive:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// MemSelection giữ lựa chọn nhà cung cấp trong bộ nhớ, cho chế độ chạy thử không
+// có cơ sở dữ liệu.
+type MemSelection struct {
+	mu sync.Mutex
+	m  map[string]ProviderID
+}
+
+func NewMemSelection() *MemSelection {
+	return &MemSelection{m: map[string]ProviderID{}}
+}
+
+func (s *MemSelection) Selected(userID string) (ProviderID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.m[userID]; ok {
+		return p, nil
+	}
+	return ProviderDevice, nil
+}
+
+func (s *MemSelection) Select(userID string, p ProviderID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[userID] = p
+	return nil
 }
 
 // warningFor trả cảnh báo cho các lựa chọn có rủi ro mất dữ liệu.

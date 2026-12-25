@@ -1,0 +1,409 @@
+package gallery
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/store"
+)
+
+// ImageSource là phần của store.Store mà bản trong bộ nhớ cần để biết buổi chụp có
+// những ảnh nào. Bản Postgres đọc thẳng bảng nên không cần.
+type ImageSource interface {
+	GetSession(ctx context.Context, sessionID string) (store.Session, error)
+	Changes(ctx context.Context, sessionID string, since int64, limit int) (protocol.ChangesResponse, error)
+}
+
+var _ ImageSource = store.Store(nil)
+
+type favKey struct{ image, viewer string }
+
+type memShare struct {
+	Share
+	favs     map[favKey]bool
+	comments []Comment
+	viewers  map[string]time.Time
+	hits     map[string]*memHits
+}
+
+type memHits struct {
+	start time.Time
+	count int
+}
+
+// MemRepo dùng cho dev không có Postgres và cho unit test.
+type MemRepo struct {
+	src    ImageSource
+	mu     sync.Mutex
+	shares map[string]*memShare
+}
+
+func NewMemRepo(src ImageSource) *MemRepo {
+	return &MemRepo{src: src, shares: map[string]*memShare{}}
+}
+
+func (m *MemRepo) ownsSession(ctx context.Context, ownerID, sessionID string) error {
+	sess, err := m.src.GetSession(ctx, sessionID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && sess.UserID != ownerID) {
+		return ErrNotFound
+	}
+	return err
+}
+
+func (m *MemRepo) CreateShare(ctx context.Context, s Share, maxActive int) error {
+	if err := m.ownsSession(ctx, s.OwnerID, s.SessionID); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, o := range m.shares {
+		if o.SessionID == s.SessionID && o.active(s.CreatedAt) {
+			n++
+		}
+	}
+	if n >= maxActive {
+		return ErrLimit
+	}
+	m.shares[s.ID] = &memShare{
+		Share: s, favs: map[favKey]bool{},
+		viewers: map[string]time.Time{}, hits: map[string]*memHits{},
+	}
+	return nil
+}
+
+func (m *MemRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string) ([]ShareSummary, error) {
+	if err := m.ownsSession(ctx, ownerID, sessionID); err != nil {
+		return nil, err
+	}
+	recs, err := m.records(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []ShareSummary{}
+	for _, s := range m.shares {
+		if s.SessionID != sessionID {
+			continue
+		}
+		sum := ShareSummary{Share: s.Share}
+		for _, r := range recs {
+			if r.visible(s.Share) {
+				sum.Photos++
+			}
+		}
+		fb := s.feedback(recs)
+		sum.Favourites, sum.Comments = len(fb.Favourites), len(fb.Comments)
+		out = append(out, sum)
+	}
+	slices.SortFunc(out, func(a, b ShareSummary) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(b.ID, a.ID))
+	})
+	return out, nil
+}
+
+func (m *MemRepo) RevokeShare(_ context.Context, ownerID, shareID string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.shares[shareID]
+	if !ok || s.OwnerID != ownerID {
+		return ErrNotFound
+	}
+	if s.RevokedAt == nil {
+		s.RevokedAt = &at
+	}
+	clear(s.viewers)
+	return nil
+}
+
+func (m *MemRepo) Feedback(ctx context.Context, ownerID, shareID string) (Feedback, error) {
+	m.mu.Lock()
+	s, ok := m.shares[shareID]
+	m.mu.Unlock()
+	if !ok || s.OwnerID != ownerID {
+		return Feedback{}, ErrNotFound
+	}
+	recs, err := m.records(ctx, s.SessionID)
+	if err != nil {
+		return Feedback{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return s.feedback(recs), nil
+}
+
+func (s *memShare) feedback(recs map[string]*memPhoto) Feedback {
+	counts := map[string]int{}
+	for k := range s.favs {
+		if r := recs[k.image]; r != nil && !r.image.Deleted {
+			counts[k.image]++
+		}
+	}
+	fb := Feedback{Favourites: []FavouriteCount{}, Comments: []Comment{}}
+	for id, n := range counts {
+		fb.Favourites = append(fb.Favourites, FavouriteCount{ImageID: id, Count: n})
+	}
+	slices.SortFunc(fb.Favourites, func(a, b FavouriteCount) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.ImageID, b.ImageID))
+	})
+	for _, c := range s.comments {
+		if r := recs[c.ImageID]; r != nil && !r.image.Deleted {
+			fb.Comments = append(fb.Comments, c)
+		}
+	}
+	return fb
+}
+
+func (m *MemRepo) ActiveShare(_ context.Context, tokenHash []byte, now time.Time) (Share, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.shares {
+		if slices.Equal(s.TokenHash, tokenHash) && s.active(now) {
+			return s.Share, nil
+		}
+	}
+	return Share{}, ErrNotFound
+}
+
+type memPhoto struct {
+	image protocol.ImageRecord
+	edit  protocol.EditRecord
+}
+
+func (m *MemRepo) records(ctx context.Context, sessionID string) (map[string]*memPhoto, error) {
+	out := map[string]*memPhoto{}
+	edits := map[string]protocol.EditRecord{}
+	var since int64
+	for {
+		resp, err := m.src.Changes(ctx, sessionID, since, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, img := range resp.Images {
+			out[img.ID] = &memPhoto{image: img}
+		}
+		for _, e := range resp.Edits {
+			edits[e.ImageID] = e
+		}
+		if !resp.HasMore || resp.Revision <= since {
+			break
+		}
+		since = resp.Revision
+	}
+	// Ghép sau cùng: chỉnh sửa có thể đến ở trang trước ảnh của nó.
+	for id, e := range edits {
+		if p := out[id]; p != nil {
+			p.edit = e
+		}
+	}
+	return out, nil
+}
+
+func (p *memPhoto) visible(s Share) bool {
+	if p.image.Deleted || p.edit.Rejected || p.edit.Rating < s.MinRating ||
+		(s.FlaggedOnly && !p.edit.Flagged) {
+		return false
+	}
+	v := p.photo()
+	return v.HasThumb || v.HasPreview
+}
+
+func (p *memPhoto) photo() Photo {
+	out := Photo{
+		ID: p.image.ID, Filename: p.image.Filename,
+		CapturedAt: p.image.CapturedAt.UTC().Truncate(time.Microsecond),
+	}
+	for _, t := range []protocol.AssetTier{protocol.TierThumb, protocol.TierPreview} {
+		a, ok := p.image.Assets[t]
+		if !ok || !viewableProvider(a.Provider) {
+			continue
+		}
+		if t == protocol.TierThumb {
+			out.HasThumb = true
+		} else {
+			out.HasPreview = true
+		}
+		if a.Width > 0 && a.Height > 0 {
+			out.Width, out.Height = a.Width, a.Height
+		}
+	}
+	return out
+}
+
+func (m *MemRepo) visiblePhotos(ctx context.Context, s Share, viewer []byte) ([]Photo, error) {
+	recs, err := m.records(ctx, s.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ms := m.shares[s.ID]
+	if ms == nil {
+		return nil, ErrNotFound
+	}
+	comments := map[string]int{}
+	for _, c := range ms.comments {
+		comments[c.ImageID]++
+	}
+	var out []Photo
+	for id, r := range recs {
+		if !r.visible(s) {
+			continue
+		}
+		p := r.photo()
+		p.Favourite = ms.favs[favKey{id, string(viewer)}]
+		p.Comments = comments[id]
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b Photo) int {
+		return cmp.Or(a.CapturedAt.Compare(b.CapturedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return out, nil
+}
+
+func (m *MemRepo) Photos(ctx context.Context, s Share, viewer []byte, q PhotoQuery) ([]Photo, error) {
+	all, err := m.visiblePhotos(ctx, s, viewer)
+	if err != nil {
+		return nil, err
+	}
+	out := []Photo{}
+	for _, p := range all {
+		if q.After != nil && cmp.Or(p.CapturedAt.Compare(q.After.CapturedAt), cmp.Compare(p.ID, q.After.ID)) <= 0 {
+			continue
+		}
+		if q.FavouritesOnly && !p.Favourite {
+			continue
+		}
+		if len(out) == q.Limit {
+			break
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func (m *MemRepo) CountPhotos(ctx context.Context, s Share, viewer []byte) (int, int, error) {
+	all, err := m.visiblePhotos(ctx, s, viewer)
+	favs := 0
+	for _, p := range all {
+		if p.Favourite {
+			favs++
+		}
+	}
+	return len(all), favs, err
+}
+
+func (m *MemRepo) Photo(ctx context.Context, s Share, imageID string) (Photo, error) {
+	all, err := m.visiblePhotos(ctx, s, nil)
+	if err != nil {
+		return Photo{}, err
+	}
+	for _, p := range all {
+		if p.ID == imageID {
+			return p, nil
+		}
+	}
+	return Photo{}, ErrNotFound
+}
+
+func (m *MemRepo) SetFavourite(_ context.Context, shareID, imageID string, viewer []byte, on bool, _ time.Time, max int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[shareID]
+	if s == nil {
+		return ErrNotFound
+	}
+	k := favKey{imageID, string(viewer)}
+	if !on {
+		delete(s.favs, k)
+		return nil
+	}
+	if !s.favs[k] && len(s.favs) >= max {
+		return ErrLimit
+	}
+	s.favs[k] = true
+	return nil
+}
+
+func (m *MemRepo) AddComment(_ context.Context, shareID string, c Comment, max int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[shareID]
+	if s == nil {
+		return ErrNotFound
+	}
+	if len(s.comments) >= max {
+		return ErrLimit
+	}
+	s.comments = append(s.comments, c)
+	return nil
+}
+
+func (m *MemRepo) Comments(_ context.Context, shareID, imageID string) ([]Comment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Comment{}
+	if s := m.shares[shareID]; s != nil {
+		for _, c := range s.comments {
+			if c.ImageID == imageID {
+				out = append(out, c)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *MemRepo) CreateViewerSession(_ context.Context, shareID string, tokenHash []byte, exp time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[shareID]
+	if s == nil {
+		return ErrNotFound
+	}
+	s.viewers[string(tokenHash)] = exp
+	return nil
+}
+
+func (m *MemRepo) ViewerSessionValid(_ context.Context, shareID string, tokenHash []byte, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[shareID]
+	if s == nil {
+		return false, nil
+	}
+	exp, ok := s.viewers[string(tokenHash)]
+	return ok && now.Before(exp), nil
+}
+
+func (m *MemRepo) Hit(_ context.Context, shareID, key string, now time.Time, window time.Duration) (int, time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[shareID]
+	if s == nil {
+		return 0, time.Time{}, ErrNotFound
+	}
+	h := s.hits[key]
+	if h == nil || !now.Before(h.start.Add(window)) {
+		h = &memHits{start: now}
+		s.hits[key] = h
+	}
+	h.count++
+	return h.count, h.start.Add(window), nil
+}
+
+func (m *MemRepo) ResetHits(_ context.Context, shareID, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.shares[shareID]; s != nil {
+		delete(s.hits, key)
+	}
+	return nil
+}
+
+var _ Repo = (*MemRepo)(nil)

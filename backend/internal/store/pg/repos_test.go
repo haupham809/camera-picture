@@ -250,47 +250,6 @@ func TestRefusesToStoreTokenWithoutCipher(t *testing.T) {
 	}
 }
 
-// TestUsageIsAtomic: hai upload hoàn tất cùng lúc phải cộng đủ cả hai. Đọc-rồi-
-// ghi từ Go sẽ làm mất một lần cộng, và mất mát đó tích luỹ một chiều cho tới khi
-// người dùng dùng được nhiều hơn mức đã mua.
-func TestUsageIsAtomic(t *testing.T) {
-	ctx := context.Background()
-	pool := newPool(t)
-	authRepo := pg.NewAuthRepo(pool, time.Now)
-	repo := pg.NewStorageRepo(pool, newCipher(t), time.Now)
-
-	u, _ := authRepo.CreateUser(ctx, "a@example.com", "A", true)
-
-	const n = 50
-	const each = 1024
-	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
-		go func() { errs <- repo.Add(ctx, u.ID, each) }()
-	}
-	for i := 0; i < n; i++ {
-		if err := <-errs; err != nil {
-			t.Fatalf("Add: %v", err)
-		}
-	}
-
-	used, err := repo.Used(ctx, u.ID)
-	if err != nil {
-		t.Fatalf("Used: %v", err)
-	}
-	if used != n*each {
-		t.Errorf("đã dùng = %d, muốn %d — mất %d byte do cộng không nguyên tử",
-			used, n*each, n*each-used)
-	}
-
-	// Trừ quá tay không được ra số âm.
-	if err := repo.Add(ctx, u.ID, -1_000_000); err != nil {
-		t.Fatalf("Add âm: %v", err)
-	}
-	if used, _ := repo.Used(ctx, u.ID); used != 0 {
-		t.Errorf("đã dùng = %d sau khi trừ quá tay, muốn 0", used)
-	}
-}
-
 func TestSelectionDefaultsToDevice(t *testing.T) {
 	ctx := context.Background()
 	pool := newPool(t)

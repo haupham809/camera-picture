@@ -110,6 +110,9 @@ func (r *Repo) LinkIdentity(_ context.Context, rec auth.IdentityRecord) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if old, ok := r.identities[identityKey(rec.Provider, rec.Subject)]; ok && old.UserID != rec.UserID {
+		return auth.ErrIdentityTaken
+	}
 	r.identities[identityKey(rec.Provider, rec.Subject)] = rec
 	return nil
 }

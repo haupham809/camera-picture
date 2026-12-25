@@ -241,10 +241,11 @@ func TestConfirmAssetBumpsRevision(t *testing.T) {
 	synced, _ := s.Changes(ctx, sid, 0, 500)
 
 	target := res.IDs["DSC_0000"]
-	err := s.ConfirmAsset(ctx, target, protocol.ConfirmAssetRequest{
+	err := s.ConfirmAsset(ctx, target, store.AssetCommit{
 		Tier:       protocol.TierOriginal,
 		StorageKey: "s3://bucket/orig/DSC_0000.NEF",
 		ByteSize:   55 * 1024 * 1024,
+		QuotaBytes: -1,
 	})
 	if err != nil {
 		t.Fatalf("ConfirmAsset: %v", err)
@@ -325,10 +326,11 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 		defer wg.Done()
 		for i := 0; i < rounds; i++ {
 			id := ids[i%len(ids)]
-			_ = s.ConfirmAsset(ctx, id, protocol.ConfirmAssetRequest{
+			_ = s.ConfirmAsset(ctx, id, store.AssetCommit{
 				Tier:       protocol.TierPreview,
 				StorageKey: fmt.Sprintf("s3://b/%d", i),
 				ByteSize:   int64(i),
+				QuotaBytes: -1,
 			})
 			_, _ = s.PutEdit(ctx, id, protocol.PutEditRequest{
 				Rating:    i % 6,

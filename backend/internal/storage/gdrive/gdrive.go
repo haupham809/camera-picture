@@ -46,6 +46,7 @@ const (
 var (
 	ErrNoRefreshToken = errors.New("chưa có refresh token — người dùng cần liên kết lại Drive")
 	ErrDriveAPI       = errors.New("lỗi từ Google Drive API")
+	ErrInvalidCode    = errors.New("mã uỷ quyền không hợp lệ hoặc đã dùng")
 )
 
 // TokenStore lưu refresh token đã mã hoá và thư mục gốc của từng người dùng.
@@ -155,6 +156,12 @@ func (s *Store) Link(ctx context.Context, userID, code string) error {
 
 	tok, err := s.oauthConfig().Exchange(ctx, code)
 	if err != nil {
+		// invalid_grant là mã sai, hết hạn hoặc dùng lại — lỗi phía người gọi, không
+		// phải máy chủ hỏng.
+		var re *oauth2.RetrieveError
+		if errors.As(err, &re) && re.ErrorCode == "invalid_grant" {
+			return ErrInvalidCode
+		}
 		return fmt.Errorf("đổi mã uỷ quyền: %w", err)
 	}
 	if tok.RefreshToken == "" {
@@ -228,7 +235,7 @@ func (s *Store) ensureFolder(ctx context.Context, userID, accessToken string) (s
 //
 // Chọn resumable thay vì tải một lần: buổi chụp thật hay mất mạng giữa chừng, và
 // bắt tải lại từ đầu một file 60MB qua mạng di động là không chấp nhận được.
-func (s *Store) Upload(ctx context.Context, userID, key string, size int64) (storage.Target, error) {
+func (s *Store) Upload(ctx context.Context, userID string, spec storage.UploadSpec) (storage.Target, error) {
 	token, err := s.accessToken(ctx, userID)
 	if err != nil {
 		return storage.Target{}, err
@@ -238,9 +245,17 @@ func (s *Store) Upload(ctx context.Context, userID, key string, size int64) (sto
 		return storage.Target{}, fmt.Errorf("%w: chưa có thư mục gốc", storage.ErrNotLinked)
 	}
 
+	name := spec.Name
+	if name == "" {
+		name = safeName(spec.Key)
+	}
 	meta, _ := json.Marshal(map[string]any{
-		"name":    safeName(key),
+		"name":    name,
 		"parents": []string{folderID},
+		// Khoá của ta đi theo file để Confirm chứng minh được fileId client gửi lên
+		// đúng là file đã cấp cho ảnh này. Tên file không dùng được: người dùng đổi
+		// tên trong Drive lúc nào cũng được.
+		"appProperties": map[string]string{keyProperty: spec.Key},
 	})
 
 	u := s.cfg.uploadURL() + "?uploadType=resumable"
@@ -250,8 +265,8 @@ func (s *Store) Upload(ctx context.Context, userID, key string, size int64) (sto
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
-	if size > 0 {
-		req.Header.Set("X-Upload-Content-Length", fmt.Sprint(size))
+	if spec.Size > 0 {
+		req.Header.Set("X-Upload-Content-Length", fmt.Sprint(spec.Size))
 	}
 
 	resp, err := s.http.Do(req)
@@ -261,7 +276,9 @@ func (s *Store) Upload(ctx context.Context, userID, key string, size int64) (sto
 	defer resp.Body.Close()
 
 	if resp.StatusCode/100 != 2 {
-		return storage.Target{}, apiError(resp)
+		// %v chứ không %w: 404 ở đây là thư mục gốc đã bị xoá khỏi Drive, không phải
+		// "không tìm thấy ảnh".
+		return storage.Target{}, fmt.Errorf("%w: tạo phiên tải lên: %v", ErrDriveAPI, apiError(resp))
 	}
 	sessionURI := resp.Header.Get("Location")
 	if sessionURI == "" {
@@ -274,9 +291,39 @@ func (s *Store) Upload(ctx context.Context, userID, key string, size int64) (sto
 		Method:   "PUT",
 		// Phiên resumable đã mang sẵn quyền trong URI, nên client KHÔNG cần
 		// Authorization — và không nên nhận access token nếu không bắt buộc.
-		Key:       key,
+		Key:       spec.Key,
 		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // Google giữ phiên một tuần
 	}, nil
+}
+
+// keyProperty là tên appProperty giữ khoá của ta. Drive giới hạn tên + giá trị ở
+// 124 byte; "<uuid>/<uuid>/<tier><ext>" vừa đủ, đừng đặt tên dài hơn.
+const keyProperty = "cameraKey"
+
+// Confirm xác minh storageKey — ở đây là fileId của Drive — bằng metadata.
+//
+// Gọi bằng token của chính người dùng, nên fileId của người khác trả 404.
+func (s *Store) Confirm(ctx context.Context, userID, key, storageKey string) (int64, error) {
+	token, err := s.accessToken(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	var out struct {
+		Size          string            `json:"size"`
+		Trashed       bool              `json:"trashed"`
+		AppProperties map[string]string `json:"appProperties"`
+	}
+	u := s.cfg.apiBase() + "/files/" + url.PathEscape(storageKey) + "?fields=size,trashed,appProperties"
+	if err := s.call(ctx, token, http.MethodGet, u, nil, &out); err != nil {
+		return 0, err
+	}
+	if out.AppProperties[keyProperty] != key {
+		return 0, storage.ErrKeyMismatch
+	}
+	if out.Trashed {
+		return 0, storage.ErrObjectNotFound
+	}
+	return parseInt64(out.Size), nil
 }
 
 // Download trả URL tải về kèm header Authorization.
@@ -374,6 +421,9 @@ func (s *Store) call(ctx context.Context, token, method, u string, body []byte, 
 }
 
 func apiError(resp *http.Response) error {
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: %w", ErrDriveAPI, storage.ErrObjectNotFound)
+	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	return fmt.Errorf("%w: %d %s", ErrDriveAPI, resp.StatusCode, strings.TrimSpace(string(b)))
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
@@ -40,6 +41,17 @@ func Run(t *testing.T, newStore Factory) {
 		{"UnknownSession", testUnknownSession},
 		{"EditsAndImagesShareRevisionSpace", testEditsAndImagesShareRevisionSpace},
 		{"EmptyClientIDRejected", testEmptyClientIDRejected},
+		{"ListSessionsPagination", testListSessionsPagination},
+		{"ListSessionsCountsLiveImages", testListSessionsCountsLiveImages},
+		{"EXIFAndCameraRoundTrip", testEXIFAndCameraRoundTrip},
+		{"DuplicateClientIDInOneBatch", testDuplicateClientIDInOneBatch},
+		{"UsageSurvivesRetries", testUsageSurvivesRetries},
+		{"UsageFollowsTierReplacement", testUsageFollowsTierReplacement},
+		{"QuotaHoldsUnderConcurrency", testQuotaHoldsUnderConcurrency},
+		{"QuotaRejectionKeepsOldAsset", testQuotaRejectionKeepsOldAsset},
+		{"OverQuotaUserCanShrink", testOverQuotaUserCanShrink},
+		{"DeleteFreesUsage", testDeleteFreesUsage},
+		{"PurgeNeverTouchesLiveObjects", testPurgeNeverTouchesLiveObjects},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,8 +305,10 @@ func testConfirmAssetBumpsRevision(t *testing.T, s store.Store) {
 	synced, _ := s.Changes(ctx, sid, 0, 500)
 
 	target := res.IDs["DSC_000000"]
-	err = s.ConfirmAsset(ctx, target, protocol.ConfirmAssetRequest{
+	err = s.ConfirmAsset(ctx, target, store.AssetCommit{
 		Tier:       protocol.TierOriginal,
+		Provider:   storage.ProviderManaged,
+		QuotaBytes: -1,
 		StorageKey: "s3://bucket/orig/DSC_0000.NEF",
 		ByteSize:   55 * 1024 * 1024,
 		Width:      8256,
@@ -312,7 +326,7 @@ func testConfirmAssetBumpsRevision(t *testing.T, s store.Store) {
 	if !ok {
 		t.Fatalf("asset original không có trong bản đồng bộ: %+v", after.Images[0].Assets)
 	}
-	if asset.StorageKey != "s3://bucket/orig/DSC_0000.NEF" || asset.Width != 8256 {
+	if asset.StorageKey != "s3://bucket/orig/DSC_0000.NEF" || asset.Width != 8256 || asset.Provider != "managed" {
 		t.Errorf("asset sai: %+v", asset)
 	}
 }

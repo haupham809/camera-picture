@@ -2,15 +2,22 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hauph/camera/backend/internal/auth"
+	"github.com/hauph/camera/backend/internal/culling"
+	"github.com/hauph/camera/backend/internal/export"
+	"github.com/hauph/camera/backend/internal/gallery"
+	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
@@ -26,9 +33,23 @@ type Server struct {
 	auth    *auth.Service
 	storage StorageDeps
 	log     *slog.Logger
+	presets preset.Repo
+
+	// Tính năng tuỳ cấu hình; nil thì route trả 501. Xem features.go.
+	export  *export.Handler
+	culling *culling.Handler
+	gallery *gallery.Handler
 }
 
 func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Server {
+	// Chưa cấu hình nơi lưu trữ nào thì `device` vẫn phải chọn được: nó không cần hạ
+	// tầng gì, và là mặc định của cả sản phẩm.
+	if sd.Registry == nil {
+		sd.Registry = storage.NewRegistry()
+	}
+	if sd.Selection == nil {
+		sd.Selection = storage.NewMemSelection()
+	}
 	return &Server{store: s, auth: a, storage: sd, log: log}
 }
 
@@ -46,19 +67,26 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/oidc", s.signInOIDC)
 	mux.HandleFunc("POST /v1/auth/signout", s.signOut)
 
+	mux.HandleFunc("GET /v1/auth/providers", s.authProviders)
+	mux.HandleFunc("POST /v1/auth/link", s.requireAuth(s.linkOIDC))
 	mux.HandleFunc("POST /v1/auth/signout-everywhere", s.requireAuth(s.signOutEverywhere))
 	mux.HandleFunc("GET /v1/me", s.requireAuth(s.me))
 
 	// Mọi route dữ liệu đều phải xác thực. Thiếu requireAuth ở một dòng là lộ dữ
 	// liệu người dùng — TestEveryProtectedRouteRequiresAuth kiểm tra từng route.
+	mux.HandleFunc("GET /v1/sessions", s.requireAuth(s.listSessions))
 	mux.HandleFunc("POST /v1/sessions", s.requireAuth(s.createSession))
 	mux.HandleFunc("POST /v1/sessions/{sessionID}/images/batch", s.requireAuth(s.batchImages))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
+	mux.HandleFunc("POST /v1/images/{imageID}/assets/upload-url", s.requireAuth(s.assetUploadURL))
 	mux.HandleFunc("POST /v1/images/{imageID}/assets/confirm", s.requireAuth(s.confirmAsset))
+	mux.HandleFunc("GET /v1/images/{imageID}/assets/{tier}/download-url", s.requireAuth(s.assetDownloadURL))
 	mux.HandleFunc("DELETE /v1/images/{imageID}", s.requireAuth(s.deleteImage))
 
 	s.storageRoutes(mux)
+	s.presetRoutes(mux)
+	s.featureRoutes(mux)
 
 	return mux
 }
@@ -96,6 +124,70 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusCreated, sess)
 }
 
+type listSessionsResponse struct {
+	Sessions []store.SessionSummary `json:"sessions"`
+	// NextBefore rỗng nghĩa là đã hết.
+	NextBefore string `json:"nextBefore"`
+}
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFrom(r.Context())
+	if !ok {
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
+		return
+	}
+	limit, err := parseInt64(r.URL.Query().Get("limit"), 0)
+	if err != nil || limit < 0 {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "limit phải là số nguyên không âm")
+		return
+	}
+	before, err := decodeCursor(r.URL.Query().Get("before"))
+	if err != nil {
+		s.failStore(w, err, "ListSessions")
+		return
+	}
+
+	n := store.ClampSessionLimit(int(min(limit, store.MaxSessionLimit)))
+	list, err := s.store.ListSessions(r.Context(), user.ID, n, before)
+	if err != nil {
+		s.failStore(w, err, "ListSessions")
+		return
+	}
+	resp := listSessionsResponse{Sessions: list}
+	// Trang đầy thì CÓ THỂ còn nữa. Trường hợp vừa khít tốn thêm một lượt gọi trả về
+	// rỗng, rẻ hơn bỏ sót.
+	if len(list) == n {
+		resp.NextBefore = encodeCursor(list[len(list)-1].Session)
+	}
+	respond(w, http.StatusOK, resp)
+}
+
+// Con trỏ là chuỗi mờ với client: gộp cả giờ lẫn id, và để đổi được cách phân trang
+// sau này mà không vỡ app đã cài.
+func encodeCursor(sess store.Session) string {
+	return base64.RawURLEncoding.EncodeToString(
+		[]byte(sess.StartedAt.UTC().Format(time.RFC3339Nano) + "|" + sess.ID))
+}
+
+func decodeCursor(raw string) (*store.SessionCursor, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, store.ErrInvalidCursor
+	}
+	at, id, ok := strings.Cut(string(b), "|")
+	if !ok || id == "" || strings.Contains(id, "\x00") {
+		return nil, store.ErrInvalidCursor
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return nil, store.ErrInvalidCursor
+	}
+	return &store.SessionCursor{StartedAt: t, ID: id}, nil
+}
+
 func (s *Server) batchImages(w http.ResponseWriter, r *http.Request) {
 	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
 		return
@@ -117,6 +209,16 @@ func (s *Server) batchImages(w http.ResponseWriter, r *http.Request) {
 			IDs: map[string]string{}, Revision: sess.Revision,
 		})
 		return
+	}
+
+	for i, img := range req.Images {
+		if strings.Contains(img.ClientID, "\x00") {
+			// Không gỡ hộ như các trường khác: clientId là khoá, sửa nó là tạo ra một
+			// ảnh mà client không nhận ra.
+			fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "clientId chứa ký tự NUL")
+			return
+		}
+		req.Images[i] = img.StripNUL()
 	}
 
 	res, err := s.store.BatchUpsertImages(r.Context(), r.PathValue("sessionID"), req.Images)
@@ -179,6 +281,9 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "rating phải trong khoảng 0..5")
 		return
 	}
+	if !s.checkPresetID(w, r, req.PresetID) {
+		return
+	}
 
 	rec, err := s.store.PutEdit(r.Context(), r.PathValue("imageID"), req)
 	if err != nil {
@@ -186,31 +291,6 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, rec)
-}
-
-func (s *Server) confirmAsset(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsImage(w, r, r.PathValue("imageID")) {
-		return
-	}
-
-	var req protocol.ConfirmAssetRequest
-	if !decode(w, r, &req) {
-		return
-	}
-	if !validTier(req.Tier) {
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "tier không hợp lệ")
-		return
-	}
-	if req.StorageKey == "" {
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "storageKey không được rỗng")
-		return
-	}
-
-	if err := s.store.ConfirmAsset(r.Context(), r.PathValue("imageID"), req); err != nil {
-		s.failStore(w, err, "ConfirmAsset")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
@@ -306,6 +386,8 @@ func (s *Server) failStore(w http.ResponseWriter, err error, op string) {
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 	case errors.Is(err, store.ErrConflict):
 		fail(w, http.StatusConflict, protocol.ErrCodeConflict, err.Error())
+	case errors.Is(err, store.ErrInvalidCursor):
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
 	default:
 		s.log.Error("lỗi store", "op", op, "err", err)
 		fail(w, http.StatusInternalServerError, protocol.ErrCodeInternal, "lỗi máy chủ")

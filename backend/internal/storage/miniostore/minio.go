@@ -7,11 +7,15 @@
 package miniostore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +26,7 @@ import (
 )
 
 const (
-	// uploadTTL ngắn: URL upload bị lộ ra log hay ảnh chụp màn hình vẫn là quyền
+	// uploadTTL phải ngắn hơn store.ObjectGCDelay. Giữ ngắn: URL upload bị lộ ra log hay ảnh chụp màn hình vẫn là quyền
 	// ghi vào không gian của người dùng. Đủ dài cho một file RAW 60MB qua mạng
 	// chậm, không dài hơn.
 	uploadTTL = 30 * time.Minute
@@ -36,14 +40,14 @@ var ErrUnsafeKey = errors.New("khoá đối tượng không hợp lệ")
 // QuotaFunc trả hạn mức hiện tại của người dùng. Thường là billing.Service.QuotaBytes.
 type QuotaFunc func(ctx context.Context, userID string) (int64, error)
 
-// UsageRepo theo dõi dung lượng đã dùng.
+// UsageRepo cho biết dung lượng đã dùng. Chỉ đọc: cộng trừ thuộc về store.Store, nơi
+// nó nằm cùng giao dịch với bản ghi asset.
 //
 // Cố ý KHÔNG tính bằng cách liệt kê toàn bộ object mỗi lần: một người dùng có
 // hàng chục nghìn file, và liệt kê chúng chỉ để trả lời "còn bao nhiêu chỗ" là
 // một truy vấn đắt chạy ở đường nóng.
 type UsageRepo interface {
 	Used(ctx context.Context, userID string) (int64, error)
-	Add(ctx context.Context, userID string, delta int64) error
 }
 
 type Store struct {
@@ -129,41 +133,28 @@ func objectKey(userID, key string) (string, error) {
 	if cleaned == "/" {
 		return "", fmt.Errorf("%w: khoá rỗng", ErrUnsafeKey)
 	}
-	return "users/" + userID + cleaned, nil
+	return storage.UserPrefix(userID) + cleaned[1:], nil
 }
 
 // Upload cấp URL presigned để client tự tải lên.
 //
-// CẢNH BÁO về giới hạn của presigned PUT: chữ ký KHÔNG ràng buộc kích thước.
-// Client khai 1MB rồi tải lên 10GB thì S3 vẫn nhận. Vì vậy kiểm tra hạn mức ở
-// đây chỉ là lớp phòng thủ THỨ NHẤT và mang tính tư vấn — nó chặn được người
-// dùng trung thực khỏi bắt đầu một upload sẽ thất bại, nhưng không chặn được kẻ
-// cố tình.
+// Presigned PUT thông thường KHÔNG ràng buộc kích thước: client khai 1MB rồi tải
+// lên 10GB thì S3 vẫn nhận. Nên Content-Length được đưa vào chữ ký — gửi số byte
+// khác với đã khai thì storage từ chối ngay. Hệ quả: client phải khai ĐÚNG kích
+// thước file, và không cần tự đặt header này (mọi HTTP client đều tự đặt).
 //
-// Lớp phòng thủ THẬT nằm ở Confirm: sau khi tải lên, server hỏi kích thước THẬT
-// từ storage và xoá đối tượng nếu vượt hạn mức. Xem Confirm.
-func (s *Store) Upload(ctx context.Context, userID, key string, size int64) (storage.Target, error) {
-	obj, err := objectKey(userID, key)
+// Đó là lớp thứ nhất. Con số ghi vào hạn mức vẫn lấy từ Confirm.
+func (s *Store) Upload(ctx context.Context, userID string, spec storage.UploadSpec) (storage.Target, error) {
+	obj, err := objectKey(userID, spec.Key)
 	if err != nil {
 		return storage.Target{}, err
 	}
-
-	if size > 0 {
-		limit, err := s.quota(ctx, userID)
-		if err != nil {
-			return storage.Target{}, fmt.Errorf("đọc hạn mức: %w", err)
-		}
-		used, err := s.usage.Used(ctx, userID)
-		if err != nil {
-			return storage.Target{}, fmt.Errorf("đọc dung lượng đã dùng: %w", err)
-		}
-		if used+size > limit {
-			return storage.Target{}, fmt.Errorf("%w: cần %d byte, còn %d",
-				storage.ErrQuotaExceeded, size, limit-used)
-		}
+	if spec.Size <= 0 {
+		return storage.Target{}, fmt.Errorf("kích thước upload phải dương, nhận %d", spec.Size)
 	}
 
-	u, err := s.client.PresignedPutObject(ctx, s.bucket, obj, uploadTTL)
+	u, err := s.client.PresignHeader(ctx, http.MethodPut, s.bucket, obj, uploadTTL, nil,
+		http.Header{"Content-Length": {strconv.FormatInt(spec.Size, 10)}})
 	if err != nil {
 		return storage.Target{}, fmt.Errorf("tạo URL upload: %w", err)
 	}
@@ -171,55 +162,38 @@ func (s *Store) Upload(ctx context.Context, userID, key string, size int64) (sto
 	return storage.Target{
 		Provider:  storage.ProviderManaged,
 		URL:       u.String(),
-		Method:    "PUT",
+		Method:    http.MethodPut,
 		Key:       obj,
 		ExpiresAt: time.Now().Add(uploadTTL),
 	}, nil
 }
 
-// Confirm xác nhận upload đã xong và ghi nhận kích thước THẬT.
+// Confirm trả kích thước THẬT của object đã tải lên.
 //
-// Đây là lớp cưỡng chế hạn mức thật sự, vì presigned PUT không ràng buộc được
-// kích thước. Nếu file vượt hạn mức, xoá luôn và báo lỗi — giữ lại nghĩa là hạn
-// mức chỉ là gợi ý.
-func (s *Store) Confirm(ctx context.Context, userID, objectKeyFull string) (int64, error) {
-	if !strings.HasPrefix(objectKeyFull, "users/"+userID+"/") {
-		return 0, fmt.Errorf("%w: khoá không thuộc về người dùng này", ErrUnsafeKey)
-	}
-
-	info, err := s.client.StatObject(ctx, s.bucket, objectKeyFull, minio.StatObjectOptions{})
-	if err != nil {
-		return 0, fmt.Errorf("đọc thông tin đối tượng: %w", err)
-	}
-
-	limit, err := s.quota(ctx, userID)
+// storageKey do client gửi, nên phải khớp CHÍNH XÁC khoá server tự dựng lại từ
+// userID và key. Chỉ kiểm tra tiền tố của người dùng là chưa đủ: họ sẽ gắn được
+// file của ảnh này vào ảnh khác, và xoá một ảnh làm hỏng ảnh kia.
+func (s *Store) Confirm(ctx context.Context, userID, key, storageKey string) (int64, error) {
+	obj, err := objectKey(userID, key)
 	if err != nil {
 		return 0, err
 	}
-	used, err := s.usage.Used(ctx, userID)
-	if err != nil {
-		return 0, err
+	if storageKey != obj {
+		return 0, storage.ErrKeyMismatch
 	}
 
-	if used+info.Size > limit {
-		// Xoá trước rồi mới báo lỗi: nếu xoá thất bại, người dùng vẫn bị từ chối
-		// và ta có rác cần dọn — thà vậy còn hơn cho qua một file vượt hạn mức.
-		if err := s.client.RemoveObject(ctx, s.bucket, objectKeyFull, minio.RemoveObjectOptions{}); err != nil {
-			return 0, fmt.Errorf("%w (và không xoá được đối tượng vượt hạn mức: %v)",
-				storage.ErrQuotaExceeded, err)
+	info, err := s.client.StatObject(ctx, s.bucket, obj, minio.StatObjectOptions{})
+	if err != nil {
+		if minio.ToErrorResponse(err).StatusCode == http.StatusNotFound {
+			return 0, storage.ErrObjectNotFound
 		}
-		return 0, fmt.Errorf("%w: file %d byte, chỉ còn %d byte",
-			storage.ErrQuotaExceeded, info.Size, limit-used)
-	}
-
-	if err := s.usage.Add(ctx, userID, info.Size); err != nil {
-		return 0, fmt.Errorf("cập nhật dung lượng đã dùng: %w", err)
+		return 0, fmt.Errorf("đọc thông tin đối tượng: %w", err)
 	}
 	return info.Size, nil
 }
 
 func (s *Store) Download(ctx context.Context, userID, key string) (storage.Target, error) {
-	obj, err := objectKey(userID, strings.TrimPrefix(key, "users/"+userID))
+	obj, err := objectKey(userID, strings.TrimPrefix(key, storage.UserPrefix(userID)))
 	if err != nil {
 		return storage.Target{}, err
 	}
@@ -237,24 +211,15 @@ func (s *Store) Download(ctx context.Context, userID, key string) (storage.Targe
 	}, nil
 }
 
+// Delete xoá object. Object không tồn tại vẫn là thành công — đó là hành vi của S3,
+// và lịch dọn dựa vào nó để chạy lại được.
 func (s *Store) Delete(ctx context.Context, userID, key string) error {
-	obj, err := objectKey(userID, strings.TrimPrefix(key, "users/"+userID))
+	obj, err := objectKey(userID, strings.TrimPrefix(key, storage.UserPrefix(userID)))
 	if err != nil {
 		return err
 	}
-
-	// Đọc kích thước TRƯỚC khi xoá để trừ vào dung lượng đã dùng. Xoá trước rồi
-	// mới hỏi thì không bao giờ biết được đã giải phóng bao nhiêu, và hạn mức sẽ
-	// trôi dần cho tới khi người dùng không upload được gì dù đã xoá hết ảnh.
-	info, statErr := s.client.StatObject(ctx, s.bucket, obj, minio.StatObjectOptions{})
-
 	if err := s.client.RemoveObject(ctx, s.bucket, obj, minio.RemoveObjectOptions{}); err != nil {
 		return fmt.Errorf("xoá đối tượng: %w", err)
-	}
-	if statErr == nil {
-		if err := s.usage.Add(ctx, userID, -info.Size); err != nil {
-			return fmt.Errorf("cập nhật dung lượng đã dùng: %w", err)
-		}
 	}
 	return nil
 }
@@ -277,3 +242,39 @@ func (s *Store) Usage(ctx context.Context, userID string) (storage.Usage, error)
 }
 
 var _ storage.Provider = (*Store)(nil)
+
+// Open và Put cho phép CHÍNH SERVER đọc ghi file: kết xuất bản giao khách và phân
+// tích ảnh. Client không bao giờ đi đường này — file của họ lên thẳng nơi lưu trữ.
+
+func (s *Store) Open(ctx context.Context, userID, storageKey string) (io.ReadCloser, error) {
+	obj, err := objectKey(userID, strings.TrimPrefix(storageKey, storage.UserPrefix(userID)))
+	if err != nil {
+		return nil, err
+	}
+	o, err := s.client.GetObject(ctx, s.bucket, obj, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("mở đối tượng: %w", err)
+	}
+	// GetObject chưa gọi mạng. Hỏi ngay ở đây, nếu không "file không tồn tại" chỉ lộ ra
+	// ở lần Read đầu tiên và trông giống một file JPEG hỏng.
+	if _, err := o.Stat(); err != nil {
+		_ = o.Close()
+		if minio.ToErrorResponse(err).StatusCode == http.StatusNotFound {
+			return nil, storage.ErrObjectNotFound
+		}
+		return nil, fmt.Errorf("mở đối tượng: %w", err)
+	}
+	return o, nil
+}
+
+func (s *Store) Put(ctx context.Context, userID, key, contentType string, data []byte) (string, error) {
+	obj, err := objectKey(userID, key)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.client.PutObject(ctx, s.bucket, obj, bytes.NewReader(data), int64(len(data)),
+		minio.PutObjectOptions{ContentType: contentType}); err != nil {
+		return "", fmt.Errorf("ghi đối tượng: %w", err)
+	}
+	return obj, nil
+}
