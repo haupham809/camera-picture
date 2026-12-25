@@ -55,6 +55,7 @@ mobile/src/screens/     Các màn hình (thuần trình bày, nhận dữ liệu
 mobile/src/api/         Client gọi backend
 mobile/src/state/       Hook nối API vào màn hình
 mobile/ios/CaptureSource/  Native module tầng capture (Swift)
+mobile/ios/SecureStore/    Giữ phiên đăng nhập trong Keychain (Swift)
 preview/                Xem giao diện trên trình duyệt (công cụ dev)
 backend/
   cmd/api/              HTTP server
@@ -105,6 +106,9 @@ idempotent**, vì phần lớn ảnh không bao giờ lên server.
 
 ```
 POST   /v1/sessions
+GET    /v1/sessions?q=                   tìm theo từng từ, không phân biệt dấu
+PATCH  /v1/sessions/{id}                 đổi tên buổi chụp và tên khách
+DELETE /v1/sessions/{id}                 xoá hẳn, kèm ảnh, chỉnh sửa và link
 POST   /v1/sessions/{id}/images/batch    đẩy metadata, idempotent theo clientId
 GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
 PUT    /v1/images/{id}/edit              chỉnh sửa không phá huỷ
@@ -143,6 +147,9 @@ GET  /g/{token}                            trang khách xem, không cần tài k
   sao hay cờ. Ngưỡng chưa hiệu chỉnh trên buổi chụp thật.
 - **Album cho khách** chỉ lưu hash của token; link sai, hết hạn và thu hồi trông giống
   hệt nhau. Cần `PUBLIC_BASE_URL`.
+- **Màu và chữ đóng dấu trong album** được dựng lúc khách xem, giữ trong RAM chứ không
+  ghi ra kho. Dựng hỏng thì báo lỗi; không bao giờ lùi về ảnh chưa đóng dấu. Font chữ
+  là Be Vietnam Pro, nhúng trong binary, giấy phép OFL.
 
 Cả ba cần MinIO; thiếu thì trả 501.
 
@@ -192,11 +199,11 @@ cơ sở dữ liệu là vô dụng.
 
 ```bash
 docker compose up -d --wait   # minio + postgres
-cd backend && go test ./...   # gồm cả test tích hợp
+cd backend && go test -count=1 ./...   # gồm cả test tích hợp
 ```
 
 **`ok` chưa chắc là đã test.** Không kết nối được Postgres hay MinIO thì test tích hợp
-tự bỏ qua. Kiểm tra bằng `go test -v ./... | grep SKIP`. Cổng 5433 đã bị chiếm:
+tự bỏ qua. Kiểm tra bằng `go test -count=1 -v ./... | grep SKIP`. Cổng 5433 đã bị chiếm:
 
 ```bash
 export CAMERA_PG_PORT=5434
@@ -301,7 +308,8 @@ Hai điều cần biết để không hiểu nhầm bản xem trước:
 | Luồng tether | ✅ Với máy ảnh giả; **chưa tether được với máy thật** |
 | Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
 | Đăng nhập Apple/Google, IAP | ⚠️ Server xong; app cần thư viện native |
-| Lưu token an toàn trên máy | ❌ Tắt app là phải đăng nhập lại |
+| Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |
+| Giữ đăng nhập | ⚠️ iOS: đã viết bằng Keychain, **chưa chạy trên máy thật**. Android: tắt app là phải đăng nhập lại |
 | Google Drive | ⚠️ Mới test với Google giả; ảnh trên Drive chưa hiển thị được trong app |
 
 Tầng capture chưa làm là chủ ý: 5 việc dưới đây phải xong trước, vì kết quả có thể
@@ -331,7 +339,7 @@ Go 1.23+ (đã kiểm thử với 1.26.7), Node 20+. Phía mobile cần
 cp .env.example .env
 openssl rand -base64 32     # dán vào STORAGE_SECRET_KEY
 docker compose up -d
-cd backend && go test ./...
+cd backend && go test -count=1 ./...
 ```
 
 Server đọc `.env` ở thư mục hiện tại hoặc thư mục cha. Biến môi trường đã đặt sẵn
