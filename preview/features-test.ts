@@ -24,7 +24,11 @@ import { afterCull, nextId, position, previousId } from '@app/features/cull/navi
 import * as S from '@app/features/cull/selection';
 import { flagLabels, rejectable } from '@app/features/cull/suggestions';
 import { isTransient, pollJobs, summarize } from '@app/features/export/jobs';
-import { coverageProblem, downloadHint, expiryText, passwordProblem, rankPicks, shareState, shareTraits } from '@app/features/share/status';
+import {
+  coverageProblem, DEFAULT_LOGO, downloadHint, expiryText, LOGO_OPACITIES, LOGO_POSITIONS, LOGO_SIZES,
+  logoCreateOptions, logoDataUrl, logoPlacementHint, logoProblem, passwordProblem, rankPicks, shareHasLogo, shareState,
+  shareTraits,
+} from '@app/features/share/status';
 
 let passed = 0;
 let failed = 0;
@@ -330,6 +334,31 @@ console.log('\nChia sẻ');
   check('nói trước ảnh khách tải về có đóng dấu hay không',
     downloadHint(true, ' Hậu ').includes('có chữ đóng dấu') &&
       downloadHint(true, '  ').includes('không có chữ đóng dấu') && !downloadHint(false, '').includes('tải'));
+  check('gợi ý tải ảnh nói có logo',
+    downloadHint(true, '', true).includes('có logo') && downloadHint(true, 'Hậu', true).includes('logo cùng chữ') &&
+      downloadHint(true, '').includes('không có chữ'));
+  eq('link có logo để hiện Pill', [
+    shareHasLogo({}),
+    shareHasLogo({ hasLogo: true }),
+    shareHasLogo({ watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85, sha256: 'x' } }),
+  ], [false, true, true]);
+  check('thiếu logo mà bật thì báo trước',
+    logoProblem(true, false) !== null && logoProblem(true, true) === null && logoProblem(false, false) === null);
+  eq('chỉ gửi watermarkLogo khi bật và có logo', [
+    logoCreateOptions(false, true, DEFAULT_LOGO),
+    logoCreateOptions(true, false, DEFAULT_LOGO),
+    logoCreateOptions(true, true, { position: 'top-left', scale: 0.4, opacity: 1 }),
+  ], [undefined, undefined, { position: 'top-left', scale: 0.4, opacity: 1 }]);
+  check('lựa chọn logo nằm trong giới hạn máy chủ và chứa mặc định',
+    LOGO_SIZES.every(o => o.value >= 0.08 && o.value <= 0.5) &&
+      LOGO_OPACITIES.every(o => o.value >= 0.1 && o.value <= 1) &&
+      LOGO_POSITIONS.length === 5 &&
+      LOGO_SIZES.some(o => o.value === DEFAULT_LOGO.scale) &&
+      LOGO_OPACITIES.some(o => o.value === DEFAULT_LOGO.opacity) &&
+      LOGO_POSITIONS.some(o => o.value === DEFAULT_LOGO.position));
+  check('logo góc dưới phải thì nói trước chồng chữ',
+    logoPlacementHint('bottom-right').includes('chồng') && !logoPlacementHint('top-left').includes('chồng'));
+  check('ảnh xem trước là data URL PNG', logoDataUrl('AAA') === 'data:image/png;base64,AAA');
   check('album trống hoặc thiếu ảnh thì báo trước',
     !!coverageProblem({ visible: 0, matching: 5 })?.includes('trống') && !!coverageProblem({ visible: 2, matching: 5 })?.includes('2/5'));
   check('đủ ảnh hoặc chưa có ảnh nào khớp thì im lặng',
@@ -381,6 +410,33 @@ console.log('\nLời gọi API');
   eq('hỏi một việc', last()!.slice(0, 2), ['GET', '/v1/jobs/j']);
   await api.analyzeSession('s');
   eq('phân tích', last()!.slice(0, 2), ['POST', '/v1/sessions/s/culling/analyze']);
+
+  await api.createShare('s', { watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85 } });
+  eq('tạo link gửi watermarkLogo', last()![2], { watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85 } });
+
+  const logoCalls: [string, string, unknown][] = [];
+  let failure: unknown = null;
+  const logoApi = createFeaturesApi((async (m: string, p: string, b?: unknown) => {
+    logoCalls.push([m, p, b]);
+    if (failure) throw failure;
+    return { width: 10, height: 5, byteSize: 40, sha256: 'sha', updatedAt: '2026-08-23T00:00:00Z', pngBase64: 'QUJD' };
+  }) as never);
+  failure = { status: 404 };
+  eq('chưa có logo trả null', await logoApi.getWatermarkLogo(), null);
+  failure = { status: 500, code: 'internal' };
+  let threw = false;
+  try {
+    await logoApi.getWatermarkLogo();
+  } catch {
+    threw = true;
+  }
+  check('lỗi khác 404 khi đọc logo thì ném ra', threw);
+  failure = null;
+  eq('gửi logo base64', (await logoApi.putWatermarkLogo('QUJD')).width, 10);
+  eq('đúng đường dẫn và body gửi logo', logoCalls.at(-1), ['PUT', '/v1/me/watermark-logo', { pngBase64: 'QUJD' }]);
+  eq('đọc logo', (await logoApi.getWatermarkLogo())?.sha256, 'sha');
+  await logoApi.deleteWatermarkLogo();
+  eq('xoá logo', logoCalls.at(-1)!.slice(0, 2), ['DELETE', '/v1/me/watermark-logo']);
 }
 
 check('NEUTRAL không bị sửa bởi bất kỳ thao tác nào', NEUTRAL.amount === 1 && NEUTRAL.exposure === 0);

@@ -65,19 +65,23 @@ export function ToggleRow({
   hint,
   value,
   onChange,
+  disabled,
 }: {
   label: string;
   hint?: string;
   value: boolean;
   onChange: (v: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <Pressable
       role="switch"
       aria-checked={value}
       aria-label={label}
+      aria-disabled={disabled}
+      disabled={disabled}
       onPress={() => onChange(!value)}
-      style={({ pressed }) => [s.toggle, pressed && s.pressed]}
+      style={({ pressed }) => [s.toggle, pressed && !disabled && s.pressed, disabled && s.disabled]}
     >
       <View style={s.toggleText}>
         <Text style={s.toggleLabel}>{label}</Text>

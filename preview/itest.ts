@@ -371,16 +371,71 @@ async function featureTests(c: ApiClient) {
   await expectError('chữ đóng dấu quá dài bị từ chối',
     () => api.createShare(session.ID, { watermark: 'x'.repeat(61) }), 'invalid_input');
 
+  // Logo studio: lưu theo tài khoản, chụp vào link lúc tạo.
+  console.log('\nLogo studio');
+  const RED_LOGO = 'iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAU0lEQVR4nOzPAQ2AMBDAQELQ8f5FIWYutqS7U9B+/8xzk/d0wG6G6wzXGa4zXGe4znCd4TrDdYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuWwEAAP//qe8BawBUhs0AAAAASUVORK5CYII=';
+  const DEMO_LOGO = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABQCAYAAACeXX40AAACmUlEQVR4nOzdMXLbOhSF4YiTJaTPDlOnSYqkUa0dutce7JE89HAkggQh4J4D8v/KJ1OPGf2+IDQS/f1boR+/f72XHov9uZ4vp5Ljsg4iNpTIiXLxBwgPNSyFOKQeID7UstTSbIDEh9pSTT0FSHxoZa6tYe0HgJoeGxtSDwCtTFtLbkKACPcAmX6INjbHBIQUAUKKACFFgJA6sQGBEhMQUgQIKQKEVLcBvv35pz4FVGC/CSkJ7ef/v03OBfVZBlhzuhGjN6sAWy6rhOjJ5hqw9TUd14yeLAKMioMI/UiXYGUQrZbk3H8TlwSfZBPw1fhefQGZhh6K74wQKRXb3H8nrL5IJuCWZWrrpNtyDLHqhQeY86KXhFf6HESoFRpgbnw1EaE3i7dhRq12huw4fYUFuDZlWkey9vxMQQ2rCYjjsQgwaolkKfYTEmAvy1sv57kn8gkYPZWYgl7kAeLYCBBSBAgpAoRU8wCXdpaqDcHS/5edcKzmATq+2I6/FEfFEgwpAoQUAUKKACElDzB6I8Iu10tIgL3sLHs5zz2x+FbcbSpFvPhO08/lXNS/dPIlGMcWFqD6I/HqrwRgntUEbBWhy3KHZ6EBKr4iqfgqKPKFT8DcCF8NMfc5iE9LsgRvuXXG1hC3HEN8ehZvw6yZC+oWD9d2/ZNtQtS3V2P6eZBOwDGCyElGeF5sblIeESHx+bF5H1B9bxho2EzAKf5OyHFYBjjFX0raN/sAU6I+QYO2ug0Q+2CzCcExESCkhuv5clKfBI7p1h4TEFIECCkChBQBQuoeIBsRRBubYwJC6itApiCiTFsbUg8ALTw29rQEEyFamWtr9hqQCFFbqqnkJoQIUctSS1mR8ZEtlMgZYsVTjigxVbpifgQAAP//vNT9RQaOiC4AAAAASUVORK5CYII=';
+  check('chưa có logo thì tài khoản chưa thấy logo', (await api.getWatermarkLogo()) === null);
+  await expectError('chưa có logo mà đòi đóng logo bị từ chối',
+    () => api.createShare(session.ID, { watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85 } }), 'invalid_input');
+  const redLogo = await api.putWatermarkLogo(RED_LOGO);
+  check('tải logo lên: máy chủ chuẩn hoá và trả kích thước',
+    redLogo.width === 80 && redLogo.height === 40 && redLogo.byteSize > 0 && redLogo.sha256.length === 64,
+    JSON.stringify({ w: redLogo.width, h: redLogo.height, size: redLogo.byteSize }));
+  const fetchedLogo = await api.getWatermarkLogo();
+  check('đọc lại đúng logo đã tải', fetchedLogo?.sha256 === redLogo.sha256 && fetchedLogo.pngBase64 === redLogo.pngBase64);
+  await expectError('tỉ lệ logo ngoài khoảng bị từ chối',
+    () => api.createShare(session.ID, { watermarkLogo: { position: 'center', scale: 0.9, opacity: 0.5 } }), 'invalid_input');
+  await expectError('vị trí logo lạ bị từ chối',
+    () => api.createShare(session.ID, { watermarkLogo: { position: 'bottom' as never, scale: 0.2, opacity: 0.5 } }), 'invalid_input');
+  const withLogo = await api.createShare(session.ID, {
+    graded: true, watermark: '© Studio Thử',
+    watermarkLogo: { position: 'bottom-left', scale: 0.4, opacity: 1 },
+  });
+  const boldRow = (await api.listShares(session.ID)).find(x => x.id === withLogo.id);
+  check('link có logo ghi rõ vị trí, cỡ và SHA trong danh sách',
+    boldRow?.hasLogo === true && boldRow.watermarkLogo?.position === 'bottom-left' &&
+      boldRow.watermarkLogo.scale === 0.4 && boldRow.watermarkLogo.opacity === 1 && boldRow.watermarkLogo.sha256 === redLogo.sha256,
+    JSON.stringify(boldRow));
+  const logoPhoto = await photo(withLogo.token, id(0));
+  check('album có logo trả ảnh đã đóng logo, khác bản không logo',
+    logoPhoto.status === 200 && !!jpegSize(logoPhoto.bytes) && !logoPhoto.bytes.equals(darker.bytes),
+    `HTTP ${logoPhoto.status}, ${logoPhoto.bytes.length} byte`);
+
+  // Đổi logo tài khoản: link cũ giữ logo đã chụp, link mới dùng logo mới.
+  const demoLogo = await api.putWatermarkLogo(DEMO_LOGO);
+  const newerLogo = await api.createShare(session.ID, {
+    graded: true, watermarkLogo: { position: 'top-right', scale: 0.3, opacity: 0.7 },
+  });
+  const [oldAgain, newPhoto] = [await photo(withLogo.token, id(0)), await photo(newerLogo.token, id(0))];
+  check('đổi logo không làm đổi ảnh của link cũ', oldAgain.status === 200 && oldAgain.bytes.equals(logoPhoto.bytes));
+  check('link mới dùng logo mới', newPhoto.status === 200 && !newPhoto.bytes.equals(logoPhoto.bytes) &&
+    demoLogo.sha256 !== redLogo.sha256);
+  const newerRow = (await api.listShares(session.ID)).find(x => x.id === newerLogo.id);
+  check('link mới ghi SHA logo mới', newerRow?.watermarkLogo?.sha256 === demoLogo.sha256 && newerRow.watermarkLogo.position === 'top-right');
+  await api.deleteWatermarkLogo();
+  check('xoá logo xong tài khoản không còn logo', (await api.getWatermarkLogo()) === null);
+  await expectError('xoá logo rồi tạo link đóng logo bị từ chối',
+    () => api.createShare(session.ID, { watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85 } }), 'invalid_input');
+  const afterDelete = await photo(withLogo.token, id(0));
+  check('xoá logo tài khoản không làm mất logo của link cũ', afterDelete.status === 200 && afterDelete.bytes.equals(logoPhoto.bytes));
+
   // Tải về: phải bật riêng từng link, và ZIP chứa đúng ảnh khách đang xem.
   const zipOf = (token: string, q = '') => fetch(`${BASE}/g/${token}/download${q}`, { headers: { Cookie: cookie } });
   check('link không bật tải ảnh thì bị từ chối', (await zipOf(share.token)).status === 403);
-  const takeaway = await api.createShare(session.ID, { graded: true, watermark: '© Studio Thử', allowDownload: true });
+  // Tái tải logo để link tải về có cả chữ lẫn logo.
+  await api.putWatermarkLogo(RED_LOGO);
+  const takeaway = await api.createShare(session.ID, {
+    graded: true, watermark: '© Studio Thử',
+    watermarkLogo: { position: 'bottom-left', scale: 0.4, opacity: 1 }, allowDownload: true,
+  });
   const zip = await zipOf(takeaway.token);
   const zipBytes = Buffer.from(await zip.arrayBuffer());
   const shown = await photo(takeaway.token, id(0));
-  check('ZIP chứa đúng ảnh đã chỉnh màu và đóng dấu',
+  check('ZIP chứa đúng ảnh đã chỉnh màu, đóng dấu và logo',
     zip.headers.get('content-type') === 'application/zip' && zipBytes.includes('PK\x05\x06', 0, 'latin1') &&
-      zipBytes.includes(shown.bytes) && !zipBytes.includes(original.bytes), `HTTP ${zip.status}, ${zipBytes.length} byte`);
+      zipBytes.includes(shown.bytes) && !zipBytes.includes(original.bytes) && !shown.bytes.equals(darker.bytes),
+    `HTTP ${zip.status}, ${zipBytes.length} byte`);
   const one = await fetch(`${BASE}/g/${takeaway.token}/photos/${id(0)}/download`);
   check('tải một ảnh ra đúng ảnh đang xem', Buffer.from(await one.arrayBuffer()).equals(shown.bytes) &&
     (one.headers.get('content-disposition') ?? '').startsWith('attachment'));
