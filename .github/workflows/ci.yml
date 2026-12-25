@@ -21,40 +21,6 @@ jobs:
     name: Backend (Go)
     runs-on: ubuntu-latest
 
-    # MinIO thật cho test tích hợp tầng lưu trữ. Mock sẽ chỉ khẳng định lại giả
-    # định của chính ta về hành vi presigned URL — và giả định đó chính là chỗ
-    # từng có lỗi (presigned PUT không ràng buộc kích thước).
-    services:
-      # Postgres thật cho test tầng lưu trữ. Bộ test tuân thủ storetest chạy
-      # trên CẢ bản in-memory lẫn bản pg — nếu chúng lệch nhau, production sai
-      # trong khi mọi test đều xanh.
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: camera
-          POSTGRES_PASSWORD: camera
-          POSTGRES_DB: camera
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd "pg_isready -U camera"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-
-      minio:
-        image: bitnami/minio:latest
-        env:
-          MINIO_ROOT_USER: testkey
-          MINIO_ROOT_PASSWORD: testsecret123
-        ports:
-          - 9100:9000
-        options: >-
-          --health-cmd "curl -f http://localhost:9000/minio/health/live"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-
     steps:
       - uses: actions/checkout@v4
 
@@ -62,6 +28,13 @@ jobs:
         with:
           go-version: '1.26'
           cache-dependency-path: backend/go.sum
+
+      # Postgres và MinIO thật, dựng bằng ĐÚNG docker-compose.yml mà máy dev dùng.
+      # Mock chỉ khẳng định lại giả định của chính ta, và giả định đó từng sai
+      # (presigned PUT không ràng buộc kích thước). Khai lại ở đây bằng `services`
+      # là có hai cấu hình để trôi lệch nhau — và nó đã trôi.
+      - name: Postgres và MinIO
+        run: docker compose up -d --wait
 
       - name: gofmt
         working-directory: backend
@@ -81,7 +54,38 @@ jobs:
       # request gọi đồng thời. Loại lỗi này gần như không tái hiện được thủ công.
       - name: go test
         working-directory: backend
-        run: go test -race ./...
+        run: |
+          # Ghi ra file thay vì nối ống: nối ống làm mất mã thoát của go test.
+          go test -race -v ./... > test.log 2>&1 || { cat test.log; exit 1; }
+          grep '^ok' test.log
+          # Test tích hợp tự bỏ qua khi thiếu Postgres/MinIO, và `go test` vẫn báo
+          # ok. Ở CI hai thứ đó phải có, nên một SKIP nghĩa là test đã không chạy.
+          if grep -q -- '--- SKIP' test.log; then
+            echo "Có test bị bỏ qua — thiếu Postgres hoặc MinIO?"
+            exit 1
+          fi
+
+      # ApiClient thật nói chuyện với server thật: chỗ duy nhất bắt được trôi dạt
+      # giữa kiểu Go và kiểu TypeScript, vì hai bên không có codegen.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: preview/package-lock.json
+
+      - name: test tích hợp client ↔ server
+        env:
+          API_ADDR: 127.0.0.1:8420
+          DATABASE_URL: postgres://camera:camera@127.0.0.1:5433/camera?sslmode=disable
+          MINIO_ENDPOINT: 127.0.0.1:9100
+          MINIO_ACCESS_KEY: devkey
+          MINIO_SECRET_KEY: devsecret123
+          PUBLIC_BASE_URL: http://127.0.0.1:8420
+        run: |
+          (cd backend && go build -o /tmp/camera-api ./cmd/api)
+          /tmp/camera-api > /tmp/api.log 2>&1 &
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8420/healthz
+          cd preview && npm ci && (npm run itest || { cat /tmp/api.log; exit 1; })
 
   mobile:
     name: Mobile (TypeScript)
@@ -91,7 +95,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
@@ -109,10 +113,14 @@ jobs:
         working-directory: preview
         run: npm ci
 
-      # Adapter capture chạy được không cần máy ảnh, không cần macOS, không cần
-      # license SDK — nên nó là chỗ DUY NHẤT bắt được trôi dạt giữa Swift và
-      # TypeScript trước khi có phần cứng. Đúng loại test phải chạy tự động: sai
-      # lệch tên trường không làm gãy build và không crash, chỉ lộ ra khi cắm máy.
-      - name: test adapter capture
+      # Adapter capture, luồng tether và tầng trạng thái chạy được không cần máy
+      # ảnh, macOS hay license SDK — nên đây là chỗ DUY NHẤT bắt được trôi dạt
+      # giữa Swift và TypeScript trước khi có phần cứng. Sai lệch tên trường không
+      # làm gãy build và không crash, chỉ lộ ra khi cắm máy.
+      - name: test
         working-directory: preview
-        run: npx tsx capture-test.ts
+        run: npm test
+
+      - name: tsc và build (preview)
+        working-directory: preview
+        run: npm run typecheck && npm run build
