@@ -14,6 +14,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/culling"
+	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/preset"
@@ -40,6 +41,9 @@ type Server struct {
 	export  *export.Handler
 	culling *culling.Handler
 	gallery *gallery.Handler
+
+	events       *events.Hub
+	eventTimings eventTimings
 }
 
 func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Server {
@@ -81,6 +85,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /v1/sessions/{sessionID}", s.requireAuth(s.deleteSession))
 	mux.HandleFunc("POST /v1/sessions/{sessionID}/images/batch", s.requireAuth(s.batchImages))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))
+	mux.HandleFunc("GET /v1/sessions/{sessionID}/events", s.requireAuth(s.sessionEvents))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
 	mux.HandleFunc("POST /v1/images/{imageID}/assets/upload-url", s.requireAuth(s.assetUploadURL))
 	mux.HandleFunc("POST /v1/cameras", s.requireAuth(s.registerCamera))
