@@ -546,6 +546,7 @@ function Shell({
               newShotsLook={newShotsLook}
               newShotsPresetMissing={!!newShotsLook && missing(newShotsLook.presetId)}
               onSetNewShotsLook={setNewShotsLook}
+              updates={sync.feed}
               tools={{
                 filter,
                 onFilterChange: setFilter,

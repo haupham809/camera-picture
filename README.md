@@ -172,6 +172,7 @@ PUT|DELETE /v1/sessions/{id}/look        đặt / tắt màu cho ảnh chụp ti
 POST   /v1/cameras                       ghi nhận thân máy, trả id bền do server cấp
 POST   /v1/sessions/{id}/images/batch    đẩy metadata, idempotent theo clientId
 GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
+GET    /v1/sessions/{id}/events          lời nhắc SSE khi buổi chụp đổi (chỉ chủ, token trong header)
 GET    /v1/sessions/{id}/xmp             ZIP sidecar XMP và CSV cho Lightroom, Capture One
 PUT    /v1/images/{id}/edit              chỉnh sửa không phá huỷ
 POST   /v1/images/{id}/assets/upload-url     xin chỗ tải lên, khoá do server đặt
@@ -188,6 +189,11 @@ Hai quyết định đáng chú ý:
   cho cả lô, phân trang sẽ bỏ sót: client lấy nửa nhóm, đặt con trỏ bằng revision
   đó, nửa còn lại vĩnh viễn không thoả `> since`. Ảnh biến mất mà không có lỗi nào.
   `TestDeltaSyncLosesNothing` ép buộc điều này.
+- **Luồng sự kiện chỉ mang lời nhắc, không mang dữ liệu.** Mọi server nối một kênh
+  LISTEN/NOTIFY của Postgres rồi phát lời nhắc revision/feedback/job cho app đang mở buổi
+  chụp; app nhận nhắc thì kéo qua `changes`. Lời nhắc được phép mất hay trùng nên app vẫn
+  hỏi định kỳ — giãn ra khi luồng đang mở, về 20 giây khi rớt — và quyền vẫn chỉ kiểm ở
+  các endpoint dữ liệu.
 
 **File không đi qua Go API.** Client xin chỗ bằng `assets/upload-url`, upload thẳng lên
 nơi lưu trữ, rồi gọi `assets/confirm`. Cho một NEF 60MB chảy qua handler sẽ giữ goroutine
@@ -218,8 +224,9 @@ GET  /g/{token}                            trang khách xem, không cần tài k
 ```
 
 - **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
-  Nguồn là JPEG tốt nhất server có: với RAW thường là preview, và kết quả ghi rõ
-  `sourceTier`. Công thức chỉnh màu: [docs/adjustments.md](docs/adjustments.md).
+  Nguồn là JPEG lớn nhất server có: với RAW thường là preview, hoặc JPEG máy ảnh nhúng
+  trong file RAW nếu bản gốc đã tải lên (NEF, NRW, ARW, DNG, CR2, CR3, RAF). Kết quả ghi
+  rõ `sourceTier`; `embedded` là JPEG nhúng đó, **không phải** ảnh tráng từ RAW. Công thức chỉnh màu: [docs/adjustments.md](docs/adjustments.md).
 - **Gợi ý chọn ảnh** là phân tích ảnh cổ điển, không phải AI, và không bao giờ tự sửa
   sao hay cờ. Ngưỡng chưa hiệu chỉnh trên buổi chụp thật.
 - **Album cho khách** chỉ lưu hash của token; link sai, hết hạn và thu hồi trông giống

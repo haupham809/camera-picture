@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/hauph/camera/backend/internal/events"
 )
 
 // PGRepo là bản Postgres của Repo.
@@ -260,24 +262,40 @@ func (r *PGRepo) Photo(ctx context.Context, s Share, imageID string) (Photo, err
 	return p, nil
 }
 
-// lockShare tuần tự hoá đếm-rồi-chèn trong một link.
-func lockShare(ctx context.Context, tx pgx.Tx, shareID string) error {
-	var one int
-	return pgErr(tx.QueryRow(ctx,
-		`SELECT 1 FROM gallery_shares WHERE id = $1 FOR NO KEY UPDATE`, shareID).Scan(&one), "khoá link")
+// lockShare tuần tự hoá đếm-rồi-chèn trong một link, và trả buổi chụp của link đó.
+func lockShare(ctx context.Context, tx pgx.Tx, shareID string) (sessionID string, err error) {
+	err = tx.QueryRow(ctx,
+		`SELECT session_id FROM gallery_shares WHERE id = $1 FOR NO KEY UPDATE`, shareID).Scan(&sessionID)
+	return sessionID, pgErr(err, "khoá link")
+}
+
+// notifyFeedback nhắc chủ album rằng khách vừa chọn ảnh hoặc góp ý.
+func notifyFeedback(ctx context.Context, tx pgx.Tx, sessionID, shareID string) error {
+	return events.Notify(ctx, tx, events.Event{
+		Kind: events.KindFeedback, SessionID: sessionID, ShareID: shareID,
+	})
 }
 
 func (r *PGRepo) SetFavourite(ctx context.Context, shareID, imageID string, viewer []byte, on bool, at time.Time, max int) error {
 	if !on {
-		if _, err := r.pool.Exec(ctx, `
-			DELETE FROM gallery_favourites WHERE share_id = $1 AND image_id = $2 AND viewer = $3`,
-			shareID, imageID, viewer); err != nil {
-			return fmt.Errorf("bỏ yêu thích: %w", err)
-		}
-		return nil
+		return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+			var sessionID string
+			err := tx.QueryRow(ctx, `
+				DELETE FROM gallery_favourites f USING gallery_shares s
+				WHERE f.share_id = $1 AND f.image_id = $2 AND f.viewer = $3 AND s.id = f.share_id
+				RETURNING s.session_id`, shareID, imageID, viewer).Scan(&sessionID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("bỏ yêu thích: %w", err)
+			}
+			return notifyFeedback(ctx, tx, sessionID, shareID)
+		})
 	}
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockShare(ctx, tx, shareID); err != nil {
+		sessionID, err := lockShare(ctx, tx, shareID)
+		if err != nil {
 			return err
 		}
 		var n int
@@ -298,13 +316,14 @@ func (r *PGRepo) SetFavourite(ctx context.Context, shareID, imageID string, view
 			VALUES ($1, $2, $3, $4)`, shareID, imageID, viewer, at); err != nil {
 			return fmt.Errorf("lưu yêu thích: %w", err)
 		}
-		return nil
+		return notifyFeedback(ctx, tx, sessionID, shareID)
 	})
 }
 
 func (r *PGRepo) AddComment(ctx context.Context, shareID string, c Comment, max int) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockShare(ctx, tx, shareID); err != nil {
+		sessionID, err := lockShare(ctx, tx, shareID)
+		if err != nil {
 			return err
 		}
 		var n int
@@ -321,7 +340,7 @@ func (r *PGRepo) AddComment(ctx context.Context, shareID string, c Comment, max 
 			c.ID, shareID, c.ImageID, c.Author, c.Text, c.CreatedAt); err != nil {
 			return fmt.Errorf("lưu nhận xét: %w", err)
 		}
-		return nil
+		return notifyFeedback(ctx, tx, sessionID, shareID)
 	})
 }
 

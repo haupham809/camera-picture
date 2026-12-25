@@ -65,7 +65,7 @@ function fakeServer(): FeatureRequest {
       polls.set(id, n);
       const i = Number(id.split('-')[1]);
       const status = n < i ? 'queued' : n < i + 2 ? 'running' : i === 3 ? 'failed' : 'done';
-      return { id, kind: 'export', status, imageId: `img-${i}`, error: status === 'failed' ? 'chưa hỗ trợ xuất từ file RAW' : undefined };
+      return { id, kind: 'export', status, imageId: `img-${i}`, error: status === 'failed' ? 'file NEF này không có ảnh JPEG nhúng dùng được' : undefined };
     }
     if (path.endsWith('/feedback')) {
       return {

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
 import { ApiError, toApiError, type ApiClient } from '../api/client';
 import type { AuthProviders, StorageProvider } from '../account/types';
 import type { Observable } from './observable';
 import { createFeaturesApi } from '../features/api';
 import { BatchEditor } from './batchEditor';
 import { CullingWatcher } from './cullingReport';
+import { EventFeed, pollDelayMs, type FeedState } from './eventFeed';
 import { ExportTracker } from './exportTracker';
 import { probeFeatures, type FeaturesOff } from './features';
 import { ORIGINAL_PRESET, PresetStore, type PresetsState } from './presets';
@@ -135,8 +137,7 @@ const IDLE_SYNC: SessionSyncState = {
   sessionLook: null,
 };
 
-/** Nhịp kéo thay đổi từ máy khác. Lượt kéo rỗng chỉ tốn vài trăm byte. */
-const POLL_MS = 20_000;
+const IDLE_FEED: FeedState = { status: 'idle' };
 
 /** Đồng bộ delta cho buổi chụp đang mở. */
 export function useSessionSync(client: ApiClient | null, sessionId: string | null) {
@@ -155,13 +156,43 @@ export function useSessionSync(client: ApiClient | null, sessionId: string | nul
   }, [client, sessionId, opened]);
 
   const state = useObservable(session, IDLE_SYNC);
+  const feed = useMemo(
+    () =>
+      client && session
+        ? new EventFeed({
+            endpoint: () => client.sessionEvents(session.sessionId),
+            onHint: () => void session.sync(),
+          })
+        : null,
+    [client, session],
+  );
+  const feedState = useObservable(feed, IDLE_FEED);
 
   useEffect(() => {
     if (!session) return;
     void session.sync();
-    const timer = setInterval(() => void session.sync(), POLL_MS);
-    return () => clearInterval(timer);
   }, [session]);
+
+  // Luồng lời nhắc chỉ sống trong lúc màn hình buổi chụp mở, và nhường pin/mạng
+  // khi app vào nền; quay lại thì nối ngay và kéo bù.
+  useEffect(() => {
+    if (!feed) return;
+    if (AppState.currentState && AppState.currentState !== 'active') feed.setForeground(false);
+    const sub = AppState.addEventListener('change', next => feed.setForeground(next === 'active'));
+    feed.start();
+    return () => {
+      sub?.remove();
+      feed.stop();
+    };
+  }, [feed]);
+
+  // Có luồng trực tiếp thì nhịp kéo giãn ra; rớt luồng là quay lại 20 giây ngay.
+  const pollMs = pollDelayMs(feedState.status);
+  useEffect(() => {
+    if (!session) return;
+    const timer = setInterval(() => void session.sync(), pollMs);
+    return () => clearInterval(timer);
+  }, [session, pollMs]);
 
   const sync = useCallback(async () => session?.sync(), [session]);
   const putEdit = useCallback(
@@ -169,7 +200,7 @@ export function useSessionSync(client: ApiClient | null, sessionId: string | nul
     [session],
   );
 
-  return { ...state, sync, putEdit, session };
+  return { ...state, sync, putEdit, session, feed: feedState.status };
 }
 
 const IDLE_LIST: SessionListState = {

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/store"
@@ -254,12 +255,18 @@ func allocRevisions(ctx context.Context, tx pgx.Tx, sessionID string, n int) (in
 	var last int64
 	err := tx.QueryRow(ctx, `
 		UPDATE sessions SET revision = revision + $2, updated_at = now()
-		WHERE id = $1 RETURNING revision`, sessionID, n).Scan(&last)
+		WHERE id = $1 RETURNING id::text, revision`, sessionID, n).Scan(&sessionID, &last)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, store.ErrNotFound
 	}
 	if err != nil {
 		return 0, fmt.Errorf("cấp revision: %w", err)
+	}
+	// Mọi thay đổi mà /changes thấy được đều đi qua đây, nên nhắc ở đây là đủ.
+	if err := events.Notify(ctx, tx, events.Event{
+		Kind: events.KindRevision, SessionID: sessionID, Revision: last,
+	}); err != nil {
+		return 0, err
 	}
 	return last, nil
 }

@@ -73,7 +73,7 @@ export function ExportPanel({
    *  loại, nên con số này cũng phải bỏ. */
   countFor?: (f: { minRating: number; flaggedOnly: boolean }) => number;
   jobs: TrackedJob[] | null;
-  /** Từ `exportSession`: số ảnh bị bỏ qua vì chưa có bản JPEG trên máy chủ. */
+  /** Từ `exportSession`: số ảnh bị bỏ qua vì máy chủ chưa có file nào dựng được. */
   skipped?: number;
   /** Kết cục của `pollJobs`; null khi còn đang theo dõi. */
   outcome?: PollOutcome | null;
@@ -139,8 +139,8 @@ export function ExportPanel({
           </Field>
           <WatermarkField value={watermark} onChange={setWatermark} />
           <Notice tone="info">
-            Ảnh được xuất từ bản JPEG đã tải lên máy chủ. File RAW chưa xử lý được ở đây, nên ảnh chỉ có RAW
-            sẽ không xuất được.
+            Ảnh được xuất từ bản JPEG lớn nhất trên máy chủ. Nếu file RAW đã được tải lên, đó có thể là ảnh
+            JPEG máy ảnh lưu sẵn bên trong. Máy chủ không tráng file RAW.
           </Notice>
           {start.error ? <ErrorText>{start.error}</ErrorText> : null}
           <Button
@@ -156,7 +156,7 @@ export function ExportPanel({
       {scope === 'session' && sidecars ? <SidecarCard {...sidecars} /> : null}
 
       {skipped > 0 ? (
-        <Notice>{`${skipped} ảnh không được xuất vì chưa có bản JPEG trên máy chủ.`}</Notice>
+        <Notice>{`${skipped} ảnh không được xuất vì máy chủ chưa có file nào dùng được.`}</Notice>
       ) : null}
 
       {jobs && jobs.length > 0 ? (

@@ -40,7 +40,13 @@ type Store struct {
 	edits    map[string]*protocol.EditRecord
 	// gc là hàng đợi object chờ xoá, đối ứng của bảng storage_gc.
 	gc map[gcKey]gcEntry
+
+	onRevision func(sessionID string, revision int64)
 }
+
+// OnRevision đăng ký hàm nhận mỗi revision mới, đối ứng của NOTIFY ở bản Postgres. Gọi
+// trước khi dùng store. fn chạy khi store đang giữ khoá nên không được chặn.
+func (s *Store) OnRevision(fn func(sessionID string, revision int64)) { s.onRevision = fn }
 
 type gcKey struct {
 	provider storage.ProviderID
@@ -146,6 +152,9 @@ func cloneEdit(rec protocol.EditRecord) protocol.EditRecord {
 // bản ghi cùng revision, phân trang sẽ bỏ sót. Xem hợp đồng của Store.Changes.
 func (s *Store) nextRevision(sess *store.Session) int64 {
 	sess.Revision++
+	if s.onRevision != nil {
+		s.onRevision(sess.ID, sess.Revision)
+	}
 	return sess.Revision
 }
 

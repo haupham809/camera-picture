@@ -23,6 +23,14 @@ type Renderer struct {
 
 // Render dựng ảnh từ file tại key với các chỉnh sửa trong p.
 func (r Renderer) Render(ctx context.Context, userID, key string, p Payload) (Rendered, error) {
+	return r.render(ctx, userID, p, func() ([]byte, int, error) {
+		src, err := r.read(ctx, userID, key)
+		return src, 0, err
+	})
+}
+
+// render tách riêng cách lấy file nguồn: read trả JPEG và hướng ảnh dự phòng.
+func (r Renderer) render(ctx context.Context, userID string, p Payload, read func() ([]byte, int, error)) (Rendered, error) {
 	opt := RenderOptions{
 		Adjust:    adjust.FromOverrides(p.Overrides),
 		LongEdge:  p.LongEdge,
@@ -47,14 +55,24 @@ func (r Renderer) Render(ctx context.Context, userID, key string, p Payload) (Re
 		}
 	}
 
-	src, err := r.read(ctx, userID, key)
+	src, orientation, err := read()
 	if err != nil {
 		return Rendered{}, err
 	}
+	opt.Orientation = orientation
 	return Render(ctx, src, opt, r.Limits)
 }
 
 func (r Renderer) read(ctx context.Context, userID, key string) ([]byte, error) {
+	rc, err := r.open(ctx, userID, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return r.readAll(rc)
+}
+
+func (r Renderer) open(ctx context.Context, userID, key string) (io.ReadCloser, error) {
 	rc, err := r.Objects.Open(ctx, userID, key)
 	if errors.Is(err, ErrNotFound) {
 		return nil, Permanent("không tìm thấy file nguồn trên máy chủ", err)
@@ -62,8 +80,11 @@ func (r Renderer) read(ctx context.Context, userID, key string) ([]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("mở file nguồn: %w", err)
 	}
-	defer rc.Close()
-	// Đọc dư một byte để Render nhận ra file vượt giới hạn thay vì xử lý bản bị cắt.
+	return rc, nil
+}
+
+func (r Renderer) readAll(rc io.Reader) ([]byte, error) {
+	// Đọc dư một byte để nhận ra file vượt giới hạn thay vì xử lý bản bị cắt.
 	data, err := io.ReadAll(io.LimitReader(rc, r.Limits.MaxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("đọc file nguồn: %w", err)

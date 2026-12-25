@@ -15,6 +15,7 @@
  */
 
 import { ApiClient, pullAllChanges, toApiError, type ImageInput } from '@app/api/client';
+import type { XhrLike } from '@app/api/eventStream';
 import { NEUTRAL } from '@app/color/adjust';
 import { createFeaturesApi } from '@app/features/api';
 import { pollJobs } from '@app/features/export/jobs';
@@ -22,8 +23,11 @@ import { CullingWatcher } from '@app/state/cullingReport';
 import { probeFeatures } from '@app/state/features';
 import { effectiveLook, photoLookPatch, toSessionLook } from '@app/state/look';
 import { PresetStore } from '@app/state/presets';
+import { EventFeed, type HintKind } from '@app/state/eventFeed';
 import { SessionSync } from '@app/state/sessionSync';
 import { readFileSync } from 'node:fs';
+import * as http from 'node:http';
+import * as https from 'node:https';
 
 const BASE = process.env.API_BASE ?? 'http://127.0.0.1:8420';
 
@@ -96,6 +100,104 @@ function jpegSize(b: Buffer): { width: number; height: number } | null {
     i += 2 + b.readUInt16BE(i + 2);
   }
   return null;
+}
+
+/**
+ * XMLHttpRequest tối thiểu trên node:http để openEventStream chạy với server thật
+ * trong Node: giao responseText từng phần ở readyState 3 như XHR của React Native.
+ */
+function nodeXhr(): XhrLike {
+  let req: http.ClientRequest | null = null;
+  let res: http.IncomingMessage | null = null;
+  let url: URL | null = null;
+  let method = 'GET';
+  const headers: Record<string, string> = {};
+  let text = '';
+  const x = {
+    readyState: 0,
+    status: 0,
+    get responseText() {
+      return text;
+    },
+    onreadystatechange: null as (() => void) | null,
+    onprogress: null as (() => void) | null,
+    open(m: string, u: string) {
+      method = m;
+      url = new URL(u);
+      x.readyState = 1;
+    },
+    setRequestHeader(k: string, v: string) {
+      headers[k] = v;
+    },
+    send() {
+      if (!url) throw new Error('chưa open');
+      const mod = url.protocol === 'https:' ? https : http;
+      req = mod.request(url, { method, headers }, r => {
+        res = r;
+        x.status = r.statusCode ?? 0;
+        x.readyState = 2;
+        x.onreadystatechange?.();
+        r.setEncoding('utf8');
+        r.on('data', (chunk: string) => {
+          text += chunk;
+          x.readyState = 3;
+          x.onreadystatechange?.();
+          x.onprogress?.();
+        });
+        r.on('end', () => {
+          x.readyState = 4;
+          x.onreadystatechange?.();
+        });
+        r.on('error', () => {
+          x.status = 0;
+          x.readyState = 4;
+          x.onreadystatechange?.();
+        });
+      });
+      req.on('error', () => {
+        x.status = 0;
+        x.readyState = 4;
+        x.onreadystatechange?.();
+      });
+      req.end();
+    },
+    abort() {
+      req?.destroy();
+    },
+    getResponseHeader(name: string): string | null {
+      const v = res?.headers[name.toLowerCase()];
+      return Array.isArray(v) ? v.join(', ') : (v ?? null);
+    },
+  };
+  return x as unknown as XhrLike;
+}
+
+async function waitFor(name: string, cond: () => boolean, ms = 5_000): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      check(name, false, 'quá thời gian');
+      return false;
+    }
+    await new Promise(r => setTimeout(r, 20));
+  }
+  check(name, true);
+  return true;
+}
+
+/** Vỏ TIFF tối thiểu như NEF: IFD0 ghi hướng ảnh và trỏ tới tấm JPEG nhúng. */
+function fakeNef(jpeg: Buffer, orientation: number): Buffer {
+  const head = Buffer.alloc(8 + 2 + 3 * 12 + 4);
+  head.write('II*\0', 'latin1');
+  head.writeUInt32LE(8, 4);
+  head.writeUInt16LE(3, 8);
+  [[0x0112, 3, orientation], [0x0201, 4, head.length], [0x0202, 4, jpeg.length]].forEach(([tag, type, value], i) => {
+    head.writeUInt16LE(tag!, 10 + i * 12);
+    head.writeUInt16LE(type!, 12 + i * 12);
+    head.writeUInt32LE(1, 14 + i * 12);
+    head.writeUInt32LE(value!, 18 + i * 12);
+  });
+  return Buffer.concat([head, jpeg]);
 }
 
 /** Xuất ảnh, gợi ý chọn ảnh và album cho khách, trên ảnh JPEG thật. */
@@ -190,6 +292,19 @@ async function featureTests(c: ApiClient) {
   const batch = await pollJobs(api.getJob, all.jobIds, { initialDelayMs: 100, stallTimeoutMs: 20_000 });
   check('mọi việc của buổi chụp đều xong', batch.outcome === 'finished' && batch.jobs.every(j => j.status === 'done'),
     JSON.stringify(batch.jobs));
+
+  // RAW gốc đã lên máy chủ nhưng không có preview: dựng từ JPEG nhúng, xoay theo IFD0.
+  const nef = fakeNef(jpeg, 6);
+  const rawTicket = await c.requestUpload(id(2), { tier: 'original', byteSize: nef.length });
+  const rawPut = await fetch(rawTicket.url, { method: rawTicket.method, headers: rawTicket.headers, body: new Uint8Array(nef) });
+  if (!rawPut.ok) throw new Error(`tải RAW lên hỏng: HTTP ${rawPut.status}`);
+  await c.confirmAsset(id(2), { tier: 'original', storageKey: rawTicket.storageKey, byteSize: nef.length });
+  const fromRaw = await renderOf(id(2));
+  const [stored, turned] = [jpegSize(jpeg)!, jpegSize(fromRaw.bytes)];
+  check('ảnh chỉ có RAW xuất được từ JPEG nhúng, và ghi rõ nguồn',
+    fromRaw.job.status === 'done' && fromRaw.job.result?.sourceTier === 'embedded', JSON.stringify(fromRaw.job));
+  check('JPEG nhúng được xoay theo hướng ghi trong RAW',
+    !!turned && (turned.width > turned.height) === (stored.height > stored.width), JSON.stringify({ stored, turned }));
 
   await c.deletePreset(invert.id);
   const rated = await sync.putEdit(id(1), { rating: 5 });
@@ -598,6 +713,58 @@ async function main() {
     () => c.linkDrive('ma-gia', 'state-gia'),
     drive ? 'not_configured' : 'invalid_input',
   );
+
+  // --- cập nhật trực tiếp ---
+  console.log('\nCập nhật trực tiếp');
+  {
+    const ep = c.sessionEvents(session.ID);
+    const token = c.tokens.get()!;
+    check(
+      'địa chỉ luồng không chứa token, token chỉ nằm trong header',
+      !ep.url.includes(token) && ep.headers.Authorization === `Bearer ${token}`,
+      ep.url,
+    );
+
+    const hints: HintKind[] = [];
+    const feed = new EventFeed({
+      endpoint: () => c.sessionEvents(session.ID),
+      onHint: k => hints.push(k),
+      makeXhr: nodeXhr,
+    });
+    feed.start();
+    await waitFor('mở được luồng sự kiện thật', () => feed.getSnapshot().status === 'live');
+    await waitFor('nhận lời nhắc revision ban đầu', () => hints.includes('revision'));
+
+    const before = hints.length;
+    const extra = await c.batchImages(session.ID, shots(77, 1));
+    check('đẩy ảnh mới cho buổi chụp', extra.created === 1);
+    await waitFor('ảnh mới vào là nhận lời nhắc ngay', () => hints.length > before);
+
+    // Lời nhắc chỉ là tín hiệu; người khác và người không có token đều bị chặn ngay
+    // ở bước mở luồng.
+    const other = newClient();
+    await other.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+    const theirs = await fetch(ep.url, { headers: { Authorization: `Bearer ${other.tokens.get()}` } });
+    check('người khác không mở được luồng của buổi chụp', theirs.status === 404, `HTTP ${theirs.status}`);
+    await theirs.body?.cancel();
+    const anon = await fetch(ep.url);
+    check('thiếu token thì bị từ chối', anon.status === 401, `HTTP ${anon.status}`);
+    await anon.body?.cancel();
+    feed.stop();
+    check('đóng luồng thì đúng trạng thái dừng', feed.getSnapshot().status === 'idle');
+  }
+  {
+    // Đăng xuất thu hồi token: kết nối MỚI phải bị 401 ngay (kết nối đang mở do
+    // máy chủ đóng ở lượt kiểm lại quyền — kiểm bằng test Go với hạn ngắn).
+    const revoked = newClient();
+    await revoked.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+    const s = await revoked.createSession('Thu hồi token');
+    await revoked.signOut();
+    const ep = revoked.sessionEvents(s.ID);
+    const res = await fetch(ep.url, { headers: ep.headers });
+    check('token đã thu hồi không mở được luồng', res.status === 401, `HTTP ${res.status}`);
+    await res.body?.cancel();
+  }
 
   // --- đăng xuất ---
   console.log('\nĐăng xuất');
