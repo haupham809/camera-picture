@@ -118,6 +118,19 @@ console.log('\nChép và dán look');
   })(), ['', true, null]);
 }
 
+// Bộ HSL là 24 khoá phẳng nên chép/dán phải mang theo như bảy thanh kia.
+{
+  const source = edit('a', { presetId: '', overrides: { amount: 1, hslGreenHue: -0.5, hslMagentaLum: 0.3 } });
+  const look = copyLook(source);
+  eq('chép cả bộ HSL', [look.adjustments.hslGreenHue, look.adjustments.hslMagentaLum], [-0.5, 0.3]);
+  const [p] = planPaste(look, ['b'], editMap(edit('b', { overrides: { amount: 1 } })));
+  eq('dán ghi giá trị HSL', [p!.after.overrides!.hslGreenHue, p!.after.overrides!.hslMagentaLum], [-0.5, 0.3]);
+  eq('ảnh đã giống hệt kể cả HSL thì bỏ qua',
+    planPaste(look, ['c'], editMap(edit('c', { overrides: { amount: 1, hslGreenHue: -0.5, hslMagentaLum: 0.3 } }))).length, 0);
+  eq('chỉ khác HSL cũng là thay đổi',
+    planPaste(look, ['d'], editMap(edit('d', { overrides: { amount: 1, hslGreenHue: 0 } }))).length, 1);
+}
+
 // --- chọn nhiều và thao tác hàng loạt ---
 console.log('\nChọn nhiều');
 {
