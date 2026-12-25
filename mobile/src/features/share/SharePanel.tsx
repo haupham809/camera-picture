@@ -10,9 +10,10 @@ import type {
 } from '../api';
 import { ChipGroup, ErrorText, PanelHeader, Thumb, ToggleRow, WatermarkField } from '../widgets';
 import { logoPicker } from './logoPicker';
+import { SubmissionBlock, type SubmissionActions } from './SubmissionBlock';
 import {
   coverageProblem, DEFAULT_LOGO, downloadHint, expiryText, LOGO_OPACITIES, LOGO_POSITIONS, LOGO_SIZES,
-  logoCreateOptions, logoDataUrl, logoPlacementHint, logoProblem, MIN_PASSWORD, passwordProblem, rankPicks,
+  logoCreateOptions, logoDataUrl, logoPlacementHint, logoProblem, MIN_PASSWORD, parseSelectionLimit, passwordProblem, rankPicks,
   shareHasLogo, shareState, shareTraits,
 } from './status';
 
@@ -48,6 +49,7 @@ export function SharePanel({
   onLoadFeedback,
   shotOf,
   onFlagPicks,
+  submissions,
   logo,
   logoLoading,
   logoError,
@@ -67,9 +69,11 @@ export function SharePanel({
   onCopy?: (url: string) => Promise<void> | void;
   onRevoke: (shareId: string) => Promise<void>;
   onLoadFeedback: (shareId: string) => Promise<ShareFeedback>;
-  shotOf: (imageId: string) => { uri: string; filename: string } | undefined;
+  shotOf: (imageId: string) => { uri: string; filename: string; rejected?: boolean } | undefined;
   /** Gắn cờ các ảnh khách chọn. */
   onFlagPicks?: (imageIds: string[]) => void;
+  /** Đọc, mở lại và dùng danh sách khách đã chốt. */
+  submissions?: SubmissionActions;
   /** Logo studio đang lưu trên máy chủ; `null` là chưa tải lên. */
   logo?: WatermarkLogoInfo | null;
   logoLoading?: boolean;
@@ -90,6 +94,8 @@ export function SharePanel({
   const [logoOn, setLogoOn] = useState(false);
   const [logoChoice, setLogoChoice] = useState<WatermarkLogoOptions>(DEFAULT_LOGO);
   const [allowDownload, setAllowDownload] = useState(false);
+  const [selectionOn, setSelectionOn] = useState(false);
+  const [selectionText, setSelectionText] = useState('');
   const [created, setCreated] = useState<{ url: string; id: string; locked: boolean } | null>(null);
 
   const create = useAction();
@@ -97,6 +103,8 @@ export function SharePanel({
   const gap = coverageProblem(visibleFor?.({ minRating, flaggedOnly }));
   const hasLogo = !!logo;
   const logoGap = logoProblem(logoOn, hasLogo);
+  const selection = parseSelectionLimit(selectionText);
+  const badSelection = selectionOn ? selection.problem : null;
   const submit = async () => {
     const res = await onCreate({
       title: title.trim() || undefined,
@@ -109,6 +117,7 @@ export function SharePanel({
       watermark: watermark.trim() || undefined,
       watermarkLogo: logoCreateOptions(logoOn, hasLogo, logoChoice),
       allowDownload: allowDownload || undefined,
+      selection: selectionOn ? { limit: selection.limit } : undefined,
     });
     setCreated({ url: res.url, id: res.id, locked: password !== '' });
     // Không giữ mật khẩu trong bộ nhớ lâu hơn cần thiết.
@@ -169,6 +178,23 @@ export function SharePanel({
           value={allowDownload}
           onChange={setAllowDownload}
         />
+        <ToggleRow
+          label="Cho khách chốt ảnh"
+          hint="Khách chọn xong bấm chốt, danh sách khoá lại và bạn nhận được ngay. Mỗi link chỉ một người chốt được."
+          value={selectionOn}
+          onChange={setSelectionOn}
+        />
+        {selectionOn ? (
+          <Field label="Số ảnh được chọn" hint="Khách không chốt được quá số này, chọn ít hơn thì vẫn được. Bỏ trống là không giới hạn.">
+            <Input
+              value={selectionText}
+              onChangeText={setSelectionText}
+              aria-label="Số ảnh được chọn"
+              inputMode="numeric"
+              maxLength={4}
+            />
+          </Field>
+        ) : null}
         <Field
           label="Mật khẩu (không bắt buộc)"
           hint={`Ít nhất ${MIN_PASSWORD} ký tự. Đặt xong sẽ không xem lại được.`}
@@ -184,9 +210,10 @@ export function SharePanel({
         </Field>
         {gap ? <Notice>{gap}</Notice> : null}
         {logoGap ? <Notice>{logoGap}</Notice> : null}
+        {badSelection ? <ErrorText>{badSelection}</ErrorText> : null}
         {badPassword ? <ErrorText>{badPassword}</ErrorText> : null}
         {create.error ? <ErrorText>{create.error}</ErrorText> : null}
-        <Button label="Tạo link" loading={create.busy} disabled={badPassword !== null || logoGap !== null}
+        <Button label="Tạo link" loading={create.busy} disabled={badPassword !== null || logoGap !== null || badSelection !== null}
           onPress={() => void create.run(submit)} />
       </Card>
 
@@ -229,6 +256,7 @@ export function SharePanel({
             onLoadFeedback={onLoadFeedback}
             shotOf={shotOf}
             onFlagPicks={onFlagPicks}
+            submissions={submissions}
           />
         ))}
       </View>
@@ -415,14 +443,16 @@ function ShareCard({
   onLoadFeedback,
   shotOf,
   onFlagPicks,
+  submissions,
 }: {
   share: ShareSummary;
   now: number;
   onCopy?: (url: string) => Promise<void> | void;
   onRevoke: (id: string) => Promise<void>;
   onLoadFeedback: (id: string) => Promise<ShareFeedback>;
-  shotOf: (id: string) => { uri: string; filename: string } | undefined;
+  shotOf: (id: string) => { uri: string; filename: string; rejected?: boolean } | undefined;
   onFlagPicks?: (ids: string[]) => void;
+  submissions?: SubmissionActions;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [feedback, setFeedback] = useState<ShareFeedback | null>(null);
@@ -448,6 +478,10 @@ function ShareCard({
         </Text>
       ) : null}
       {traits ? <Text style={s.caption}>{traits}</Text> : null}
+
+      {share.selection && submissions ? (
+        <SubmissionBlock share={share} actions={submissions} shotOf={shotOf} onFlagPicks={onFlagPicks} />
+      ) : null}
 
       {active && share.url && onCopy ? <CopyButton url={share.url} onCopy={onCopy} /> : null}
       {active && share.url && !onCopy ? (
