@@ -39,6 +39,7 @@ import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import { buyStorage, restorePurchases } from './state/purchases';
 import {
   useAuthProviders,
+  useDeliveryProfile,
   useObservable,
   usePresets,
   useSessions,
@@ -201,6 +202,7 @@ function Shell({
   const sessions = useSessions(active, route.name === 'sessions');
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
   const presets = usePresets(active);
+  const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId);
   const tools = useSessionTools(active, sync.session);
   const batch = useObservable(tools.batch, IDLE_BATCH);
@@ -210,8 +212,15 @@ function Shell({
   );
   useEffect(() => () => previewUrls?.dispose(), [previewUrls]);
   const deviceExporter = useMemo(
-    () => (active && previewUrls ? createDeviceExporter(active, previewUrls) : null),
-    [active, previewUrls],
+    () =>
+      active && previewUrls
+        ? createDeviceExporter(
+            active,
+            previewUrls,
+            () => delivery.store?.getSnapshot().profile ?? null,
+          )
+        : null,
+    [active, previewUrls, delivery.store],
   );
 
   const uploaded = useMemo(
@@ -799,6 +808,17 @@ function Shell({
                 leave();
               },
             }}
+            delivery={
+              delivery.store && delivery.enabled
+                ? {
+                    profile: delivery.profile,
+                    loading: delivery.loading,
+                    error: delivery.error ? errorText(delivery.error) : null,
+                    onRetry: () => void delivery.store?.reload(),
+                    save: p => delivery.store!.save(p),
+                  }
+                : undefined
+            }
             onBack={back}
           />
         )}

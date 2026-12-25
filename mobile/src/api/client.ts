@@ -6,6 +6,7 @@
  * phải sửa cả bên kia.
  */
 
+import type { DeliveryProfile } from '../export/jpegMeta';
 import type {
   AuthErrorCode,
   AuthProviders,
@@ -415,6 +416,16 @@ export class ApiClient {
 
   me(): Promise<User> {
     return this.request<User>('GET', '/v1/me');
+  }
+
+  /** Hồ sơ giao ảnh được nhúng vào mọi bản xuất. Chưa đặt thì server trả hồ sơ rỗng. */
+  deliveryProfile(): Promise<DeliveryProfile> {
+    return this.request<DeliveryProfile>('GET', '/v1/me/delivery-profile');
+  }
+
+  /** Lưu đè cả hồ sơ; server cắt khoảng trắng và từ chối trường không hợp lệ bằng 400. */
+  putDeliveryProfile(profile: DeliveryProfile): Promise<DeliveryProfile> {
+    return this.request<DeliveryProfile>('PUT', '/v1/me/delivery-profile', profile);
   }
 
   // --- buổi chụp và đồng bộ ---

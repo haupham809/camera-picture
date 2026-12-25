@@ -5,6 +5,7 @@ import { colors, radius, spacing, typography } from '../ui/theme';
 import { formatBytes } from '../ui/format';
 import { useAction } from '../ui/useAction';
 import { parseDriveCallback } from '../state/driveLink';
+import { DeliverySection, type DeliveryActions } from './DeliverySection';
 import type {
   PurchaseOffer,
   StorageCapability,
@@ -84,6 +85,7 @@ export function StorageScreen({
   purchases,
   drive,
   account,
+  delivery,
   onBack,
 }: {
   options: readonly StorageOptionView[];
@@ -100,6 +102,8 @@ export function StorageScreen({
   purchases: PurchaseActions | null;
   drive: DriveActions;
   account?: AccountActions;
+  /** Vắng khi máy chủ chưa bật hồ sơ giao ảnh — ẩn cả phần. */
+  delivery?: DeliveryActions;
   onBack: () => void;
 }) {
   const { busy, error: actionError, run } = useAction();
@@ -201,6 +205,7 @@ export function StorageScreen({
           Đổi nơi lưu KHÔNG tự chuyển ảnh cũ. Ảnh đã lưu ở nơi trước vẫn nằm nguyên đó.
         </Notice>
 
+        {delivery ? <DeliverySection delivery={delivery} /> : null}
         {account ? <AccountSection account={account} /> : null}
       </ScrollView>
     </View>

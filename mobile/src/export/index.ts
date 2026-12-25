@@ -3,13 +3,19 @@ import type { ApiClient } from '../api/client';
 import { UserError } from '../state/messages';
 import { isAssetUri, type PreviewUrls } from '../state/previewUrls';
 import { DeviceExporter } from './deviceExport';
+import type { DeliveryProfile } from './jpegMeta';
 import { nativeExport } from './nativeExport';
 import { renderGraded } from './render';
 
 export type { DeviceExporter, DeviceRender } from './deviceExport';
+export type { DeliveryProfile } from './jpegMeta';
 
 /** `null` khi bản build này không có module ghi file. */
-export function createDeviceExporter(client: ApiClient, urls: PreviewUrls): DeviceExporter | null {
+export function createDeviceExporter(
+  client: ApiClient,
+  urls: PreviewUrls,
+  deliveryProfile?: () => DeliveryProfile | null,
+): DeviceExporter | null {
   if (!nativeExport) return null;
   return new DeviceExporter({
     files: nativeExport,
@@ -24,5 +30,6 @@ export function createDeviceExporter(client: ApiClient, urls: PreviewUrls): Devi
     },
     render: renderGraded,
     share: (url, title) => Share.share({ url, title }),
+    deliveryProfile,
   });
 }
