@@ -26,7 +26,7 @@ export interface DeviceRender {
 
 export interface DeviceExportDeps {
   files: ExportFiles;
-  client: Pick<ApiClient, 'downloadUrl' | 'requestUpload' | 'confirmAsset' | 'storageOptions'>;
+  client: Pick<ApiClient, 'downloadUrl' | 'requestUpload' | 'confirmAsset' | 'storageOptions' | 'sessionXmpSource'>;
   /** Đổi `asset://` thành URL tải được. */
   resolveUri(uri: string): Promise<string | null>;
   render(uri: string, lutUri: string | null, amount: number, a: Adjustments): Promise<RenderedImage>;
@@ -96,6 +96,18 @@ export class DeviceExporter {
     );
   }
 
+  /** Lấy gói sidecar XMP của cả buổi rồi mở bảng chia sẻ, để đưa sang máy tính. */
+  async saveSidecars(sessionId: string, title: string, adjustments: boolean): Promise<void> {
+    const { url, headers } = this.deps.client.sessionXmpSource(sessionId, adjustments);
+    // Cắt theo điểm mã, không theo đơn vị UTF-16: cắt giữa cặp surrogate sẽ thành tên file hỏng.
+    const name = `${Array.from(title.trim()).slice(0, 60).join('').trim() || 'hfoto'} XMP.zip`;
+    await this.withFile(
+      () => this.deps.files.download(url, headers, name),
+      uri => this.deps.share(uri, name),
+      'Không tải được gói XMP',
+    );
+  }
+
   private async render(shot: DeviceRender): Promise<RenderedImage> {
     const lutUri = shot.preset?.lutUri ?? null;
     // Thiếu LUT mà vẫn dựng thì ra file màu gốc, và không gì trên file nói điều đó.
@@ -110,8 +122,12 @@ export class DeviceExporter {
   }
 
   /** File chỉ là bản tạm: giữ lại thì bộ nhớ app phình ra mà người dùng không dọn được. */
-  private async withFile(make: () => Promise<string>, use: (uri: string) => Promise<unknown>): Promise<void> {
-    const uri = await asUserError('Không tạo được file ảnh', make);
+  private async withFile(
+    make: () => Promise<string>,
+    use: (uri: string) => Promise<unknown>,
+    failed = 'Không tạo được file ảnh',
+  ): Promise<void> {
+    const uri = await asUserError(failed, make);
     try {
       await asUserError('Không xong', () => use(uri));
     } finally {

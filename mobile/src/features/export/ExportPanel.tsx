@@ -40,6 +40,14 @@ export interface DeviceActions {
   upload: () => Promise<void>;
 }
 
+/** Đưa sao, cờ (và tuỳ chọn chỉnh màu) sang phần mềm trên máy tính. */
+export interface SidecarActions {
+  /** Số ảnh đã chấm sao, gắn cờ, loại hoặc chỉnh màu. */
+  count: number;
+  /** Ném lỗi khi hỏng. */
+  save: (adjustments: boolean) => Promise<void>;
+}
+
 export function ExportPanel({
   scope,
   selected,
@@ -53,6 +61,7 @@ export function ExportPanel({
   onOpenResult,
   onSaveResult,
   device,
+  sidecars,
   serverOff,
   nameOf,
 }: {
@@ -77,6 +86,8 @@ export function ExportPanel({
   onSaveResult?: (job: TrackedJob) => Promise<void>;
   /** Xuất MỘT ảnh ngay trên điện thoại, không qua máy chủ. Ném lỗi khi hỏng. */
   device?: DeviceActions;
+  /** Bỏ trống khi máy không ghi được file. Chỉ hiện khi `scope` là `session`. */
+  sidecars?: SidecarActions;
   /** Máy chủ chưa bật xuất ảnh: chỉ còn phần xuất ngay trên máy. */
   serverOff?: boolean;
   nameOf: (imageId: string) => string | undefined;
@@ -142,6 +153,7 @@ export function ExportPanel({
       )}
 
       {device ? <DeviceCard {...device} /> : null}
+      {scope === 'session' && sidecars ? <SidecarCard {...sidecars} /> : null}
 
       {skipped > 0 ? (
         <Notice>{`${skipped} ảnh không được xuất vì máy chủ chưa có file nào dùng được.`}</Notice>
@@ -199,6 +211,34 @@ function DeviceCard({ save, upload }: DeviceActions) {
       </View>
       {action.error ? <ErrorText>{action.error}</ErrorText> : null}
       {uploaded ? <Notice tone="info">Đã tải ảnh lên nơi lưu trữ của bạn.</Notice> : null}
+    </Card>
+  );
+}
+
+function SidecarCard({ count, save }: SidecarActions) {
+  const action = useAction();
+  const [adjustments, setAdjustments] = useState(false);
+  return (
+    <Card style={s.card}>
+      <Text style={s.headline}>Làm tiếp trên máy tính</Text>
+      <Text style={s.more}>
+        Gói ZIP gồm file XMP cho Lightroom, Capture One và một bảng CSV. Chép các file XMP vào cạnh file RAW trước
+        khi nhập ảnh, và đừng ghi đè file XMP đã có.
+      </Text>
+      <ToggleRow
+        label="Kèm chỉnh màu"
+        hint="Chỉ gần đúng: Lightroom tính màu theo cách khác. Không kèm preset, cũng không kèm nhiệt độ và sắc của ảnh RAW."
+        value={adjustments}
+        onChange={setAdjustments}
+      />
+      {action.error ? <ErrorText>{action.error}</ErrorText> : null}
+      <Button
+        label={count === 0 ? 'Chưa có ảnh nào được chấm hay chỉnh' : `Lấy XMP của ${count} ảnh`}
+        variant="secondary"
+        loading={action.busy}
+        disabled={count === 0}
+        onPress={() => void action.run(() => save(adjustments))}
+      />
     </Card>
   );
 }

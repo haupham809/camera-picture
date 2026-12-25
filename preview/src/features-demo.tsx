@@ -353,6 +353,7 @@ function ExportDemo({ api, items }: { api: Api; items: ReturnType<typeof demoSho
       onOpenResult={() => {}}
       onSaveResult={async () => {}}
       device={{ save: async () => {}, upload: async () => {} }}
+      sidecars={{ count: 8, save: async () => {} }}
       nameOf={id => shotOf(id)?.filename}
     />
   );

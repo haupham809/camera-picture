@@ -49,9 +49,17 @@ type Asset struct {
 	Version int64
 }
 
+// RefFunc đổi nơi lưu và khoá thành chuỗi đưa cho Objects.Open, hoặc ok = false khi
+// server không đọc được nơi đó (iCloud, máy người dùng).
+type RefFunc func(provider, storageKey string) (ref string, ok bool)
+
+func managedOnly(provider, storageKey string) (string, bool) {
+	return storageKey, provider == string(storage.ProviderManaged)
+}
+
 // pickAsset chọn file để phân tích. ok = false nghĩa là ảnh này không phân tích được
 // ở server — bình thường, vì phần lớn ảnh không bao giờ lên server (ADR 0001).
-func (img Image) pickAsset() (tier protocol.AssetTier, a Asset, ok bool) {
+func (img Image) pickAsset(ref RefFunc) (tier protocol.AssetTier, a Asset, ok bool) {
 	tiers := []protocol.AssetTier{protocol.TierPreview, protocol.TierProxy}
 	// Không dùng thumb (256px không đủ để thấy mờ) hay export (đã qua chỉnh màu nên
 	// phơi sáng không còn là của ảnh gốc). Bản gốc chỉ dùng được khi là JPEG vì
@@ -60,10 +68,10 @@ func (img Image) pickAsset() (tier protocol.AssetTier, a Asset, ok bool) {
 		tiers = append(tiers, protocol.TierOriginal)
 	}
 	for _, t := range tiers {
-		// Chỉ file trên hạ tầng của ta; Drive và iCloud của người dùng thì server
-		// không tự đọc.
-		if a, ok := img.Assets[t]; ok && a.Provider == string(storage.ProviderManaged) {
-			return t, a, true
+		if a, ok := img.Assets[t]; ok {
+			if _, readable := ref(a.Provider, a.StorageKey); readable {
+				return t, a, true
+			}
 		}
 	}
 	return "", Asset{}, false

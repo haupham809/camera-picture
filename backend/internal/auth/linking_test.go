@@ -92,7 +92,7 @@ func TestAttackerCannotHijackViaUnverifiedEmail(t *testing.T) {
 	const victimEmail = "nan-nhan@example.com"
 
 	// Bước 1: kẻ tấn công chiếm chỗ email bằng đăng ký mật khẩu.
-	_, attacker, err := e.svc.SignUpWithPassword(ctx, victimEmail, "mat-khau-ke-tan-cong", "Kẻ tấn công")
+	_, attacker, err := e.svc.SignUpWithPassword(ctx, victimEmail, "mat-khau-ke-tan-cong", "Kẻ tấn công", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký của kẻ tấn công: %v", err)
 	}
@@ -239,11 +239,11 @@ func TestLinkOIDCToSignedInUser(t *testing.T) {
 	ctx := context.Background()
 	e := newLinkEnv(t)
 
-	_, owner, err := e.svc.SignUpWithPassword(ctx, "chu@example.com", "mat-khau-du-dai-12", "")
+	_, owner, err := e.svc.SignUpWithPassword(ctx, "chu@example.com", "mat-khau-du-dai-12", "", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}
-	_, other, err := e.svc.SignUpWithPassword(ctx, "khac@example.com", "mat-khau-du-dai-12", "")
+	_, other, err := e.svc.SignUpWithPassword(ctx, "khac@example.com", "mat-khau-du-dai-12", "", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}
