@@ -126,6 +126,20 @@ export interface EditRecord {
   updatedByDevice?: string;
 }
 
+/** Một trạng thái chỉnh sửa ĐÃ TỪNG được lưu trên máy chủ (không phải bản hiện tại). */
+export interface EditHistoryEntry {
+  id: string;
+  imageId: string;
+  revision: number;
+  presetId?: string;
+  overrides?: Record<string, unknown>;
+  rating: number;
+  flagged: boolean;
+  rejected: boolean;
+  updatedByDevice?: string;
+  recordedAt: string;
+}
+
 export interface BatchImagesResponse {
   ids: Record<string, string>;
   created: number;
@@ -495,6 +509,29 @@ export class ApiClient {
 
   putEdit(imageId: string, edit: PutEditRequest): Promise<EditRecord> {
     return this.request<EditRecord>('PUT', `/v1/images/${encodeURIComponent(imageId)}/edit`, edit);
+  }
+
+  /** Lịch sử chỉnh sửa của ảnh, mới nhất trước. Không có bản nào thì trả mảng rỗng. */
+  async editHistory(imageId: string, limit?: number): Promise<EditHistoryEntry[]> {
+    const q = limit === undefined ? '' : `?limit=${limit}`;
+    const res = await this.request<{ entries: EditHistoryEntry[] | null }>(
+      'GET',
+      `/v1/images/${encodeURIComponent(imageId)}/edits${q}`,
+    );
+    return res.entries ?? [];
+  }
+
+  /**
+   * Khôi phục một phiên bản cũ thành trạng thái hiện tại.
+   *
+   * Máy chủ ghi nó như một lần PUT edit mới (revision mới), nên bản trả về đi tiếp qua
+   * đường đồng bộ bình thường. Khôi phục cũng là một phiên bản trong lịch sử.
+   */
+  restoreEdit(imageId: string, entryId: string): Promise<EditRecord> {
+    return this.request<EditRecord>(
+      'POST',
+      `/v1/images/${encodeURIComponent(imageId)}/edits/${encodeURIComponent(entryId)}/restore`,
+    );
   }
 
   /**

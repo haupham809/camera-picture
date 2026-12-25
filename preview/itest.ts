@@ -701,6 +701,89 @@ async function main() {
   await c.deleteSession(wedding.ID);
   check('xoá xong không còn trong danh sách', (await find('duc hanh')).length === 0);
 
+  // --- lịch sử chỉnh sửa ---
+  console.log('\nLịch sử chỉnh sửa');
+  {
+    const histImg = batch1.ids['S1_00005']!;
+    const firstEdit = await c.putEdit(histImg, {
+      rating: 3, flagged: false, rejected: false, deviceId: 'itest-a', overrides: { exposure: 0.4 },
+    });
+    const secondEdit = await c.putEdit(histImg, {
+      rating: 5, flagged: true, rejected: false, deviceId: 'itest-b', overrides: { exposure: -0.5 },
+    });
+    const before = await c.editHistory(histImg);
+    check(
+      'lịch sử trả về mới nhất trước',
+      before.length === 2 && before[0]?.revision === secondEdit.revision && before[1]?.revision === firstEdit.revision,
+      JSON.stringify(before),
+    );
+    check(
+      'phiên bản giữ đúng trạng thái và thiết bị',
+      before[1]?.rating === 3 && before[1]?.overrides?.exposure === 0.4 &&
+        before[1]?.updatedByDevice === 'itest-a' && !!before[1]?.recordedAt,
+      JSON.stringify(before[1]),
+    );
+    const limited = await c.editHistory(histImg, 1);
+    check('limit cắt bớt nhưng vẫn mới nhất trước', limited.length === 1 && limited[0]?.revision === secondEdit.revision);
+
+    // Gửi lại y hệt: revision mới nhưng không thêm phiên bản trùng.
+    const replay = await c.putEdit(histImg, {
+      rating: 5, flagged: true, rejected: false, deviceId: 'itest-b', overrides: { exposure: -0.5 },
+    });
+    check('gửi lại y hệt vẫn có revision mới', replay.revision > secondEdit.revision);
+    check('… nhưng không thêm phiên bản trùng', (await c.editHistory(histImg)).length === 2);
+
+    // Khôi phục trạng thái đầu: revision mới, hiện trong delta, tự thành phiên bản mới.
+    const cursor = (await pullAllChanges(c, session.ID, 0)).revision;
+    const restored = await c.restoreEdit(histImg, before[1]!.id);
+    check(
+      'khôi phục ghi thành revision mới với trạng thái cũ',
+      restored.revision > replay.revision && restored.rating === 3 && restored.overrides?.exposure === 0.4,
+      JSON.stringify(restored),
+    );
+    const delta = await pullAllChanges(c, session.ID, cursor);
+    check(
+      'bản khôi phục xuất hiện trong delta',
+      delta.edits.some(e => e.imageId === histImg && e.revision === restored.revision && e.rating === 3),
+      JSON.stringify(delta.edits),
+    );
+    const after = await c.editHistory(histImg);
+    check(
+      'bản khôi phục đứng đầu lịch sử, bản cũ còn nguyên',
+      after.length === 3 && after[0]?.revision === restored.revision && after[0]?.rating === 3 &&
+        after[2]?.id === before[1]?.id,
+      JSON.stringify(after),
+    );
+    const syncAfter = new SessionSync(c, session.ID);
+    await syncAfter.sync();
+    check('SessionSync nhận trạng thái vừa khôi phục', syncAfter.getSnapshot().edits.get(histImg)?.rating === 3);
+
+    // Preset đã xoá mềm vẫn khôi phục được.
+    const oldPreset = await c.createBasicPreset('Lịch sử', { exposure: 0.3 });
+    await c.putEdit(histImg, {
+      rating: 4, flagged: false, rejected: false, presetId: oldPreset.id, overrides: { exposure: 0.3 },
+    });
+    await c.putEdit(histImg, { rating: 1, flagged: false, rejected: false, presetId: '', overrides: {} });
+    const withPreset = (await c.editHistory(histImg)).find(e => e.presetId === oldPreset.id);
+    await c.deletePreset(oldPreset.id);
+    const fromPreset = await c.restoreEdit(histImg, withPreset!.id);
+    check(
+      'khôi phục bản có preset đã xoá mềm',
+      fromPreset.presetId === oldPreset.id && fromPreset.rating === 4,
+      JSON.stringify(fromPreset),
+    );
+
+    // Người khác không đọc hay khôi phục được lịch sử ảnh này.
+    await expectError('không đọc được lịch sử ảnh người khác', () => attacker.editHistory(histImg), 'not_found');
+    await expectError(
+      'không khôi phục được ảnh người khác',
+      () => attacker.restoreEdit(histImg, before[0]!.id),
+      'not_found',
+    );
+    await expectError('phiên bản không tồn tại trả not_found', () => c.restoreEdit(histImg, 'khong-co'), 'not_found');
+    check('lịch sử không bị đụng bởi lời gọi lạ', (await c.editHistory(histImg))[0]?.revision === fromPreset.revision);
+  }
+
   // --- lưu trữ ---
   console.log('\nLưu trữ');
   const fresh = newClient();
