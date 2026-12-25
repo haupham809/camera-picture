@@ -49,6 +49,9 @@ protocol CameraBackend: AnyObject {
     func startLiveView(cameraID: String, completion: @escaping (Result<Void, Error>) -> Void)
     func stopLiveView(cameraID: String, completion: @escaping (Result<Void, Error>) -> Void)
 
+    /// Khoá mà tầng TypeScript hiểu: `iso` (số), `aperture`, `shutter`, `focal`
+    /// (chuỗi), `battery` (số, phần trăm 0–100). BỎ khoá nào máy không báo — đừng
+    /// điền giá trị mặc định, vì giao diện sẽ hiện nó như số đo thật.
     func readSettings(cameraID: String, completion: @escaping (Result<[String: Any], Error>) -> Void)
     func writeSetting(cameraID: String, key: String, valueJSON: String,
                       completion: @escaping (Result<Void, Error>) -> Void)
@@ -65,6 +68,10 @@ protocol CameraBackendDelegate: AnyObject {
     /// đừng chặn giao diện chờ nó. Cả điểm hấp dẫn của tether nằm ở việc ảnh xuất
     /// hiện dưới một giây.
     func backend(_ backend: CameraBackend, didCapture item: CaptureItem, preview: LocalImage?)
+
+    /// Thông số đổi trên thân máy. `changed` chỉ chứa khoá vừa đổi, cùng bộ khoá
+    /// với `readSettings`.
+    func backend(_ backend: CameraBackend, didChangeSettings changed: [String: Any])
 
     func backend(_ backend: CameraBackend, didReceiveLiveViewFrame frame: LocalImage)
     func backend(_ backend: CameraBackend, didFailWith code: CaptureErrorCode, message: String,
@@ -126,12 +133,17 @@ struct CameraInfo {
 }
 
 struct CaptureItem {
+    /// Trở thành `clientId` trên máy chủ và là khoá idempotent của cả buổi chụp,
+    /// nên phải ỔN ĐỊNH qua mỗi lần kết nối lại và DUY NHẤT trên thẻ. Tên file
+    /// không đủ: máy đánh số lại sau 9999, và hai thư mục có thể cùng có
+    /// DSC_0001 — hãy kèm cả đường dẫn thư mục.
     let id: String
     let filename: String
     /// "NEF", "JPEG", ... — khớp `ImageFormat` bên TypeScript.
     let format: String
     let byteSize: Int64
-    /// ISO 8601. Giờ của MÁY ẢNH, có thể lệch giờ điện thoại.
+    /// ISO 8601. Giờ của MÁY ẢNH, có thể lệch giờ điện thoại. Cùng một ảnh phải
+    /// luôn ra cùng một giá trị, dù đến từ sự kiện hay từ việc duyệt thẻ.
     let capturedAt: String
     let isRaw: Bool
     let hasEmbeddedPreview: Bool
@@ -156,6 +168,7 @@ struct CaptureItem {
 /// OOM app. Đây là luật số 2 trong README.
 struct LocalImage {
     let uri: String
+    /// Kích thước tính bằng PIXEL, không phải point.
     let width: Int
     let height: Int
     let byteSize: Int64
@@ -169,12 +182,17 @@ enum CaptureError: LocalizedError {
     case notConnected(String)
     case unsupported(String)
     case sdk(String)
+    /// Lỗi đã biết rõ loại. Dùng cái này thay cho `.sdk` bất cứ khi nào ánh xạ
+    /// được: `.sdk` ra tới giao diện là `unknown`, và người dùng chỉ thấy "lỗi
+    /// không xác định" thay vì biết phải làm gì.
+    case failed(CaptureErrorCode, String)
 
     var errorDescription: String? {
         switch self {
         case .notConnected(let id): return "Chưa kết nối máy ảnh \(id)"
         case .unsupported(let op): return "Máy ảnh không hỗ trợ: \(op)"
         case .sdk(let msg): return msg
+        case .failed(_, let msg): return msg
         }
     }
 
@@ -183,6 +201,7 @@ enum CaptureError: LocalizedError {
         case .notConnected: return .connectionLost
         case .unsupported: return .unsupportedOperation
         case .sdk: return .unknown
+        case .failed(let code, _): return code
         }
     }
 }
