@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/ids"
 )
 
@@ -145,7 +147,15 @@ func (p *PGRepo) Claim(ctx context.Context) (Job, bool, error) {
 
 // held cập nhật việc nếu vé của người gọi còn khớp.
 func (p *PGRepo) held(ctx context.Context, j Job, set string, args ...any) error {
-	tag, err := p.pool.Exec(ctx, `UPDATE jobs SET updated_at = now()`+set+`
+	return heldOn(ctx, p.pool, j, set, args...)
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func heldOn(ctx context.Context, db execer, j Job, set string, args ...any) error {
+	tag, err := db.Exec(ctx, `UPDATE jobs SET updated_at = now()`+set+`
 		WHERE id = $1 AND attempts = $2 AND status = 'running'`,
 		append([]any{j.ID, j.Attempts}, args...)...)
 	if err != nil {
@@ -157,14 +167,24 @@ func (p *PGRepo) held(ctx context.Context, j Job, set string, args ...any) error
 	return nil
 }
 
+// finish là held cho hai kết cục cuối cùng, kèm lời nhắc cho app đang mở buổi chụp.
+func (p *PGRepo) finish(ctx context.Context, j Job, set string, args ...any) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := heldOn(ctx, tx, j, set, args...); err != nil {
+			return err
+		}
+		return events.Notify(ctx, tx, events.Event{Kind: events.KindJob, SessionID: j.SessionID})
+	})
+}
+
 func (p *PGRepo) Heartbeat(ctx context.Context, j Job) error { return p.held(ctx, j, "") }
 
 func (p *PGRepo) Complete(ctx context.Context, j Job, result json.RawMessage) error {
-	return p.held(ctx, j, `, status = 'done', result = $3::jsonb, error = NULL`, string(result))
+	return p.finish(ctx, j, `, status = 'done', result = $3::jsonb, error = NULL`, string(result))
 }
 
 func (p *PGRepo) Fail(ctx context.Context, j Job, message string) error {
-	return p.held(ctx, j, `, status = 'failed', error = $3`, message)
+	return p.finish(ctx, j, `, status = 'failed', error = $3`, message)
 }
 
 func (p *PGRepo) Retry(ctx context.Context, j Job, delay time.Duration) error {

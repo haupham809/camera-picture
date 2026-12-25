@@ -463,7 +463,6 @@ func (h *Handler) image(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	tier = pickTier(p, tier)
-	tier = pickTier(p, tier)
 	data, err := h.rendered(r.Context(), sh, p, tier, false)
 	if err != nil {
 		return err

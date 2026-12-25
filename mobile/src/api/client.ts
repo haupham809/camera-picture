@@ -592,6 +592,18 @@ export class ApiClient {
     return this.request<Entitlement>('POST', '/v1/billing/redeem', { platform, receipt });
   }
 
+  /**
+   * Địa chỉ và header để mở kết nối nhận lời nhắc của buổi chụp (api/eventStream.ts).
+   * Đọc lại mỗi lần nối: token có thể đã đổi.
+   */
+  sessionEvents(sessionId: string): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/events`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
   // --- lõi ---
 
   /**

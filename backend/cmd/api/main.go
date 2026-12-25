@@ -29,6 +29,7 @@ import (
 	"github.com/hauph/camera/backend/internal/culling"
 	cullingpg "github.com/hauph/camera/backend/internal/culling/pgrepo"
 	"github.com/hauph/camera/backend/internal/envfile"
+	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/ids"
@@ -128,6 +129,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		billRepo   billing.Repo
 		storeRepo  *pg.StorageRepo
 		presetRepo preset.Repo
+		hub        = events.NewHub()
 	)
 
 	// Đọc khoá mã hoá trước, vì quyết định có bật Drive hay không phụ thuộc nó.
@@ -170,7 +172,11 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		// Cảnh báo phải rất rõ: chạy như thế này thì mọi dữ liệu mất khi tắt
 		// tiến trình, và không ai muốn phát hiện điều đó sau một buổi chụp thật.
 		log.Warn("KHÔNG có DATABASE_URL — dùng store trong bộ nhớ, DỮ LIỆU SẼ MẤT KHI TẮT")
-		mainStore = memory.New(ids.New, time.Now)
+		mem := memory.New(ids.New, time.Now)
+		mem.OnRevision(func(sessionID string, revision int64) {
+			hub.Publish(events.Event{Kind: events.KindRevision, SessionID: sessionID, Revision: revision})
+		})
+		mainStore = mem
 		authRepo = memrepo.New(time.Now)
 		billRepo = billing.NewMemRepo()
 		presetRepo = preset.NewMemRepo()
@@ -305,6 +311,9 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 
 	srv := api.New(mainStore, authSvc, sd, log)
 	srv.SetPresets(presetRepo)
+	srv.SetEvents(hub)
+	// ctx bị huỷ ngay trước srv.Shutdown, vốn đợi mọi kết nối đang mở tự kết thúc.
+	context.AfterFunc(ctx, hub.Close)
 
 	var fromHeader func(*http.Request) string
 	if h := env("CLIENT_IP_HEADER", ""); h != "" {
@@ -321,6 +330,11 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	}
 
 	var workers []func(context.Context)
+	if pool != nil {
+		workers = append(workers, func(ctx context.Context) {
+			events.Listen(ctx, pool.Config().ConnConfig, hub, log)
+		})
+	}
 
 	// --- gợi ý chọn ảnh ---
 	if pool != nil {
