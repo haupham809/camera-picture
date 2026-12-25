@@ -248,8 +248,15 @@ func TestOrientationFixtureUpToDate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v (chạy: go test ./internal/export -run TestOrientationFixtureUpToDate -update)", err)
 	}
+	// Không so từng byte: bộ mã hoá JPEG của Go đổi vài đơn vị giữa các kiến trúc
+	// (FMA), nên trên CI Linux ảnh có thể khác bản macOS dù nội dung như nhau.
+	// Phần phải khớp là thẻ EXIF orientation và màu các góc sau khi giải mã.
 	if !bytes.Equal(got, want) {
-		t.Error("orient6.jpg đã cũ; chạy lại với -update")
+		if !bytes.Contains(got, exifSegment(binary.BigEndian, 6)) {
+			t.Error("orient6.jpg thiếu EXIF orientation 6; chạy lại với -update")
+		} else if d := maxPixelDiff(t, got, want); d > 4 {
+			t.Errorf("orient6.jpg đã cũ: lệch tới %d mức 8-bit; chạy lại với -update", d)
+		}
 	}
 }
 
@@ -274,8 +281,8 @@ func TestCropGolden(t *testing.T) {
 		t.Fatalf("%v (chạy: go test ./internal/export -run TestCropGolden -update)", err)
 	}
 	// So theo giá trị kèm dung sai chứ không so từng byte: các hình thức biên
-	// dịch khác nhau (vd. -race) bật/tắt FMA và làm toạ độ lệch cỡ 1e-12, còn cả
-	// hai đều đúng. Màu và kích thước thì phải trùng tuyệt đối.
+	// dịch và kiến trúc khác nhau (vd. -race, CI Linux amd64) bật/tắt FMA và làm
+	// toạ độ lệch cỡ 1e-12, màu lệch một hai mức 8-bit; cả hai đều đúng.
 	var have goldenFile
 	if err := json.Unmarshal(want, &have); err != nil {
 		t.Fatalf("crop-golden.json hỏng: %v", err)
@@ -310,10 +317,51 @@ func diffGolden(have, want goldenFile) error {
 		}
 		for j, hs := range h.Samples {
 			ws := w.Samples[j]
-			if hs.OX != ws.OX || hs.OY != ws.OY || hs.RGB != ws.RGB || !near(hs.SX, ws.SX) || !near(hs.SY, ws.SY) {
-				return fmt.Errorf("ca %q điểm mẫu %d khác", w.Name, j)
+			if hs.OX != ws.OX || hs.OY != ws.OY || !near(hs.SX, ws.SX) || !near(hs.SY, ws.SY) ||
+				!rgbNear(hs.RGB, ws.RGB, 3) {
+				return fmt.Errorf("ca %q điểm mẫu %d khác: nhận %v, cần %v", w.Name, j, hs.RGB, ws.RGB)
 			}
 		}
 	}
 	return nil
+}
+
+// rgbNear cho phép lệch tối đa tol mức 8-bit trên từng kênh.
+func rgbNear(a, b [3]int, tol int) bool {
+	for i := range a {
+		if d := a[i] - b[i]; d > tol || d < -tol {
+			return false
+		}
+	}
+	return true
+}
+
+// maxPixelDiff giải mã hai JPEG và trả lệch lớn nhất trên một kênh (thang 8-bit).
+func maxPixelDiff(t testing.TB, a, b []byte) int {
+	t.Helper()
+	ia, err := jpeg.Decode(bytes.NewReader(a))
+	if err != nil {
+		t.Fatalf("giải mã ảnh mới: %v", err)
+	}
+	ib, err := jpeg.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("giải mã ảnh đã lưu: %v", err)
+	}
+	if ia.Bounds() != ib.Bounds() {
+		return math.MaxInt
+	}
+	worst := 0
+	for y := ia.Bounds().Min.Y; y < ia.Bounds().Max.Y; y++ {
+		for x := ia.Bounds().Min.X; x < ia.Bounds().Max.X; x++ {
+			ra, ga, ba, _ := ia.At(x, y).RGBA()
+			rb, gb, bb, _ := ib.At(x, y).RGBA()
+			for _, d := range [3]int{int(ra>>8) - int(rb>>8), int(ga>>8) - int(gb>>8), int(ba>>8) - int(bb>>8)} {
+				if d < 0 {
+					d = -d
+				}
+				worst = max(worst, d)
+			}
+		}
+	}
+	return worst
 }
