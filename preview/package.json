@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "tsx capture-test.ts && tsx tether-test.ts && tsx app-test.ts && tsx adjust-test.ts && tsx features-test.ts && tsx events-test.ts",
+    "test": "tsx capture-test.ts && tsx tether-test.ts && tsx app-test.ts && tsx adjust-test.ts && tsx crop-test.ts && tsx features-test.ts && tsx events-test.ts",
     "itest": "tsx itest.ts",
     "shoot": "node shoot.mjs"
   },

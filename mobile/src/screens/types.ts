@@ -1,5 +1,6 @@
 import type { EditRecord, ImageRecord } from '../api/client';
 import type { Adjustments } from '../color/adjust';
+import { isNeutralCrop, type Crop } from '../color/crop';
 import { effectiveLook } from '../state/look';
 import type { PresetVisual } from '../color/GradedImageProps';
 import type { StorageProvider } from '../account/types';
@@ -37,6 +38,9 @@ export interface ShotView {
   presetId?: string;
   amount?: number;
   adjustments?: Adjustments;
+  /** Vùng cắt và góc xoay của ảnh này (nằm trong overrides), đã kẹp hợp lệ.
+   *  Vắng mặt là không cắt. */
+  crop?: Crop;
   /** ISO 8601, để sắp xếp. `time` chỉ dùng để hiển thị. */
   capturedAt?: string;
 }
@@ -77,7 +81,7 @@ export function toShotView(
   previewUri: string,
 ): ShotView {
   const exif = img.exif ?? {};
-  const { presetId, ...adjustments } = effectiveLook(edit, img.look);
+  const { presetId, crop, ...adjustments } = effectiveLook(edit, img.look);
   return {
     id: img.id,
     clientId: img.clientId,
@@ -97,6 +101,7 @@ export function toShotView(
     presetId,
     amount: adjustments.amount,
     adjustments,
+    ...(isNeutralCrop(crop) ? {} : { crop }),
     capturedAt: img.capturedAt,
   };
 }

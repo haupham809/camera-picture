@@ -8,7 +8,11 @@
 
 import type { EditRecord } from '@app/api/client';
 import { NEUTRAL } from '@app/color/adjust';
+import { NEUTRAL_CROP, dragCrop } from '@app/color/crop';
+import { DeviceExporter } from '@app/export/deviceExport';
 import { copyLook, planPaste } from '@app/features/adjust/clipboard';
+import { effectiveLook, photoLookPatch, sameLook, type PhotoLook } from '@app/state/look';
+import { LookEditor } from '@app/state/lookEditor';
 import * as H from '@app/features/adjust/history';
 import { createFeaturesApi, type Job } from '@app/features/api';
 import { runBatch } from '@app/features/batch';
@@ -450,6 +454,96 @@ console.log('\nLời gọi API');
   eq('đọc logo', (await logoApi.getWatermarkLogo())?.sha256, 'sha');
   await logoApi.deleteWatermarkLogo();
   eq('xoá logo', logoCalls.at(-1)!.slice(0, 2), ['DELETE', '/v1/me/watermark-logo']);
+}
+
+// --- cắt và xoay: nằm trong overrides nhưng KHÔNG phải màu ---
+console.log('\nCắt và xoay');
+{
+  const cropOnly = { x: 0.1, y: 0.2, w: 0.6, h: 0.7, angle: 4 };
+  const arrived = { presetId: 'buoi', overrides: { exposure: 0.5, amount: 0.9 } };
+  const eff = effectiveLook(edit('a', { overrides: { crop: cropOnly } }), arrived);
+  check(
+    'chỉ crop: màu vẫn theo buổi, crop theo ảnh',
+    eff.presetId === 'buoi' && eff.exposure === 0.5 && eff.crop.angle === 4 && eff.crop.w === 0.6,
+    JSON.stringify(eff),
+  );
+  const both = effectiveLook(edit('b', { presetId: 'x', overrides: { exposure: 1, crop: cropOnly } }), arrived);
+  check('có màu riêng thì giữ cả màu riêng lẫn crop', both.presetId === 'x' && both.exposure === 1 && both.crop.x === 0.1);
+
+  const p = photoLookPatch({ ...NEUTRAL, presetId: '', crop: cropOnly });
+  check('patch ghi crop vào overrides', JSON.stringify(p.overrides?.crop) === JSON.stringify(cropOnly));
+  const pn = photoLookPatch({ ...NEUTRAL, presetId: '', crop: { ...NEUTRAL_CROP } });
+  const wire = JSON.parse(JSON.stringify(pn.overrides ?? {})) as Record<string, unknown>;
+  check('crop trung tính không được gửi lên server', !('crop' in wire) && pn.overrides?.crop === undefined);
+
+  const srcEdit = edit('src', { presetId: 'x', overrides: { exposure: 0.5, crop: cropOnly } });
+  const copied = copyLook(srcEdit);
+  check('chép look không mang crop (chỉ màu)', !('crop' in copied.adjustments) && copied.adjustments.exposure === 0.5);
+  const target = edit('dst', { overrides: { crop: { x: 0, y: 0, w: 0.5, h: 0.5, angle: 0 } } });
+  const [plan] = planPaste(copied, ['dst'], editMap(target));
+  check(
+    'dán look giữ crop của ảnh đích',
+    JSON.stringify(plan!.after.overrides.crop) === JSON.stringify(target.overrides!.crop) &&
+      plan!.after.overrides.exposure === 0.5,
+    JSON.stringify(plan!.after.overrides),
+  );
+  check('sameLook bỏ qua crop', sameLook({ ...NEUTRAL, presetId: '', crop: cropOnly }, { ...NEUTRAL, presetId: '', crop: { ...NEUTRAL_CROP } }));
+
+  // Kéo tay nắm nhiều lần trong một cử chỉ là MỘT bước hoàn tác, thả tay mới lưu.
+  const initial: PhotoLook = { ...NEUTRAL, presetId: '', crop: { ...NEUTRAL_CROP } };
+  const saves: PhotoLook[] = [];
+  const ed = new LookEditor(initial, l => saves.push(l));
+  let cur = initial.crop;
+  for (const d of [0.05, 0.1, 0.15]) {
+    cur = dragCrop(initial.crop, 'nw', d, d);
+    ed.change({ crop: cur }, 'crop-nw');
+  }
+  check('đang kéo: chưa lưu gì, một bước hoàn tác', saves.length === 0 && ed.getSnapshot().past.length === 1, JSON.stringify(ed.getSnapshot()));
+  ed.commit();
+  check(
+    'thả tay: lưu một lần, crop đúng',
+    saves.length === 1 && saves[0]!.crop.x === 0.15 && saves[0]!.crop.w === 0.85 &&
+      JSON.stringify(photoLookPatch(saves[0]!).overrides?.crop) === JSON.stringify({ ...cur }),
+    JSON.stringify(saves),
+  );
+  ed.undo();
+  check('hoàn tác cũng lưu crop cũ', saves.length === 2 && JSON.stringify(saves[1]!.crop) === JSON.stringify(NEUTRAL_CROP));
+  ed.redo();
+  check('làm lại khôi phục crop', saves.length === 3 && saves[2]!.crop.w === 0.85 && saves[2]!.crop.x === 0.15);
+  // Máy khác gửi lại cùng crop nhưng object khác: không được làm rơi lịch sử.
+  const before = ed.getSnapshot();
+  ed.receive({ ...before.present, crop: { ...before.present.crop } });
+  check('crop bằng giá trị từ server không phá lịch sử', ed.getSnapshot() === before);
+
+  // Xuất trên máy phải chuyển crop xuống đường dựng ảnh.
+  const seen: unknown[] = [];
+  const files = {
+    writeJPEG: async () => 'file://x',
+    download: async () => 'file://y',
+    uploadFile: async () => ({ status: 200, body: '' }),
+    remove: async () => {},
+  };
+  const exporter = new DeviceExporter({
+    files,
+    client: {} as never,
+    resolveUri: async () => 'https://x/a.jpg',
+    render: async (_u, _l, _a, _adj, c) => {
+      seen.push(c);
+      return { base64: 'AA==', width: 10, height: 10, byteSize: 1 };
+    },
+    share: async () => {},
+  });
+  await exporter.save({
+    imageId: 'i',
+    filename: 'a.NEF',
+    uri: 'u',
+    presetId: '',
+    preset: undefined,
+    amount: 1,
+    adjustments: { ...NEUTRAL },
+    crop: cropOnly,
+  });
+  check('xuất trên máy dùng crop của ảnh', JSON.stringify(seen[0]) === JSON.stringify(cropOnly));
 }
 
 check('NEUTRAL không bị sửa bởi bất kỳ thao tác nào', NEUTRAL.amount === 1 && NEUTRAL.exposure === 0);

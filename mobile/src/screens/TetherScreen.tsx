@@ -323,6 +323,7 @@ export function TetherScreen({
                 preset={presets.find(p => p.id === color.presetId) ?? null}
                 amount={color.amount}
                 adjustments={color.adjustments}
+                crop={color.crop}
                 width={cell}
                 height={cell}
                 showApproximationBadge={false}

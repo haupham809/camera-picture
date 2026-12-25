@@ -402,6 +402,7 @@ function Shell({
     ...DEFAULT_LOOK,
     ...x.adjustments,
     presetId: x.presetId ?? ORIGINAL_PRESET_ID,
+    crop: x.crop ?? DEFAULT_LOOK.crop,
   });
   const look = shot ? lookOf(shot) : DEFAULT_LOOK;
   const saveLook = (id: string, next: PhotoLook) => void sync.putEdit(id, photoLookPatch(next));
@@ -459,7 +460,7 @@ function Shell({
 
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
   const renderOf = (x: ShotView): DeviceRender => {
-    const { presetId, amount, ...rest } = lookOf(x);
+    const { presetId, amount, crop, ...rest } = lookOf(x);
     return {
       imageId: x.id,
       filename: x.filename,
@@ -468,6 +469,7 @@ function Shell({
       preset: presets.presets.find(p => p.id === presetId),
       amount,
       adjustments: { ...rest, amount },
+      crop,
     };
   };
 
@@ -689,6 +691,7 @@ function Shell({
             presetId={look.presetId}
             amount={look.amount}
             adjustments={look}
+            crop={look.crop}
             onExit={back}
           />
         )}

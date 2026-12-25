@@ -1,5 +1,6 @@
 import type { ApiClient } from '../api/client';
 import type { Adjustments } from '../color/adjust';
+import type { Crop } from '../color/crop';
 import type { PresetVisual } from '../color/GradedImageProps';
 import { UserError } from '../state/messages';
 import { driveFileId } from '../state/uploadQueue';
@@ -22,6 +23,8 @@ export interface DeviceRender {
   preset: PresetVisual | undefined;
   amount: number;
   adjustments: Adjustments;
+  /** Vùng cắt và góc xoay đã lưu trong overrides; vắng là không cắt. */
+  crop?: Crop | null;
 }
 
 export interface DeviceExportDeps {
@@ -29,7 +32,13 @@ export interface DeviceExportDeps {
   client: Pick<ApiClient, 'downloadUrl' | 'requestUpload' | 'confirmAsset' | 'storageOptions' | 'sessionXmpSource'>;
   /** Đổi `asset://` thành URL tải được. */
   resolveUri(uri: string): Promise<string | null>;
-  render(uri: string, lutUri: string | null, amount: number, a: Adjustments): Promise<RenderedImage>;
+  render(
+    uri: string,
+    lutUri: string | null,
+    amount: number,
+    a: Adjustments,
+    crop: Crop | null,
+  ): Promise<RenderedImage>;
   /** Kết thúc khi người dùng đóng bảng chia sẻ. */
   share(fileUri: string, title: string): Promise<unknown>;
 }
@@ -117,7 +126,7 @@ export class DeviceExporter {
     const uri = await this.deps.resolveUri(shot.uri);
     if (!uri) throw new UserError('Chưa có bản xem trước của ảnh này trên máy.');
     return asUserError('Không dựng được ảnh', () =>
-      this.deps.render(uri, lutUri, shot.amount, shot.adjustments),
+      this.deps.render(uri, lutUri, shot.amount, shot.adjustments, shot.crop ?? null),
     );
   }
 

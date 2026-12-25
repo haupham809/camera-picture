@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { App, type AppProps } from '@app/App';
 import { NEUTRAL } from '@app/color/adjust';
+import { NEUTRAL_CROP } from '@app/color/crop';
 import { createDemoCaptureSource } from '@app/capture/demoCaptureSource';
 import { PresetsScreen } from '@app/screens/PresetsScreen';
 import type { ShotView } from '@app/screens/types';
@@ -95,8 +96,8 @@ const demoHistory = [
 export function Harness() {
   const [shots] = useState(() => demoShots(12));
   const [shot, setShot] = useState<ShotView>(shots[0]!);
-  const [look, setLook] = useState<PhotoLook>({ ...NEUTRAL, presetId: 'warm', amount: 0.85 });
-  const [newShots, setNewShots] = useState<PhotoLook | null>({ ...NEUTRAL, presetId: 'film', amount: 0.7, exposure: 0.3 });
+  const [look, setLook] = useState<PhotoLook>({ ...NEUTRAL, presetId: 'warm', amount: 0.85, crop: { ...NEUTRAL_CROP } });
+  const [newShots, setNewShots] = useState<PhotoLook | null>({ ...NEUTRAL, presetId: 'film', amount: 0.7, exposure: 0.3, crop: { ...NEUTRAL_CROP } });
   const [presets, setPresets] = useState(demoPresets);
   const { presetId } = look;
   const [storage, setStorage] = useState<StorageProvider>('managed');
