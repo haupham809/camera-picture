@@ -742,6 +742,19 @@ func (s *Store) PutEdit(ctx context.Context, imageID string, in protocol.PutEdit
 			overrides = map[string]any{}
 		}
 
+		// Đọc trạng thái đang có TRƯỚC khi ghi đè để biết bản mới có thật sự khác
+		// không. allocRevisions đã khoá dòng buổi chụp nên không có lệnh ghi nào chen
+		// giữa đọc và ghi.
+		var prev protocol.EditRecord
+		err = tx.QueryRow(ctx, `
+			SELECT COALESCE(preset_id::text, ''), overrides, rating, flagged, rejected
+			FROM image_edits WHERE image_id = $1`, imageID).
+			Scan(&prev.PresetID, &prev.Overrides, &prev.Rating, &prev.Flagged, &prev.Rejected)
+		hasPrev := err == nil
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("đọc chỉnh sửa hiện tại: %w", err)
+		}
+
 		// Giải quyết xung đột: last-write-wins. Chấp nhận được vì trên thực tế một
 		// ảnh gần như luôn được chỉnh trên một thiết bị tại một thời điểm.
 		// updated_by_device là manh mối để chẩn đoán nếu có khiếu nại mất chỉnh sửa.
@@ -776,9 +789,120 @@ func (s *Store) PutEdit(ctx context.Context, imageID string, in protocol.PutEdit
 			Rating: in.Rating, Flagged: in.Flagged, Rejected: in.Rejected,
 			Revision: last, UpdatedAt: now, UpdatedByDevice: in.DeviceID,
 		}
+		// Trạng thái y hệt bản đang có (retry mù, khôi phục đúng bản hiện tại) không
+		// thành một phiên bản lịch sử mới: lịch sử là các trạng thái khác nhau. Một
+		// lệnh gửi lại vẫn nhận revision mới như cũ.
+		if !hasPrev || !sameEditState(prev, rec) {
+			if err := appendEditHistory(ctx, tx, rec); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	return rec, err
+}
+
+// appendEditHistory ghi một trạng thái vào lịch sử và dọn các bản cũ hơn trong CÙNG
+// giao dịch: nếu tách ra, một giao dịch hỏng giữa chừng để lại lịch sử lệch với bản
+// hiện tại.
+func appendEditHistory(ctx context.Context, tx pgx.Tx, rec protocol.EditRecord) error {
+	overrides := rec.Overrides
+	if overrides == nil {
+		overrides = map[string]any{}
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO image_edit_history (id, image_id, revision, preset_id, overrides,
+			rating, flagged, rejected, updated_by_device, recorded_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		ids.New(), rec.ImageID, rec.Revision, nullIfEmptyUUID(rec.PresetID), overrides,
+		rec.Rating, rec.Flagged, rec.Rejected, nullIfEmpty(rec.UpdatedByDevice), rec.UpdatedAt); err != nil {
+		return fmt.Errorf("ghi lịch sử chỉnh sửa: %w", err)
+	}
+	// Giữ N bản mới nhất theo revision. ORDER BY thứ tự toàn phần (revision là duy
+	// nhất trong một buổi chụp) nên hai giao dịch nối nhau không dọn nhầm bản mới.
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM image_edit_history
+		WHERE image_id = $1 AND id NOT IN (
+			SELECT id FROM image_edit_history
+			WHERE image_id = $1
+			ORDER BY revision DESC, id DESC
+			LIMIT $2
+		)`, rec.ImageID, store.EditHistoryKeep); err != nil {
+		return fmt.Errorf("dọn lịch sử chỉnh sửa: %w", err)
+	}
+	return nil
+}
+
+func sameEditState(a, b protocol.EditRecord) bool {
+	return a.PresetID == b.PresetID && a.Rating == b.Rating &&
+		a.Flagged == b.Flagged && a.Rejected == b.Rejected &&
+		sameEXIF(a.Overrides, b.Overrides)
+}
+
+func (s *Store) EditHistory(ctx context.Context, imageID string, limit int) ([]protocol.EditHistoryEntry, error) {
+	// JOIN rồi kiểm ảnh tồn tại khi kết quả rỗng, để phân biệt "ảnh chưa từng chỉnh"
+	// (slice rỗng) với "không có ảnh này" (ErrNotFound). LIMIT áp lên tập đã lọc theo ảnh.
+	rows, err := s.pool.Query(ctx, `
+		SELECT h.id, h.image_id, h.revision, COALESCE(h.preset_id::text, ''), h.overrides,
+		       h.rating, h.flagged, h.rejected, COALESCE(h.updated_by_device, ''), h.recorded_at
+		FROM images i
+		JOIN image_edit_history h ON h.image_id = i.id
+		WHERE i.id = $1
+		ORDER BY h.revision DESC, h.id DESC
+		LIMIT $2`, imageID, store.ClampEditHistoryLimit(limit))
+	if err != nil {
+		if isInvalidUUID(err) {
+			return nil, store.ErrNotFound
+		}
+		return nil, fmt.Errorf("đọc lịch sử chỉnh sửa: %w", err)
+	}
+	defer rows.Close()
+
+	out := []protocol.EditHistoryEntry{}
+	for rows.Next() {
+		var e protocol.EditHistoryEntry
+		if err := rows.Scan(&e.ID, &e.ImageID, &e.Revision, &e.PresetID, &e.Overrides,
+			&e.Rating, &e.Flagged, &e.Rejected, &e.UpdatedByDevice, &e.RecordedAt); err != nil {
+			return nil, fmt.Errorf("đọc dòng lịch sử chỉnh sửa: %w", err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("đọc lịch sử chỉnh sửa: %w", err)
+	}
+	if len(out) == 0 {
+		// Phân biệt ảnh không tồn tại với ảnh chưa từng được chỉnh.
+		var exists bool
+		err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM images WHERE id = $1)`, imageID).Scan(&exists)
+		if err != nil {
+			if isInvalidUUID(err) {
+				return nil, store.ErrNotFound
+			}
+			return nil, fmt.Errorf("kiểm ảnh: %w", err)
+		}
+		if !exists {
+			return nil, store.ErrNotFound
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) GetEditHistoryEntry(ctx context.Context, imageID, entryID string) (protocol.EditHistoryEntry, error) {
+	var e protocol.EditHistoryEntry
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, image_id, revision, COALESCE(preset_id::text, ''), overrides,
+		       rating, flagged, rejected, COALESCE(updated_by_device, ''), recorded_at
+		FROM image_edit_history
+		WHERE id = $1 AND image_id = $2`, entryID, imageID).
+		Scan(&e.ID, &e.ImageID, &e.Revision, &e.PresetID, &e.Overrides,
+			&e.Rating, &e.Flagged, &e.Rejected, &e.UpdatedByDevice, &e.RecordedAt)
+	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
+		return protocol.EditHistoryEntry{}, store.ErrNotFound
+	}
+	if err != nil {
+		return protocol.EditHistoryEntry{}, fmt.Errorf("đọc phiên bản chỉnh sửa: %w", err)
+	}
+	return e, nil
 }
 
 func (s *Store) GetImage(ctx context.Context, imageID string) (protocol.ImageRecord, error) {
