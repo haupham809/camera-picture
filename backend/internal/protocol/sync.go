@@ -1,6 +1,9 @@
 package protocol
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Giao thức đồng bộ giữa app và backend.
 //
@@ -31,6 +34,44 @@ type ImageInput struct {
 	IsRaw      bool           `json:"isRaw"`
 	CameraID   string         `json:"cameraId,omitempty"`
 	EXIF       map[string]any `json:"exif,omitempty"`
+}
+
+// StripNUL bỏ ký tự NUL khỏi mọi chuỗi trong bản ghi.
+//
+// EXIF là định dạng chuỗi kết thúc bằng NUL, và nhiều máy độn NUL cho đủ độ dài
+// trường. Postgres không lưu được NUL trong cả text lẫn jsonb, nên một tấm ảnh
+// như vậy sẽ làm hỏng CẢ LÔ — và client sẽ retry lô đó mãi mãi.
+func (in ImageInput) StripNUL() ImageInput {
+	in.Filename = stripNUL(in.Filename)
+	in.CameraID = stripNUL(in.CameraID)
+	in.Format = ImageFormat(stripNUL(string(in.Format)))
+	if in.EXIF != nil {
+		in.EXIF, _ = stripNULValue(in.EXIF).(map[string]any)
+	}
+	return in
+}
+
+func stripNUL(s string) string { return strings.ReplaceAll(s, "\x00", "") }
+
+func stripNULValue(v any) any {
+	switch t := v.(type) {
+	case string:
+		return stripNUL(t)
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			out[stripNUL(k)] = stripNULValue(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = stripNULValue(e)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 type BatchImagesResponse struct {
@@ -74,6 +115,9 @@ type ImageRecord struct {
 	ByteSize   int64       `json:"byteSize"`
 	CapturedAt time.Time   `json:"capturedAt"`
 	IsRaw      bool        `json:"isRaw"`
+	// CameraID là chuỗi nguyên văn client đã gửi, không phải khoá của server.
+	CameraID string         `json:"cameraId,omitempty"`
+	EXIF     map[string]any `json:"exif,omitempty"`
 
 	// Assets có thể RỖNG, và đó là trạng thái bình thường: ảnh vẫn nằm trên thẻ.
 	Assets map[AssetTier]AssetRecord `json:"assets,omitempty"`
@@ -84,6 +128,9 @@ type ImageRecord struct {
 }
 
 type AssetRecord struct {
+	// Provider thuộc về ASSET chứ không thuộc về người dùng: họ đổi nơi lưu trữ thì
+	// ảnh cũ vẫn nằm nguyên chỗ cũ.
+	Provider   string `json:"provider,omitempty"`
 	StorageKey string `json:"storageKey"`
 	ByteSize   int64  `json:"byteSize"`
 	Width      int    `json:"width,omitempty"`
@@ -127,7 +174,9 @@ type UploadURLRequest struct {
 	ByteSize int64     `json:"byteSize"`
 }
 
-type UploadURLResponse struct {
+// AssetURLResponse là chỉ dẫn để client tự tải lên hoặc tải về.
+type AssetURLResponse struct {
+	Provider   string            `json:"provider"`
 	URL        string            `json:"url"`
 	Method     string            `json:"method"`
 	Headers    map[string]string `json:"headers,omitempty"`
@@ -136,6 +185,10 @@ type UploadURLResponse struct {
 }
 
 // ConfirmAssetRequest báo cho server biết upload đã xong.
+//
+// StorageKey với managed là khoá server đã cấp; với google_drive là fileId Google
+// trả về ở phản hồi PUT cuối cùng. ByteSize chỉ để tham khảo: server luôn hỏi kích
+// thước thật từ nơi lưu trữ, vì tin con số này thì hạn mức là vô nghĩa.
 type ConfirmAssetRequest struct {
 	Tier       AssetTier `json:"tier"`
 	StorageKey string    `json:"storageKey"`
