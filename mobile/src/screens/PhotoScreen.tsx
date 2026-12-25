@@ -15,8 +15,10 @@ import { canRedo, canUndo } from '../features/adjust/history';
 import { CompareView } from '../features/compare/CompareView';
 import type { CullAction } from '../features/cull/selection';
 import { ChipGroup, IconButton } from '../features/widgets';
+import { NEUTRAL, type Adjustments } from '../color/adjust';
 import type { PhotoLook } from '../state/look';
 import { LookEditor } from '../state/lookEditor';
+import { basicAdjustments, matchesBasic } from '../state/presets';
 import { Slider } from '../ui/Slider';
 import { Notice, Pill } from '../ui/components';
 import { colors, radius, spacing, typography, HIT_SIZE } from '../ui/theme';
@@ -56,6 +58,7 @@ export function PhotoScreen({
   copied,
   onCopyLook,
   onManagePresets,
+  onSavePreset,
   error,
   onDismissError,
   onCull,
@@ -81,6 +84,8 @@ export function PhotoScreen({
   copied?: CopiedLook | null;
   onCopyLook?: (look: CopiedLook) => void;
   onManagePresets?: () => void;
+  /** Lưu chỉnh màu của ảnh này thành preset. Ném lỗi khi hỏng. */
+  onSavePreset?: (name: string, a: Adjustments) => Promise<unknown>;
   /** Lỗi lưu gần nhất. Điểm trên màn hình đã được hoàn tác khi dòng này hiện. */
   error?: string | null;
   onDismissError?: () => void;
@@ -137,7 +142,7 @@ export function PhotoScreen({
   const exif = exifLine(shot);
 
   const preset = presets.find(p => p.id === current.presetId) ?? presets[0];
-  const hasPreset = preset !== undefined && preset !== presets[0];
+  const hasPreset = preset !== undefined && preset !== presets[0] && !preset.basic;
   // Chỉ đúng khi ảnh vẫn đang mang preset đã xoá, chưa vừa đổi sang cái khác.
   const orphaned = !!presetMissing && current.presetId === look.presetId;
   const panelHeight = Math.min(250, Math.round(windowHeight * 0.3));
@@ -271,11 +276,13 @@ export function PhotoScreen({
                 {presets.map(p => {
                   // So với id đã lưu, không với preset đang vẽ: trong lúc danh sách chưa
                   // về, đừng tô sáng "Gốc" như thể người dùng đã chọn nó.
-                  const active = p.id === current.presetId;
+                  // Preset tự lưu chỉ sáng khi thanh trượt còn đúng giá trị của nó.
+                  const { basic } = p;
+                  const active = basic ? matchesBasic(adjustments, basic) : p.id === current.presetId;
                   return (
                     <Pressable
                       key={p.id}
-                      onPress={() => editor.apply({ presetId: p.id })}
+                      onPress={() => editor.apply(basic ? basicAdjustments(basic) : { presetId: p.id })}
                       accessibilityRole="button"
                       accessibilityLabel={`Preset ${p.name}`}
                       style={s.chipWrap}
@@ -283,9 +290,9 @@ export function PhotoScreen({
                       <View style={[s.chipImg, active && s.chipImgActive]}>
                         <GradedImage
                           uri={shot.uri}
-                          preset={p}
-                          amount={1}
-                          adjustments={adjustments}
+                          preset={basic ? preset : p}
+                          amount={basic ? current.amount : 1}
+                          adjustments={basic ? { ...NEUTRAL, ...basicAdjustments(basic) } : adjustments}
                           width={62}
                           height={62}
                           showApproximationBadge={false}
@@ -332,6 +339,7 @@ export function PhotoScreen({
               hasPreset={hasPreset}
               onChange={(next, gesture) => editor.change(next, gesture)}
               onCommit={() => editor.commit()}
+              onSavePreset={onSavePreset ? name => onSavePreset(name, adjustments) : undefined}
               onCopy={
                 onCopyLook
                   ? () => onCopyLook(copyLook({ presetId: orphaned ? '' : current.presetId, overrides: adjustments }))

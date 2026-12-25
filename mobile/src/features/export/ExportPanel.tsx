@@ -35,6 +35,11 @@ const STATUS: Record<TrackedJob['status'], { label: string; tone: 'neutral' | 'a
   lost: { label: 'Không rõ', tone: 'warning' },
 };
 
+export interface DeviceActions {
+  save: () => Promise<void>;
+  upload: () => Promise<void>;
+}
+
 export function ExportPanel({
   scope,
   selected,
@@ -46,6 +51,9 @@ export function ExportPanel({
   onStopTracking,
   onResume,
   onOpenResult,
+  onSaveResult,
+  device,
+  serverOff,
   nameOf,
 }: {
   /** Xuất một ảnh hay các ảnh đã chọn thì không có gì để lọc. */
@@ -65,6 +73,12 @@ export function ExportPanel({
   /** Theo dõi lại các việc chưa xong. */
   onResume?: () => void;
   onOpenResult?: (job: TrackedJob) => void;
+  /** Lấy file đã xuất về máy. Ném lỗi khi hỏng. Bỏ trống khi máy không ghi được file. */
+  onSaveResult?: (job: TrackedJob) => Promise<void>;
+  /** Xuất MỘT ảnh ngay trên điện thoại, không qua máy chủ. Ném lỗi khi hỏng. */
+  device?: DeviceActions;
+  /** Máy chủ chưa bật xuất ảnh: chỉ còn phần xuất ngay trên máy. */
+  serverOff?: boolean;
   nameOf: (imageId: string) => string | undefined;
 }) {
   const [longEdge, setLongEdge] = useState<number>(2048);
@@ -90,37 +104,44 @@ export function ExportPanel({
 
   return (
     <ScrollView style={s.wrap} contentContainerStyle={s.content}>
-      <PanelHeader title="Xuất ảnh" subtitle="Máy chủ áp chỉnh màu và preset, rồi lưu thành JPEG." />
+      <PanelHeader
+        title="Xuất ảnh"
+        subtitle={serverOff ? undefined : 'Máy chủ áp chỉnh màu và preset, rồi lưu thành JPEG.'}
+      />
 
-      <Card style={s.card}>
-        {scope === 'session' ? (
-          <Field label="Ảnh cần xuất" hint="Ảnh đã loại sẽ không được xuất.">
-            <ChipGroup label="Ảnh cần xuất" options={RATINGS} value={minRating} onChange={setMinRating} />
-            <ToggleRow label="Chỉ ảnh có cờ" value={flaggedOnly} onChange={setFlaggedOnly} />
+      {serverOff ? null : (
+        <Card style={s.card}>
+          {scope === 'session' ? (
+            <Field label="Ảnh cần xuất" hint="Ảnh đã loại sẽ không được xuất.">
+              <ChipGroup label="Ảnh cần xuất" options={RATINGS} value={minRating} onChange={setMinRating} />
+              <ToggleRow label="Chỉ ảnh có cờ" value={flaggedOnly} onChange={setFlaggedOnly} />
+            </Field>
+          ) : null}
+          {scope === 'selection' ? (
+            <Text style={s.more}>Chỉ xuất các ảnh bạn đã chọn, trừ ảnh đã loại.</Text>
+          ) : null}
+          <Field label="Kích thước" hint={longEdge ? `Cạnh dài tối đa ${longEdge} pixel` : 'Bằng kích thước file nguồn'}>
+            <ChipGroup label="Kích thước" options={SIZES} value={longEdge} onChange={setLongEdge} />
           </Field>
-        ) : null}
-        {scope === 'selection' ? (
-          <Text style={s.more}>Chỉ xuất các ảnh bạn đã chọn, trừ ảnh đã loại.</Text>
-        ) : null}
-        <Field label="Kích thước" hint={longEdge ? `Cạnh dài tối đa ${longEdge} pixel` : 'Bằng kích thước file nguồn'}>
-          <ChipGroup label="Kích thước" options={SIZES} value={longEdge} onChange={setLongEdge} />
-        </Field>
-        <Field label="Chất lượng JPEG">
-          <ChipGroup label="Chất lượng JPEG" options={QUALITY} value={quality} onChange={setQuality} />
-        </Field>
-        <WatermarkField value={watermark} onChange={setWatermark} />
-        <Notice tone="info">
-          Ảnh được xuất từ bản JPEG đã tải lên máy chủ. File RAW chưa xử lý được ở đây, nên ảnh chỉ có RAW
-          sẽ không xuất được.
-        </Notice>
-        {start.error ? <ErrorText>{start.error}</ErrorText> : null}
-        <Button
-          label={count === undefined ? 'Xuất ảnh' : count === 0 ? 'Không có ảnh nào khớp' : `Xuất ${count} ảnh`}
-          loading={start.busy}
-          disabled={tracking || count === 0}
-          onPress={() => void start.run(submit)}
-        />
-      </Card>
+          <Field label="Chất lượng JPEG">
+            <ChipGroup label="Chất lượng JPEG" options={QUALITY} value={quality} onChange={setQuality} />
+          </Field>
+          <WatermarkField value={watermark} onChange={setWatermark} />
+          <Notice tone="info">
+            Ảnh được xuất từ bản JPEG đã tải lên máy chủ. File RAW chưa xử lý được ở đây, nên ảnh chỉ có RAW
+            sẽ không xuất được.
+          </Notice>
+          {start.error ? <ErrorText>{start.error}</ErrorText> : null}
+          <Button
+            label={count === undefined ? 'Xuất ảnh' : count === 0 ? 'Không có ảnh nào khớp' : `Xuất ${count} ảnh`}
+            loading={start.busy}
+            disabled={tracking || count === 0}
+            onPress={() => void start.run(submit)}
+          />
+        </Card>
+      )}
+
+      {device ? <DeviceCard {...device} /> : null}
 
       {skipped > 0 ? (
         <Notice>{`${skipped} ảnh không được xuất vì chưa có bản JPEG trên máy chủ.`}</Notice>
@@ -133,10 +154,52 @@ export function ExportPanel({
           onStopTracking={onStopTracking}
           onResume={onResume}
           onOpenResult={onOpenResult}
+          onSaveResult={onSaveResult}
           nameOf={nameOf}
         />
       ) : null}
     </ScrollView>
+  );
+}
+
+function DeviceCard({ save, upload }: DeviceActions) {
+  const action = useAction();
+  const [running, setRunning] = useState<'save' | 'upload' | null>(null);
+  const [uploaded, setUploaded] = useState(false);
+  const run = async (which: 'save' | 'upload') => {
+    setRunning(which);
+    setUploaded(false);
+    const ok = await action.run(which === 'save' ? save : upload);
+    setRunning(null);
+    if (ok && which === 'upload') setUploaded(true);
+  };
+  return (
+    <Card style={s.card}>
+      <Text style={s.headline}>Xuất ngay trên máy</Text>
+      <Text style={s.more}>
+        Dùng ảnh xem trước nên đủ để gửi khách xem, chưa đủ để in. Không kèm chữ đóng dấu.
+      </Text>
+      <View style={s.job}>
+        <Button
+          label="Lưu vào máy"
+          variant="secondary"
+          loading={running === 'save'}
+          disabled={action.busy}
+          onPress={() => void run('save')}
+          style={s.grow}
+        />
+        <Button
+          label="Lên kho lưu trữ"
+          variant="secondary"
+          loading={running === 'upload'}
+          disabled={action.busy}
+          onPress={() => void run('upload')}
+          style={s.grow}
+        />
+      </View>
+      {action.error ? <ErrorText>{action.error}</ErrorText> : null}
+      {uploaded ? <Notice tone="info">Đã tải ảnh lên nơi lưu trữ của bạn.</Notice> : null}
+    </Card>
   );
 }
 
@@ -146,6 +209,7 @@ function Progress({
   onStopTracking,
   onResume,
   onOpenResult,
+  onSaveResult,
   nameOf,
 }: {
   jobs: TrackedJob[];
@@ -153,8 +217,10 @@ function Progress({
   onStopTracking: () => void;
   onResume?: () => void;
   onOpenResult?: (job: TrackedJob) => void;
+  onSaveResult?: (job: TrackedJob) => Promise<void>;
   nameOf: (imageId: string) => string | undefined;
 }) {
+  const saving = useAction();
   const sum = summarize(jobs);
   const percent = Math.round(sum.progress * 100);
   const headline = sum.finished
@@ -192,6 +258,7 @@ function Progress({
         <Button label="Theo dõi lại" variant="secondary" onPress={onResume} />
       ) : null}
 
+      {saving.error ? <ErrorText>{saving.error}</ErrorText> : null}
       <View style={s.jobs}>
         {[...jobs].sort((a, b) => ORDER[a.status] - ORDER[b.status]).slice(0, MAX_ROWS).map(j => (
           <View key={j.id} style={s.job}>
@@ -205,6 +272,14 @@ function Progress({
             <View>
               <Pill label={STATUS[j.status].label} tone={STATUS[j.status].tone} />
             </View>
+            {j.status === 'done' && onSaveResult ? (
+              <Button
+                label="Lưu vào máy"
+                variant="ghost"
+                disabled={saving.busy}
+                onPress={() => void saving.run(() => onSaveResult(j))}
+              />
+            ) : null}
             {j.status === 'done' && onOpenResult ? (
               <Button label="Mở" variant="ghost" onPress={() => onOpenResult(j)} />
             ) : null}

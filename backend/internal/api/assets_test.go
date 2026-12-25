@@ -350,7 +350,14 @@ func TestListSessions(t *testing.T) {
 func TestNULInEXIFIsStripped(t *testing.T) {
 	c := newAuthed(t)
 	sid := mkSession(t, c)
-	img := protocol.ImageInput{ClientID: "c1", Filename: "a.NEF", CameraID: "Z9\x00\x00",
+	var cam struct{ ID string }
+	if rec := c.do(t, "POST", "/v1/cameras", protocol.RegisterCameraRequest{
+		Manufacturer: "Nikon", Model: "Z 9\x00\x00", Transport: "usb"}); rec.Code != 200 {
+		t.Fatalf("cameras: %d %s", rec.Code, rec.Body.String())
+	} else if err := json.Unmarshal(rec.Body.Bytes(), &cam); err != nil {
+		t.Fatal(err)
+	}
+	img := protocol.ImageInput{ClientID: "c1", Filename: "a.NEF", CameraID: cam.ID,
 		EXIF: map[string]any{"iso": 800, "lens": "85mm\x00\x00", "list": []any{"x\x00"}}}
 
 	if rec := c.do(t, "POST", "/v1/sessions/"+sid+"/images/batch",
@@ -358,7 +365,7 @@ func TestNULInEXIFIsStripped(t *testing.T) {
 		t.Fatalf("batch: %d %s", rec.Code, rec.Body.String())
 	}
 	body := c.do(t, "GET", "/v1/sessions/"+sid+"/changes", nil).Body.String()
-	if strings.Contains(body, `\u0000`) || !strings.Contains(body, `"cameraId":"Z9"`) || !strings.Contains(body, `"lens":"85mm"`) {
+	if strings.Contains(body, `\u0000`) || !strings.Contains(body, `"cameraId":"`+cam.ID+`"`) || !strings.Contains(body, `"lens":"85mm"`) {
 		t.Errorf("changes = %s", body)
 	}
 	img.ClientID = "c\x00"

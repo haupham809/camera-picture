@@ -22,6 +22,7 @@ import { CullingWatcher } from '@app/state/cullingReport';
 import { settleLooks } from '@app/state/exportTracker';
 import { probeFeatures } from '@app/state/features';
 import { photoLookPatch } from '@app/state/look';
+import { PresetStore } from '@app/state/presets';
 import { SessionSync } from '@app/state/sessionSync';
 import { readFileSync } from 'node:fs';
 
@@ -361,12 +362,29 @@ async function main() {
   const kept = reopened.getSnapshot().edits.get(firstId);
   check('đổi cờ giữ nguyên điểm và override', kept?.rating === 5 && kept.overrides?.exposure === 0.2);
 
-  const withExif = { ...shots(1, 1)[0]!, exif: { iso: 400, aperture: 'f/2.8' }, cameraId: 'cam-1' };
+  // --- máy ảnh ---
+  console.log('\nMáy ảnh');
+  const cam = await c.registerCamera({
+    manufacturer: 'Nikon', model: 'Z 8', firmware: '2.10', transport: 'wifi', capabilities: ['remoteShutter'],
+  });
+  check('đăng ký máy ảnh trả về id', !!cam.ID && cam.Model === 'Z 8', JSON.stringify(cam));
+  const again = await c.registerCamera({ manufacturer: 'Nikon', model: 'Z 8', transport: 'usb' });
+  check('cắm lại cùng thân máy không sinh id mới', again.ID === cam.ID);
+  check('đường truyền theo lần gần nhất', again.Transport === 'usb', again.Transport);
+  const tagged = (clientId: string, cameraId: string) => [{ ...shots(7, 1)[0]!, clientId, cameraId }];
+  await expectError(
+    'ảnh gắn máy ảnh không có thật bị từ chối',
+    () => c.batchImages(session.ID, tagged('BOGUS', '00000000-0000-0000-0000-000000000000')),
+    'invalid_input',
+  );
+  await expectError('id của SDK không phải id máy ảnh', () => c.batchImages(session.ID, tagged('SDK', 'cam-1')), 'invalid_input');
+
+  const withExif = { ...shots(1, 1)[0]!, exif: { iso: 400, aperture: 'f/2.8' }, cameraId: cam.ID };
   const exifBatch = await c.batchImages(session.ID, [withExif]);
   check('EXIF tới sau được tính là cập nhật', exifBatch.updated === 1, `${exifBatch.updated}`);
   await reopened.sync();
   const exifImage = reopened.getSnapshot().images.find(i => i.id === firstId);
-  check('EXIF đi qua nguyên vẹn', exifImage?.exif?.iso === 400 && exifImage.cameraId === 'cam-1');
+  check('EXIF đi qua nguyên vẹn', exifImage?.exif?.iso === 400 && exifImage.cameraId === cam.ID);
 
   // --- preset ---
   console.log('\nPreset');
@@ -395,6 +413,22 @@ async function main() {
     reopened.getSnapshot().edits.get(firstId)?.rating === 4,
     reopened.getSnapshot().editError?.message,
   );
+  // Preset tự lưu: chỉ có bộ chỉnh màu, không có LUT.
+  const own = await c.createBasicPreset('Cưới ấm', { exposure: 1.5, temperature: 0.35 });
+  check('lưu bộ chỉnh màu thành preset', !!own.id && own.basic?.exposure === 1.5, JSON.stringify(own));
+  await expectError('tên preset rỗng bị từ chối', () => c.createBasicPreset('   ', { exposure: 1 }), 'invalid_input');
+  const presetStore = new PresetStore(c);
+  await presetStore.reload();
+  const listed = presetStore.getSnapshot();
+  check(
+    'danh sách trả lại nguyên bộ chỉnh màu, không lỗi LUT',
+    listed.error === null && listed.presets.find(p => p.id === own.id)?.basic?.temperature === 0.35,
+    JSON.stringify(listed),
+  );
+  await c.renamePreset(own.id, 'Cưới ấm 2');
+  const renamedOwn = (await c.listPresets()).find(p => p.id === own.id);
+  check('đổi tên không làm mất bộ chỉnh màu', renamedOwn?.name === 'Cưới ấm 2' && renamedOwn.basic?.exposure === 1.5);
+
   const beforeAsset = await pullAllChanges(c, session.ID, afterEdit.revision);
 
   // --- asset ---
@@ -467,6 +501,16 @@ async function main() {
     () => attacker.putEdit(firstId, { rating: 1, flagged: false, rejected: false }),
     'not_found',
   );
+  const theirs = await attacker.createSession('Buổi khác');
+  await expectError(
+    'không gắn được máy ảnh của người khác',
+    () => attacker.batchImages(theirs.ID, tagged('STOLEN', cam.ID)),
+    'invalid_input',
+  );
+  check('không thấy preset của người khác', (await attacker.listPresets()).every(p => p.id !== own.id));
+  await expectError('không xoá được preset của người khác', () => attacker.deletePreset(own.id), 'not_found');
+  await c.deletePreset(own.id);
+  check('xoá preset tự lưu', (await c.listPresets()).every(p => p.id !== own.id));
   await expectError(
     'không có token thì bị từ chối',
     () => new ApiClient({ baseUrl: BASE }).me(),

@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image/png"
+	"maps"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/imaging/adjust"
 	"github.com/hauph/camera/backend/internal/imaging/lut"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
@@ -55,17 +58,40 @@ func (s *Service) List(ctx context.Context, userID string) ([]Preset, error) {
 }
 
 func (s *Service) Create(ctx context.Context, userID, name, cube string) (Preset, error) {
-	name, err := cleanName(name)
+	l, err := Convert(cube)
 	if err != nil {
 		return Preset{}, err
 	}
-	l, err := Convert(cube)
+	return s.create(ctx, userID, name, nil, l)
+}
+
+// CreateBasic lưu bộ thanh chỉnh người dùng vừa kéo thành preset dùng lại được.
+func (s *Service) CreateBasic(ctx context.Context, userID, name string, basic map[string]float64) (Preset, error) {
+	if len(basic) == 0 {
+		return Preset{}, fmt.Errorf("%w: chưa có chỉnh màu nào để lưu", ErrInvalid)
+	}
+	for k, v := range basic {
+		// Từ chối thay vì bỏ qua: khoá lạ nghĩa là app và server hiểu khác nhau, và
+		// lưu êm một nửa thì người dùng chỉ thấy preset "ra màu khác".
+		limit := adjust.Limit(k)
+		if limit == 0 {
+			return Preset{}, fmt.Errorf("%w: không có thanh chỉnh %q", ErrInvalid, k)
+		}
+		if !(math.Abs(v) <= limit) {
+			return Preset{}, fmt.Errorf("%w: %s phải nằm trong khoảng ±%g", ErrInvalid, k, limit)
+		}
+	}
+	return s.create(ctx, userID, name, maps.Clone(basic), LUT{})
+}
+
+func (s *Service) create(ctx context.Context, userID, name string, basic map[string]float64, l LUT) (Preset, error) {
+	name, err := cleanName(name)
 	if err != nil {
 		return Preset{}, err
 	}
 	now := s.clock()
 	p := Preset{
-		ID: ids.New(), UserID: userID, Name: name,
+		ID: ids.New(), UserID: userID, Name: name, Basic: basic,
 		Version: protocol.PresetVersion, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.repo.Create(ctx, p, l, MaxPerUser); err != nil {

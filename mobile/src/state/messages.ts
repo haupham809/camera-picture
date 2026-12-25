@@ -1,5 +1,14 @@
 import { toApiError } from '../api/client';
 
+/**
+ * Lỗi mà `message` đã là câu cho người dùng: hỏng ngay trên máy, không có mã của server.
+ *
+ * Nhận diện bằng `name` chứ không `instanceof`, cùng lý do với `toApiError`.
+ */
+export class UserError extends Error {
+  override name = 'UserError';
+}
+
 type Context = 'signin' | 'signup' | 'oidc' | 'link' | 'general';
 
 /**
@@ -10,6 +19,7 @@ type Context = 'signin' | 'signup' | 'oidc' | 'link' | 'general';
  * của server (dòng nào trong .cube hỏng) là thứ duy nhất giúp người dùng sửa.
  */
 export function errorText(e: unknown, context: Context = 'general'): string {
+  if ((e as { name?: unknown } | null)?.name === 'UserError') return (e as Error).message;
   const err = toApiError(e);
   switch (err.code) {
     case 'network':

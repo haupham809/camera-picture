@@ -83,6 +83,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
 	mux.HandleFunc("POST /v1/images/{imageID}/assets/upload-url", s.requireAuth(s.assetUploadURL))
+	mux.HandleFunc("POST /v1/cameras", s.requireAuth(s.registerCamera))
 	mux.HandleFunc("POST /v1/images/{imageID}/assets/confirm", s.requireAuth(s.confirmAsset))
 	mux.HandleFunc("GET /v1/images/{imageID}/assets/{tier}/download-url", s.requireAuth(s.assetDownloadURL))
 	mux.HandleFunc("DELETE /v1/images/{imageID}", s.requireAuth(s.deleteImage))
@@ -125,6 +126,45 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusCreated, sess)
+}
+
+// registerCamera ghi nhận thân máy đang kết nối và trả về id do máy chủ cấp.
+//
+// App gọi khi kết nối được máy ảnh, rồi gắn id đó vào mỗi ảnh đẩy lên. Id của
+// phiên kết nối (do SDK cấp) KHÔNG dùng được cho việc này: hợp đồng capture nói
+// rõ nó chỉ ổn định trong một phiên, nên lần cắm sau sẽ là một id khác.
+func (s *Server) registerCamera(w http.ResponseWriter, r *http.Request) {
+	var req protocol.RegisterCameraRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	// SDK máy ảnh hay độn NUL vào chuỗi, và Postgres không lưu được NUL.
+	req = req.StripNUL()
+	if req.Manufacturer == "" || req.Model == "" || len(req.Manufacturer)+len(req.Model) > 200 {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput,
+			"manufacturer và model không được rỗng hoặc quá dài")
+		return
+	}
+	// Ràng buộc CHECK dưới cơ sở dữ liệu cũng chặn, nhưng lỗi từ đó là 500 khó
+	// hiểu; chặn ở đây để client nhận đúng 400 kèm lý do.
+	if req.Transport != "usb" && req.Transport != "wifi" {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput,
+			`transport phải là "usb" hoặc "wifi"`)
+		return
+	}
+
+	user, ok := userFrom(r.Context())
+	if !ok {
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
+		return
+	}
+
+	cam, err := s.store.RegisterCamera(r.Context(), user.ID, req)
+	if err != nil {
+		s.failStore(w, err, "RegisterCamera")
+		return
+	}
+	respond(w, http.StatusOK, cam)
 }
 
 const maxSearchBytes = 200
@@ -434,7 +474,7 @@ func (s *Server) failStore(w http.ResponseWriter, err error, op string) {
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 	case errors.Is(err, store.ErrConflict):
 		fail(w, http.StatusConflict, protocol.ErrCodeConflict, err.Error())
-	case errors.Is(err, store.ErrInvalidCursor):
+	case errors.Is(err, store.ErrInvalidCursor), errors.Is(err, store.ErrInvalidInput):
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
 	default:
 		s.log.Error("lỗi store", "op", op, "err", err)

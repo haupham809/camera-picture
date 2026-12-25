@@ -197,6 +197,7 @@ function AdjustDemo({ edit, onSave, look, onCopy }: {
         onUndo={() => setH(history.undo)}
         onRedo={() => setH(history.redo)}
         onCopy={() => onCopy(a)}
+        onSavePreset={async () => {}}
         onPaste={look ? () => setH(prev => history.change(prev, look.adjustments)) : undefined}
       />
     </View>
@@ -350,6 +351,8 @@ function ExportDemo({ api, items }: { api: Api; items: ReturnType<typeof demoSho
       onStopTracking={() => abort.current?.abort()}
       onResume={() => void track(jobs?.map(j => j.id) ?? [])}
       onOpenResult={() => {}}
+      onSaveResult={async () => {}}
+      device={{ save: async () => {}, upload: async () => {} }}
       nameOf={id => shotOf(id)?.filename}
     />
   );

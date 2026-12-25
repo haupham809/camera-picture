@@ -3,6 +3,9 @@ import type { Adjustments } from './adjust';
 
 /** Một preset màu, ở dạng mà cả hai nền tảng đều dùng được. */
 export interface PresetVisual {
+  /** Bộ chỉnh màu người dùng tự lưu. Có nó thì preset không mang LUT: chọn preset là
+   *  chép các giá trị này sang ảnh. */
+  basic?: Readonly<Record<string, number>>;
   id: string;
   name: string;
   /** Đường dẫn ảnh hald 512x512, sinh bằng backend/cmd/lutconv. Dùng trên máy thật. */

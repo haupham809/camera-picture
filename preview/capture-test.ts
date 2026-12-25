@@ -392,6 +392,14 @@ async function main() {
     spec.results.listItems = [ITEM, { ...ITEM, id: 'DSC_0002' }];
     const items = await src.listItems('cam-1');
     check('listItems giải mã cả mảng', items.length === 2 && items[1].id === 'DSC_0002');
+
+    // Một trang có thể dài 200 ảnh: lỗi không nói ảnh thứ mấy thì không lần ra được.
+    spec.results.listItems = [ITEM, { ...ITEM, filename: 7 }];
+    const broken = await src.listItems('cam-1').then(
+      () => '',
+      (e: unknown) => String((e as Error).message),
+    );
+    check('phần tử hỏng trong listItems được chỉ đúng vị trí', broken.includes('items[1].filename'), broken);
     check(
       'không truyền con trỏ thì gửi chuỗi rỗng và cỡ trang mặc định',
       JSON.stringify(spec.argsOf('listItems')) === JSON.stringify(['cam-1', '', 200]),

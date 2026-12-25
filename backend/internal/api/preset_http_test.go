@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,38 @@ func (c *testClient) getLUT(id, inm string) *httptest.ResponseRecorder {
 	return rec
 }
 
+func TestBasicPreset(t *testing.T) {
+	repo := preset.NewMemRepo()
+	c := signUpAs(t, newPresetServer(repo), "a@example.com")
+
+	rec := c.do(t, "POST", "/v1/presets", map[string]any{"name": "Cưới ấm", "basic": map[string]float64{"exposure": -2.5, "tint": 0.1}})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("tạo: %d %s", rec.Code, rec.Body)
+	}
+	p := decodeInto[presetPayload](t, rec)
+	list := decodeInto[struct{ Presets []presetPayload }](t, c.do(t, "GET", "/v1/presets", nil)).Presets
+	if len(list) != 1 || list[0].Basic["exposure"] != -2.5 || list[0].Basic["tint"] != 0.1 {
+		t.Errorf("danh sách = %+v", list)
+	}
+	wantError(t, c.getLUT(p.ID, ""), http.StatusNotFound, protocol.ErrCodeNotFound)
+	if hald, err := (exportLUTs{repo}).HaldPNG(context.Background(), userID(t, c), p.ID); hald != nil || err != nil {
+		t.Errorf("bộ kết xuất phải coi là không có LUT, nhận %v, %v", hald, err)
+	}
+
+	for name, body := range map[string]map[string]any{
+		"rỗng":      {"name": "x", "basic": map[string]float64{}},
+		"khoá lạ":   {"name": "x", "basic": map[string]float64{"clarity": 0.1}},
+		"cường độ":  {"name": "x", "basic": map[string]float64{"amount": 0.5}},
+		"quá biên":  {"name": "x", "basic": map[string]float64{"contrast": 1.1}},
+		"cả hai":    {"name": "x", "cube": tinyCube, "basic": map[string]float64{"tint": 0.1}},
+		"thiếu tên": {"name": " ", "basic": map[string]float64{"tint": 0.1}},
+	} {
+		if rec := c.do(t, "POST", "/v1/presets", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestPresetLifecycle(t *testing.T) {
 	repo := &countingRepo{Repo: preset.NewMemRepo()}
 	c := signUpAs(t, newPresetServer(repo), "a@example.com")
@@ -141,7 +174,7 @@ func TestPresetLifecycle(t *testing.T) {
 	if rec := c.getLUT(p.ID, `"khac"`); rec.Code != 200 {
 		t.Errorf("ETag cũ: %d, muốn 200", rec.Code)
 	}
-	if got := decodeInto[struct{ Presets []presetPayload }](t, list); len(got.Presets) != 1 || got.Presets[0] != p {
+	if got := decodeInto[struct{ Presets []presetPayload }](t, list); len(got.Presets) != 1 || !reflect.DeepEqual(got.Presets[0], p) {
 		t.Errorf("danh sách = %+v", got)
 	}
 

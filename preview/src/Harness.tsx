@@ -7,6 +7,9 @@ import { PresetsScreen } from '@app/screens/PresetsScreen';
 import type { ShotView } from '@app/screens/types';
 import { applyCull, toRequest } from '@app/features/cull/selection';
 import type { PhotoLook } from '@app/state/look';
+import { toBasic } from '@app/state/presets';
+import { idleSnapshot } from '@app/state/tetherController';
+import type { Tether } from '@app/state/useTether';
 import { copyText, pickCubeFile, tabTokenStore } from './webAdapters';
 import { SignInScreen } from '@app/screens/SignInScreen';
 import { SessionsScreen } from '@app/screens/SessionsScreen';
@@ -56,12 +59,28 @@ const appProps: AppProps = {
 };
 let demoSource: ReturnType<typeof createDemoCaptureSource> | null = null;
 
+/** Máy ảnh phải tải cả RAW mới xem được, và không báo pin: chỉ vài đường capture có. */
+const heavyTether: Tether = {
+  ...idleSnapshot(),
+  available: true,
+  camera: { id: 'c', manufacturer: 'Nikon', model: 'Z 8', transport: 'usb', capabilities: ['remoteShutter'] },
+  previewNeedsFullDownload: true,
+  connect: async () => {},
+  disconnect: async () => {},
+  retry: () => {},
+  triggerShutter: async () => {},
+  browseCard: async () => [],
+  importItems: () => 0,
+  storageChanged: () => {},
+};
+
 const locked = { enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
 
 export function Harness() {
   const [shots] = useState(() => demoShots(12));
   const [shot, setShot] = useState<ShotView>(shots[0]!);
   const [look, setLook] = useState<PhotoLook>({ ...NEUTRAL, presetId: 'warm', amount: 0.85 });
+  const [presets, setPresets] = useState(demoPresets);
   const { presetId } = look;
   const [storage, setStorage] = useState<StorageProvider>('managed');
   const hash = typeof window !== 'undefined' ? window.location.hash.replace('#', '') : '';
@@ -116,11 +135,25 @@ export function Harness() {
           />
         );
 
+      case 'tether-fulldownload':
+        return (
+          <TetherScreen
+            title="Minh & Lan — Tiệc cưới"
+            shots={shots.map(x => ({ ...x, uri: '' }))}
+            camera={null}
+            tether={heavyTether}
+            presets={demoPresets}
+            presetId={presetId}
+            onOpenShot={() => {}}
+            onBack={() => {}}
+          />
+        );
+
       case 'photo':
         return (
           <PhotoScreen
             shot={shot}
-            presets={demoPresets}
+            presets={presets}
             look={look}
             onLookChange={(_id, next) => setLook(next)}
             onCull={action =>
@@ -137,6 +170,7 @@ export function Harness() {
             onExport={() => {}}
             onCopyLook={() => {}}
             onManagePresets={() => {}}
+            onSavePreset={async (name, a) => setPresets(p => [...p, { id: `own-${p.length}`, name, basic: toBasic(a) }])}
             onBack={() => {}}
             onClientMode={() => {}}
           />
@@ -177,7 +211,7 @@ export function Harness() {
       case 'presets':
         return (
           <PresetsScreen
-            presets={demoPresets.filter(p => p.id !== 'none')}
+            presets={[...demoPresets.filter(p => p.id !== 'none'), { id: 'own', name: 'Cưới ấm', basic: { exposure: 0.5 } }]}
             onRetry={() => {}}
             onCreate={async () => {}}
             onRename={async () => {}}

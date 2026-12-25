@@ -10,6 +10,7 @@
  */
 
 import { createDemoCaptureSource, type DemoCaptureOptions } from '@app/capture/demoCaptureSource';
+import type { RegisterCameraRequest } from '@app/api/client';
 import type { CameraInfo, CaptureItemRef, CaptureSource, ImageHandle } from '@app/capture/types';
 import { TetherController, type TetherControllerOptions } from '@app/state/tetherController';
 import {
@@ -80,6 +81,10 @@ const offline = () => apiError(0, 'network');
 class FakeServer implements UploadClient {
   images = new Map<string, Map<string, string>>();
   batches: string[][] = [];
+  /** cameraId nhận được theo clientId, lấy bản gửi sau cùng. */
+  cameraIds = new Map<string, string | undefined>();
+  registered: RegisterCameraRequest[] = [];
+  register: () => Promise<{ ID: string }> = async () => ({ ID: 'srv-cam' });
   requested: Array<{ imageId: string; tier: string; byteSize: number }> = [];
   confirmed: Array<{ imageId: string; storageKey: string; tier: string; byteSize: number }> = [];
   selected: 'device' | 'managed' | 'google_drive' = 'device';
@@ -96,9 +101,10 @@ class FakeServer implements UploadClient {
     return [...(this.images.get(session)?.keys() ?? [])];
   }
 
-  async batchImages(sessionId: string, images: Array<{ clientId: string }>) {
+  async batchImages(sessionId: string, images: Array<{ clientId: string; cameraId?: string }>) {
     const ids = images.map(i => i.clientId);
     this.batches.push(ids);
+    for (const i of images) this.cameraIds.set(i.clientId, i.cameraId);
     const err = this.failBatch?.(ids);
     if (err) throw err;
     const table = this.images.get(sessionId) ?? new Map<string, string>();
@@ -109,6 +115,10 @@ class FakeServer implements UploadClient {
       throw offline();
     }
     return { ids: Object.fromEntries(ids.map(id => [id, table.get(id)!])) };
+  }
+  registerCamera(req: RegisterCameraRequest) {
+    this.registered.push(req);
+    return this.register();
   }
   async storageOptions() {
     const err = this.failOptions?.();
@@ -773,9 +783,74 @@ async function controllerTests() {
   }
 }
 
+async function cameraTests() {
+  console.log('\nTether: đăng ký máy ảnh');
+  const connected = async (register?: FakeServer['register']) => {
+    const x = newTether();
+    if (register) x.server.register = register;
+    const ledger = createSessionLedger();
+    const t = x.make({ ledger });
+    t.start();
+    await flush();
+    await t.connect(CAM);
+    await flush();
+    return { ...x, t, ledger };
+  };
+  {
+    const { source, server, t } = await connected();
+    const a = source.shoot();
+    await flush();
+    const req = server.registered[0];
+    check('nối máy là đăng ký, kèm khả năng', server.registered.length === 1 && !!req?.model && (req.capabilities?.length ?? 0) > 0, req);
+    check('ảnh mang id do máy chủ cấp, không phải id của SDK', server.cameraIds.get(a.id) === 'srv-cam', server.cameraIds.get(a.id));
+    await t.disconnect();
+    await flush();
+    await t.connect(CAM);
+    await flush();
+    check('nối lại cùng máy không đăng ký lại', server.registered.length === 1);
+    t.dispose();
+  }
+  {
+    const { source, server, t } = await connected(async () => {
+      throw apiError(501, 'not_configured');
+    });
+    const a = source.shoot();
+    await flush();
+    check('đăng ký bị từ chối: ảnh vẫn lên, không kèm id', server.ids('s1').includes(a.id) && server.cameraIds.get(a.id) === undefined);
+    source.shoot();
+    await flush();
+    check('bị từ chối thì không hỏi lại ở mỗi lô', server.registered.length === 1, server.registered.length);
+    check('không báo lỗi cho người đang chụp', t.getSnapshot().error === null, t.getSnapshot().error);
+    t.dispose();
+  }
+  {
+    let up = false;
+    const { source, server, t } = await connected(async () => {
+      if (!up) throw offline();
+      return { ID: 'srv-cam' };
+    });
+    up = true;
+    const a = source.shoot();
+    await flush();
+    check('mất mạng lúc nối: lô ảnh kế tiếp đăng ký lại', server.cameraIds.get(a.id) === 'srv-cam', server.registered.length);
+    t.dispose();
+  }
+  {
+    const { source, server, clock, t } = await connected(() => new Promise(() => {}));
+    const a = source.shoot();
+    await flush();
+    check('đang chờ id thì lô ảnh nán lại', !server.ids('s1').includes(a.id));
+    await clock.advance(3000);
+    check('đăng ký treo: ảnh vẫn lên sau vài giây', server.ids('s1').includes(a.id));
+    t.dispose();
+    check('không để sót hẹn giờ', clock.size === 0, clock.size);
+  }
+}
+
 async function main() {
   await queueTests();
   await controllerTests();
+  await cameraTests();
   console.log(`\n${passed} đạt, ${failed} hỏng`);
   process.exit(failed === 0 ? 0 : 1);
 }

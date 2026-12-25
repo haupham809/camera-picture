@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { CreateShareOptions, FeaturesApi, SessionExportOptions, ShareSummary } from '../features/api';
 import type { CullAction } from '../features/cull/selection';
 import { SuggestionPanel } from '../features/cull/SuggestionPanel';
-import { ExportPanel } from '../features/export/ExportPanel';
+import { ExportPanel, type DeviceActions } from '../features/export/ExportPanel';
 import type { TrackedJob } from '../features/export/jobs';
 import { SharePanel } from '../features/share/SharePanel';
 import type { CullingWatcher } from '../state/cullingReport';
@@ -166,6 +166,9 @@ export function ExportScreen({
   single,
   onStart,
   onOpenResult,
+  onSaveResult,
+  device,
+  serverOff,
   openError,
 }: Common & {
   exporter: ExportTracker;
@@ -176,6 +179,10 @@ export function ExportScreen({
   /** Lưu cho xong chỉnh sửa rồi xếp việc. Ném lỗi khi không xếp được. */
   onStart: (ids: string[] | null, opts: SessionExportOptions) => Promise<void>;
   onOpenResult: (job: TrackedJob) => void;
+  onSaveResult?: (job: TrackedJob) => Promise<void>;
+  /** Chỉ dùng khi `single`. */
+  device?: DeviceActions;
+  serverOff?: boolean;
   openError?: string | null;
 }) {
   const state = useObservable(exporter, exporter.getSnapshot());
@@ -194,6 +201,9 @@ export function ExportScreen({
         onStopTracking={() => exporter.stop()}
         onResume={() => exporter.resume()}
         onOpenResult={onOpenResult}
+        onSaveResult={onSaveResult}
+        device={single ? device : undefined}
+        serverOff={serverOff}
         nameOf={id => byId.get(id)?.filename}
       />
     </Frame>

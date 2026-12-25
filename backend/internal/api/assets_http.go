@@ -130,8 +130,14 @@ func (s *Server) assetUploadURL(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	sess, err := s.store.GetSession(r.Context(), sessionID)
+	if err != nil {
+		s.failStore(w, err, "GetSession")
+		return
+	}
 	target, err := p.Upload(r.Context(), userID, storage.UploadSpec{
 		Key: key, Size: req.ByteSize, Name: displayName(img, req.Tier),
+		Folder: storage.FolderPath(sess.StartedAt, sess.Name, req.Tier),
 	})
 	if err != nil {
 		s.failStorage(w, err)

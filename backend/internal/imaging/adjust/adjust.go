@@ -90,6 +90,18 @@ func FromOverrides(m map[string]any) Adjustments {
 	}
 }
 
+// Limit là biên tuyệt đối của một thanh chỉnh, 0 nếu không có thanh nào tên đó.
+// Amount không tính: nó là cường độ LUT, không phải chỉnh màu.
+func Limit(key string) float64 {
+	switch key {
+	case "exposure":
+		return MaxExposure
+	case "contrast", "temperature", "tint", "saturation", "highlights", "shadows":
+		return 1
+	}
+	return 0
+}
+
 // IsNeutral cho biết phần chỉnh màu không làm gì. Không xét Amount: cường độ LUT
 // vô nghĩa khi không có LUT, nên nó không khiến ảnh thành "đã chỉnh màu".
 func (a Adjustments) IsNeutral() bool {

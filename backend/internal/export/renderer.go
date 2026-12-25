@@ -40,8 +40,10 @@ func (r Renderer) Render(ctx context.Context, userID, key string, p Payload) (Re
 		if err != nil {
 			return Rendered{}, fmt.Errorf("đọc preset: %w", err)
 		}
-		if opt.LUT, err = cubeFromHald(hald); err != nil {
-			return Rendered{}, Permanent("preset của ảnh này bị hỏng", err)
+		if hald != nil {
+			if opt.LUT, err = cubeFromHald(hald); err != nil {
+				return Rendered{}, Permanent("preset của ảnh này bị hỏng", err)
+			}
 		}
 	}
 

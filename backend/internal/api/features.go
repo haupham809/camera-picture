@@ -272,5 +272,8 @@ func (l exportLUTs) HaldPNG(ctx context.Context, userID, presetID string) ([]byt
 		return nil, export.ErrNotFound
 	}
 	lut, err := l.presets.LUT(ctx, userID, presetID)
+	if errors.Is(err, preset.ErrNoLUT) {
+		return nil, nil
+	}
 	return lut.PNG, exportErr(err)
 }

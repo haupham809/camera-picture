@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { ADJUST_KEYS, NEUTRAL, type Adjustments } from '../../color/adjust';
-import { Button, Divider } from '../../ui/components';
+import { ADJUST_KEYS, isNeutral, NEUTRAL, type Adjustments } from '../../color/adjust';
+import { Button, Divider, Input } from '../../ui/components';
 import { colors, spacing } from '../../ui/theme';
-import { IconButton, PanelHeader } from '../widgets';
+import { useAction } from '../../ui/useAction';
+import { ErrorText, IconButton, PanelHeader } from '../widgets';
 import { AdjustSlider } from './AdjustSlider';
 import { shallowEqual } from './history';
 
@@ -29,6 +31,7 @@ export function AdjustPanel({
   onRedo,
   onCopy,
   onPaste,
+  onSavePreset,
   hasPreset = true,
 }: {
   value: Adjustments;
@@ -45,6 +48,8 @@ export function AdjustPanel({
   onCopy?: () => void;
   /** Bỏ trống khi chưa có gì để dán: nút sẽ mờ đi. */
   onPaste?: () => void;
+  /** Lưu các giá trị này thành preset. Ném lỗi khi hỏng. */
+  onSavePreset?: (name: string) => Promise<unknown>;
   /** Không có preset thì cường độ LUT không tác động gì, nên ẩn đi. */
   hasPreset?: boolean;
 }) {
@@ -78,6 +83,7 @@ export function AdjustPanel({
             }}
           />
         ))}
+        {onSavePreset ? <SavePreset disabled={isNeutral(value)} onSave={onSavePreset} /> : null}
       </ScrollView>
 
       <Divider />
@@ -110,6 +116,45 @@ export function AdjustPanel({
   );
 }
 
+function SavePreset({ disabled, onSave }: { disabled: boolean; onSave: (name: string) => Promise<unknown> }) {
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState('');
+  const { busy, error, setError, run } = useAction();
+  const close = () => {
+    setNaming(false);
+    setName('');
+    setError(null);
+  };
+
+  if (!naming) {
+    return (
+      <Button label="Lưu thành preset" variant="secondary" disabled={disabled} onPress={() => setNaming(true)} />
+    );
+  }
+  return (
+    <View style={s.save}>
+      <Input
+        value={name}
+        onChangeText={setName}
+        autoFocus
+        placeholder="Tên preset"
+        accessibilityLabel="Tên preset"
+      />
+      {error ? <ErrorText>{error}</ErrorText> : null}
+      <View style={s.actions}>
+        <Button
+          label="Lưu"
+          loading={busy}
+          disabled={disabled || !name.trim()}
+          onPress={() => void run(() => onSave(name.trim())).then(ok => ok && close())}
+          style={s.action}
+        />
+        <Button label="Huỷ" variant="ghost" disabled={busy} onPress={close} style={s.action} />
+      </View>
+    </View>
+  );
+}
+
 /** Phơi sáng hiện theo EV vì đó là đơn vị nhiếp ảnh gia nghĩ bằng; phần còn lại
  *  theo thang −100..100 quen thuộc. Dấu cộng luôn hiện để phân biệt hai chiều. */
 export function formatAdjust(key: keyof Adjustments, v: number): string {
@@ -123,6 +168,7 @@ const s = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: colors.background, padding: spacing.lg, gap: spacing.sm },
   scroll: { flex: 1 },
   list: { gap: spacing.xs, paddingBottom: spacing.md },
+  save: { gap: spacing.sm },
   actions: { flexDirection: 'row', gap: spacing.sm },
   action: { flex: 1, paddingHorizontal: spacing.sm },
 });

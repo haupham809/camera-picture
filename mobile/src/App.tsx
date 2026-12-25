@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClient, memoryTokenStore, toApiError, type TokenStore } from './api/client';
 import type { OidcAdapter, PurchaseAdapter, User } from './account/types';
 import { createCaptureSource, type CaptureSource } from './capture';
 import { NEUTRAL } from './color/adjust';
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
+import { createDeviceExporter, type DeviceRender } from './export';
 import type { CreateShareOptions, SessionExportOptions } from './features/api';
 import { BatchNotice } from './features/cull/BatchNotice';
 import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
@@ -83,6 +85,14 @@ export interface AppProps {
 
 const openInBrowser = (url: string): Promise<unknown> => Linking.openURL(url);
 
+export function App(props: AppProps) {
+  return (
+    <SafeAreaProvider>
+      <Shell {...props} />
+    </SafeAreaProvider>
+  );
+}
+
 /**
  * Vỏ ứng dụng và điều hướng.
  *
@@ -94,7 +104,7 @@ const openInBrowser = (url: string): Promise<unknown> => Linking.openURL(url);
  * Khi luồng phức tạp lên (tab, quay lại theo lịch sử), hãy thay bằng
  * react-navigation. Đừng cố kéo dài cái này.
  */
-export function App({
+function Shell({
   baseUrl = 'http://127.0.0.1:8420',
   tokens,
   captureSource,
@@ -202,6 +212,10 @@ export function App({
   const tools = useSessionTools(active, sync.session);
   const batch = useObservable(tools.batch, IDLE_BATCH);
   const previewUrls = useMemo(() => (active ? new PreviewUrls(active) : null), [active]);
+  const deviceExporter = useMemo(
+    () => (active && previewUrls ? createDeviceExporter(active, previewUrls) : null),
+    [active, previewUrls],
+  );
 
   const uploaded = useMemo(
     () => new Set(sync.images.filter(i => i.assets?.preview).map(i => i.clientId)),
@@ -411,6 +425,20 @@ export function App({
     } else await tools.exporter.startSession(sessionId, opts);
   };
 
+  /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
+  const renderOf = (x: ShotView): DeviceRender => {
+    const { presetId, amount, ...rest } = lookOf(x.id);
+    return {
+      imageId: x.id,
+      filename: x.filename,
+      uri: x.uri,
+      presetId,
+      preset: presets.presets.find(p => p.id === presetId),
+      amount,
+      adjustments: { ...rest, amount },
+    };
+  };
+
   // Màu chung của buổi chỉ nằm trên máy này. Không ghi xuống trước thì album hiện màu
   // gốc cho mọi tấm chưa chỉnh riêng, trong khi lưới ảnh ở đây lại có màu.
   const prepareShare = async (opts: CreateShareOptions) => {
@@ -430,7 +458,9 @@ export function App({
 
   return (
     <PreviewUrlsContext.Provider value={previewUrls}>
-      <View style={s.root}>
+      {/* Tai thỏ và thanh home xử lý ở ĐÚNG chỗ này, không rải vào từng màn hình. Trình
+          duyệt không có tai thỏ nên bản xem trước không bao giờ chỉ ra nếu thiếu. */}
+      <SafeAreaView style={s.root} edges={['top', 'bottom', 'left', 'right']}>
         <StatusBar barStyle="light-content" />
 
         {route.name === 'boot' && (
@@ -590,11 +620,12 @@ export function App({
             autoAdvance={autoAdvance}
             onAutoAdvanceChange={setAutoAdvance}
             onExport={
-              tools.off.export
+              tools.off.export && !deviceExporter
                 ? undefined
                 : () => setRoute({ ...route, name: 'export', ids: [shot.id], imageId: shot.id })
             }
             onManagePresets={() => setRoute({ ...route, name: 'presets' })}
+            onSavePreset={presets.store ? (name, a) => presets.store!.createFrom(name, a) : undefined}
             onBack={back}
             onClientMode={() => setRoute({ ...route, name: 'client' })}
           />
@@ -657,6 +688,7 @@ export function App({
             exporter={tools.exporter}
             ids={route.ids}
             single={!!route.imageId}
+            serverOff={!!tools.off.export}
             onStart={startExport}
             onOpenResult={job => {
               if (!job.imageId) return;
@@ -665,6 +697,23 @@ export function App({
                 .then(t => openUrl(t.url))
                 .catch(e => setOpenError(errorText(e)));
             }}
+            onSaveResult={
+              deviceExporter
+                ? async job => {
+                    if (!job.imageId) return;
+                    const name = shots.find(x => x.id === job.imageId)?.filename ?? 'anh';
+                    await deviceExporter.saveExported(job.imageId, name);
+                  }
+                : undefined
+            }
+            device={
+              deviceExporter && shot
+                ? {
+                    save: () => deviceExporter.save(renderOf(shot)),
+                    upload: () => deviceExporter.upload(renderOf(shot)),
+                  }
+                : undefined
+            }
             openError={openError}
             onBack={() => {
               setOpenError(null);
@@ -733,7 +782,7 @@ export function App({
             onBack={back}
           />
         )}
-      </View>
+      </SafeAreaView>
     </PreviewUrlsContext.Provider>
   );
 }

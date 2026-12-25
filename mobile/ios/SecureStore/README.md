@@ -5,9 +5,10 @@
 | `KeychainItem.swift` | Đọc, ghi, xoá một mục Keychain. Không phụ thuộc React |
 | `SecureStoreModule.swift` | Cầu nối React Native |
 | `SecureStoreModule.m` | Khai báo cầu nối |
+| `SecureStore.podspec` | Đưa module vào app qua `pod install`, đã khai trong Podfile |
 
-Thêm cả ba file vào target của app trong Xcode. Không cần thư viện hay entitlement nào.
-Thiếu chúng thì app vẫn chạy, nhưng mỗi lần mở lại phải đăng nhập.
+Không cần thư viện hay entitlement nào. Thiếu module này thì app vẫn chạy, nhưng mỗi lần
+mở lại phải đăng nhập.
 
 **Trạng thái:** mới kiểm tra kiểu bằng `swiftc`, chưa chạy trên máy thật. Cần thử:
 

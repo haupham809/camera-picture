@@ -41,15 +41,17 @@ func (s *Server) withPresets(next presetHandler) http.HandlerFunc {
 }
 
 type presetPayload struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Version   int       `json:"version"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+	// Basic có mặt nghĩa là preset thanh chỉnh: app chép giá trị vào ảnh, không có LUT.
+	Basic     map[string]float64 `json:"basic,omitempty"`
+	CreatedAt time.Time          `json:"createdAt"`
+	UpdatedAt time.Time          `json:"updatedAt"`
 }
 
 func toPresetPayload(p preset.Preset) presetPayload {
-	return presetPayload{p.ID, p.Name, p.Version, p.CreatedAt, p.UpdatedAt}
+	return presetPayload{p.ID, p.Name, p.Version, p.Basic, p.CreatedAt, p.UpdatedAt}
 }
 
 func (s *Server) listPresets(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
@@ -68,7 +70,9 @@ func (s *Server) listPresets(w http.ResponseWriter, r *http.Request, svc *preset
 
 type createPresetRequest struct {
 	Name string `json:"name"`
-	Cube string `json:"cube"`
+	// Đúng một trong hai.
+	Cube  string             `json:"cube"`
+	Basic map[string]float64 `json:"basic"`
 }
 
 func (s *Server) createPreset(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
@@ -89,7 +93,17 @@ func (s *Server) createPreset(w http.ResponseWriter, r *http.Request, svc *prese
 		return
 	}
 
-	p, err := svc.Create(r.Context(), userID, req.Name, req.Cube)
+	if req.Cube != "" && req.Basic != nil {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "chỉ gửi một trong hai: cube hoặc basic")
+		return
+	}
+	var p preset.Preset
+	var err error
+	if req.Basic != nil {
+		p, err = svc.CreateBasic(r.Context(), userID, req.Name, req.Basic)
+	} else {
+		p, err = svc.Create(r.Context(), userID, req.Name, req.Cube)
+	}
 	if err != nil {
 		s.failPreset(w, err, "CreatePreset")
 		return

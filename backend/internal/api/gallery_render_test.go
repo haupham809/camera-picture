@@ -142,7 +142,7 @@ func TestGalleryRender(t *testing.T) {
 		t.Error("không thấy chữ đóng dấu ở góc phải dưới")
 	}
 
-	edit(protocol.PutEditRequest{PresetID: "da-xoa", Overrides: map[string]any{"exposure": 1.0}})
+	edit(protocol.PutEditRequest{PresetID: ids.New(), Overrides: map[string]any{"exposure": 1.0}})
 	if m := meanGray(t, must(req)); m < 120 {
 		t.Errorf("preset đã xoá: phải còn phần chỉnh màu, độ sáng %v", m)
 	}

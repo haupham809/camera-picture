@@ -4,9 +4,10 @@ import type {
   BatchImagesResponse,
   ConfirmAssetRequest,
   ImageInput,
+  RegisterCameraRequest,
 } from '../api/client';
 import type { StorageProvider } from '../account/types';
-import type { CaptureItemRef, ImageHandle } from '../capture/types';
+import type { CameraInfo, CaptureItemRef, ImageHandle } from '../capture/types';
 
 /**
  * Hàng đợi đẩy ảnh vừa chụp lên máy chủ, cho MỘT buổi chụp.
@@ -41,6 +42,7 @@ export interface UploadClient {
   storageOptions(): Promise<{ selected: StorageProvider }>;
   requestUpload(imageId: string, req: { tier: AssetTier; byteSize: number }): Promise<AssetTicket>;
   confirmAsset(imageId: string, asset: ConfirmAssetRequest): Promise<void>;
+  registerCamera(req: RegisterCameraRequest): Promise<{ ID: string }>;
 }
 
 export interface PutResult {
@@ -117,6 +119,7 @@ async function readLocal(uri: string): Promise<Blob> {
 
 export interface LedgerEntry {
   readonly item: CaptureItemRef;
+  /** Id của SDK, chỉ có nghĩa trên máy này. Id gửi lên server nằm ở `cameras`. */
   cameraId?: string;
   /** Người dùng tự chọn từ thẻ, không phải ảnh vừa bấm máy trong buổi này. */
   imported?: boolean;
@@ -138,8 +141,18 @@ export interface LedgerEntry {
  * cài đặt lưu trữ) kể cả khi đang mất mạng. Nếu danh sách chờ gửi chết theo màn
  * hình thì những ảnh đó không bao giờ lên server mà không ai hay biết.
  */
+export interface LedgerCamera {
+  readonly info: CameraInfo;
+  /** Id do server cấp. Vắng khi chưa đăng ký được. */
+  serverId?: string;
+  /** Server từ chối hẳn: đừng hỏi lại trước mỗi lô ảnh. */
+  refused?: boolean;
+}
+
 export interface SessionLedger {
   readonly entries: Map<string, LedgerEntry>;
+  /** Theo id của SDK. */
+  readonly cameras: Map<string, LedgerCamera>;
   /** Mọi id từng thấy trên thẻ, KỂ CẢ ảnh có từ trước buổi chụp. */
   readonly seen: Set<string>;
   /** Máy ảnh đã duyệt hết thẻ ít nhất một lần trong buổi này. */
@@ -153,6 +166,7 @@ export interface SessionLedger {
 export function createSessionLedger(): SessionLedger {
   return {
     entries: new Map(),
+    cameras: new Map(),
     seen: new Set(),
     baselined: new Set(),
     connected: new Set(),
@@ -230,6 +244,8 @@ export interface UploadQueueState {
 
 const BASE_DELAY_MS = 1000;
 const MAX_DELAY_MS = 30_000;
+/** Lô ảnh chờ id máy ảnh lâu nhất chừng này rồi đi không kèm id. */
+const CAMERA_WAIT_MS = 3000;
 /**
  * Số lần nơi lưu trữ được phép từ chối một file trước khi bỏ cuộc. Hơn một vì
  * link đã ký có thể hết hạn trong lúc chờ mạng, và lần sau xin link mới là xong.
@@ -259,6 +275,8 @@ export class UploadQueue {
   private metaAttempts = 0;
   /** Lỗi chung khiến ngừng gửi metadata cho tới khi `retry()`. */
   private metaHalt: string | null = null;
+
+  private readonly registering = new Map<LedgerCamera, Promise<void>>();
 
   private readonly uploading = new Set<string>();
   private assetTimer: unknown = null;
@@ -305,6 +323,24 @@ export class UploadQueue {
     this.changed();
     this.kick();
     return true;
+  }
+
+  /**
+   * Máy ảnh vừa nối. Đăng ký với server để ảnh biết mình từ thân máy nào.
+   *
+   * Id của SDK KHÔNG gửi lên được: nó chỉ ổn định trong một phiên kết nối, và server
+   * từ chối cả lô nếu gặp id máy ảnh lạ.
+   */
+  cameraConnected(info: CameraInfo): void {
+    if (this.disposed) return;
+    const have = this.ledger.cameras.get(info.id);
+    const same =
+      have?.info.manufacturer === info.manufacturer && have.info.model === info.model;
+    const cam: LedgerCamera = same ? have : { info };
+    this.ledger.cameras.set(info.id, cam);
+    // Nối lại là dịp thử lần nữa, kể cả khi lần trước bị từ chối.
+    cam.refused = false;
+    if (!cam.serverId) void this.register(cam);
   }
 
   setPreview(clientId: string, preview: ImageHandle): void {
@@ -391,6 +427,9 @@ export class UploadQueue {
       for (;;) {
         const batch = this.nextBatch();
         if (batch.length === 0) break;
+        const cameras = this.unregistered(batch);
+        if (cameras.length > 0) await this.awaitCameras(cameras);
+        if (this.disposed) return;
         await this.sendIsolating(batch);
         if (this.disposed) return;
       }
@@ -409,6 +448,47 @@ export class UploadQueue {
     } finally {
       this.sending = false;
     }
+  }
+
+  private unregistered(batch: readonly LedgerEntry[]): LedgerCamera[] {
+    const out = new Set<LedgerCamera>();
+    for (const e of batch) {
+      const cam = this.ledger.cameras.get(e.cameraId ?? '');
+      if (cam && !cam.serverId && !cam.refused) out.add(cam);
+    }
+    return [...out];
+  }
+
+  /**
+   * Chờ id máy ảnh, nhưng có hạn và không bao giờ ném lỗi: thiếu id chỉ mất một thông
+   * tin phụ, còn chặn lô ảnh là ảnh không tới được các thiết bị khác.
+   */
+  private async awaitCameras(cameras: readonly LedgerCamera[]): Promise<void> {
+    let timer: unknown = null;
+    const giveUp = new Promise<void>(resolve => {
+      timer = this.clock.setTimeout(resolve, CAMERA_WAIT_MS);
+    });
+    await Promise.race([Promise.all(cameras.map(c => this.register(c))), giveUp]);
+    this.cancel(timer);
+  }
+
+  private register(cam: LedgerCamera): Promise<void> {
+    const running = this.registering.get(cam);
+    if (running) return running;
+    const { manufacturer, model, firmwareVersion, transport, capabilities } = cam.info;
+    const p = this.client
+      .registerCamera({ manufacturer, model, firmware: firmwareVersion, transport, capabilities: [...capabilities] })
+      .then(
+        res => {
+          cam.serverId = res.ID;
+        },
+        e => {
+          if (!isTransient(e)) cam.refused = true;
+        },
+      )
+      .finally(() => this.registering.delete(cam));
+    this.registering.set(cam, p);
+    return p;
   }
 
   private nextBatch(): LedgerEntry[] {
@@ -432,7 +512,7 @@ export class UploadQueue {
     if (this.disposed) return;
     let ids: Record<string, string>;
     try {
-      ids = (await this.client.batchImages(this.sessionId, batch.map(toInput))).ids;
+      ids = (await this.client.batchImages(this.sessionId, batch.map(e => this.toInput(e)))).ids;
     } catch (e) {
       if (this.disposed) return;
       if (isTransient(e) || isSessionWide(e)) throw e;
@@ -633,6 +713,18 @@ export class UploadQueue {
     for (const e of this.ledger.entries.values()) if (e.asset === 'skipped') e.asset = 'waiting';
   }
 
+  private toInput({ item, cameraId }: LedgerEntry): ImageInput {
+    return {
+      clientId: item.id,
+      filename: item.filename,
+      format: item.format,
+      byteSize: item.byteSize,
+      capturedAt: item.capturedAt,
+      isRaw: item.isRaw,
+      cameraId: this.ledger.cameras.get(cameraId ?? '')?.serverId,
+    };
+  }
+
   // --- trợ giúp -------------------------------------------------------------
 
   private cancel(handle: unknown): null {
@@ -645,24 +737,11 @@ export class UploadQueue {
   }
 }
 
-function toInput(e: LedgerEntry): ImageInput {
-  const { item } = e;
-  return {
-    clientId: item.id,
-    filename: item.filename,
-    format: item.format,
-    byteSize: item.byteSize,
-    capturedAt: item.capturedAt,
-    isRaw: item.isRaw,
-    cameraId: e.cameraId,
-  };
-}
-
 /**
  * Với Drive, khoá lưu trữ là id file do GOOGLE cấp, chỉ có trong trả lời của lần
  * PUT cuối — server không thể biết trước.
  */
-function driveFileId(body: string): string {
+export function driveFileId(body: string): string {
   let id: unknown;
   try {
     id = (JSON.parse(body) as { id?: unknown } | null)?.id;

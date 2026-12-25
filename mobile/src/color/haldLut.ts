@@ -38,6 +38,17 @@ export function getLutEffect(): SkRuntimeEffect {
 }
 
 /**
+ * Giải mã ảnh nằm trong data URI; `null` nếu đây không phải data URI.
+ *
+ * LUT của người dùng về dưới dạng data URI, mà bộ nạp của Skia trên Android chuyển URI
+ * cho `java.net.URL` — lớp này không biết scheme `data:`, và lỗi đó im lặng.
+ */
+export function decodeInlineImage(uri: string | null): SkImage | null {
+  if (!uri || !/^data:[^,]*;base64,/.test(uri)) return null;
+  return Skia.Image.MakeImageFromEncoded(Skia.Data.fromBase64(uri.slice(uri.indexOf(',') + 1)));
+}
+
+/**
  * Tạo shader cho ảnh LUT.
  *
  * Ba tham số dưới đây không phải mặc định tuỳ tiện:

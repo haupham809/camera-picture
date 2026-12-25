@@ -11,7 +11,7 @@ export interface SecureStoreModule {
 /**
  * Nơi giữ phiên đăng nhập trên máy thật.
  *
- * Thiếu module native (Android chưa có, hoặc iOS quên thêm file vào Xcode) thì quay về
+ * Thiếu module native (Android chưa có, hoặc iOS chưa chạy `pod install`) thì quay về
  * RAM: người dùng phải đăng nhập lại mỗi lần mở app. KHÔNG rơi về AsyncStorage hay file
  * thường: token ở đó không được mã hoá.
  */

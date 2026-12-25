@@ -24,11 +24,11 @@ func NewPresetRepo(pool *pgxpool.Pool) *PresetRepo {
 }
 
 // presetCols cố ý không có hald_png. Xem preset.Preset.
-const presetCols = `id, user_id, name, version, created_at, updated_at`
+const presetCols = `id, user_id, name, version, body->'basic', created_at, updated_at`
 
 func scanPreset(row pgx.Row) (preset.Preset, error) {
 	var p preset.Preset
-	err := row.Scan(&p.ID, &p.UserID, &p.Name, &p.Version, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.UserID, &p.Name, &p.Version, &p.Basic, &p.CreatedAt, &p.UpdatedAt)
 	// pgx trả giờ theo múi giờ của tiến trình; JSON phải giống nhau trên mọi máy.
 	p.CreatedAt, p.UpdatedAt = p.CreatedAt.UTC(), p.UpdatedAt.UTC()
 	return p, err
@@ -61,10 +61,15 @@ func (r *PresetRepo) List(ctx context.Context, userID string) ([]preset.Preset, 
 func (r *PresetRepo) Create(ctx context.Context, p preset.Preset, l preset.LUT, maxPerUser int) error {
 	// Phiên bản nằm trong chính JSON và nhân bản ra cột — xem migration 0001. Tên
 	// thì KHÔNG lặp lại trong body, vì đổi tên sẽ khiến hai chỗ lệch nhau.
+	var lut *protocol.PresetLUT
+	if p.Basic == nil {
+		lut = &protocol.PresetLUT{ID: p.ID, Amount: 1}
+	}
 	body, err := json.Marshal(struct {
-		Version int                `json:"version"`
-		LUT     protocol.PresetLUT `json:"lut"`
-	}{p.Version, protocol.PresetLUT{ID: p.ID, Amount: 1}})
+		Version int                 `json:"version"`
+		LUT     *protocol.PresetLUT `json:"lut,omitempty"`
+		Basic   map[string]float64  `json:"basic,omitempty"`
+	}{p.Version, lut, p.Basic})
 	if err != nil {
 		return fmt.Errorf("mã hoá preset: %w", err)
 	}
@@ -91,7 +96,7 @@ func (r *PresetRepo) Create(ctx context.Context, p preset.Preset, l preset.LUT, 
 			                     hald_png, hald_sha256)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			p.ID, p.UserID, p.Name, p.Version, body, p.CreatedAt, p.UpdatedAt,
-			l.PNG, l.SHA256); err != nil {
+			l.PNG, nullIfEmpty(l.SHA256)); err != nil {
 			return fmt.Errorf("tạo preset: %w", err)
 		}
 		return nil
@@ -132,30 +137,48 @@ func (r *PresetRepo) LUTTag(ctx context.Context, userID, id string) (string, err
 	if !preset.ValidID(id) {
 		return "", preset.ErrNotFound
 	}
-	var sum string
+	var sum *string
+	var basic bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT hald_sha256 FROM presets
-		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND hald_sha256 IS NOT NULL`,
-		id, userID).Scan(&sum)
+		SELECT hald_sha256, body ? 'basic' FROM presets
+		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+		id, userID).Scan(&sum, &basic)
 	if err != nil {
 		return "", presetErr(err, "đọc dấu LUT")
 	}
-	return sum, nil
+	if sum == nil {
+		return "", missingLUT(basic)
+	}
+	return *sum, nil
 }
 
 func (r *PresetRepo) LUT(ctx context.Context, userID, id string) (preset.LUT, error) {
 	if !preset.ValidID(id) {
 		return preset.LUT{}, preset.ErrNotFound
 	}
-	var l preset.LUT
+	var png []byte
+	var sum *string
+	var basic bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT hald_png, hald_sha256 FROM presets
-		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND hald_png IS NOT NULL`,
-		id, userID).Scan(&l.PNG, &l.SHA256)
+		SELECT hald_png, hald_sha256, body ? 'basic' FROM presets
+		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+		id, userID).Scan(&png, &sum, &basic)
 	if err != nil {
 		return preset.LUT{}, presetErr(err, "đọc LUT")
 	}
-	return l, nil
+	if sum == nil {
+		return preset.LUT{}, missingLUT(basic)
+	}
+	return preset.LUT{PNG: png, SHA256: *sum}, nil
+}
+
+// missingLUT: dòng không có PNG hoặc là preset thanh chỉnh, hoặc là dòng cũ từ trước
+// migration 0003 — cái sau coi như không tồn tại.
+func missingLUT(basic bool) error {
+	if basic {
+		return preset.ErrNoLUT
+	}
+	return preset.ErrNotFound
 }
 
 func (r *PresetRepo) Owns(ctx context.Context, userID, id string) (bool, error) {

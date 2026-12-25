@@ -458,6 +458,7 @@ export class TetherController {
     this.captureError = null;
     this.previewAttempts.clear();
     this.endDiscovery();
+    this.queue.cameraConnected(camera);
     this.emit();
 
     void this.pollBattery();
@@ -859,6 +860,7 @@ const HOLD_CLIENT: UploadClient = {
   storageOptions: () => new Promise(() => {}),
   requestUpload: () => new Promise(() => {}),
   confirmAsset: () => new Promise(() => {}),
+  registerCamera: () => new Promise(() => {}),
 };
 
 /** Máy ảnh đánh số lại sau 9999, nên trùng id chưa đủ để kết luận là cùng một tấm. */

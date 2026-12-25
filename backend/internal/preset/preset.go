@@ -8,6 +8,7 @@ package preset
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -19,6 +20,10 @@ var (
 	ErrInvalid = errors.New("preset không hợp lệ")
 	// ErrLimit: người dùng đã có đủ số preset tối đa.
 	ErrLimit = errors.New("đã đạt số preset tối đa")
+	// ErrNoLUT: preset có thật nhưng chỉ gồm các thanh chỉnh (Basic). Bọc ErrNotFound
+	// vì với hầu hết người gọi thì "không có LUT" là một; riêng bộ kết xuất phải phân
+	// biệt, nếu không ảnh dùng preset này sẽ bị báo nhầm là preset đã xoá.
+	ErrNoLUT = fmt.Errorf("%w: preset không có LUT", ErrNotFound)
 )
 
 // Preset là phần mô tả. Cố ý KHÔNG chứa PNG: danh sách 100 preset mà kéo theo ảnh
@@ -28,7 +33,10 @@ type Preset struct {
 	UserID string
 	Name   string
 	// Version là phiên bản CẤU TRÚC (protocol.PresetVersion), không phải số lần sửa.
-	Version   int
+	Version int
+	// Basic là bộ thanh chỉnh màu người dùng lưu lại, cùng khoá và đơn vị với
+	// Edit.overrides (docs/adjustments.md). nil nghĩa là đây là preset LUT.
+	Basic     map[string]float64
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -52,7 +60,7 @@ type Repo interface {
 	Rename(ctx context.Context, userID, id, name string, at time.Time) (Preset, error)
 	// Delete là xoá mềm.
 	Delete(ctx context.Context, userID, id string, at time.Time) error
-	// LUTTag trả dấu vân tay mà không đọc PNG.
+	// LUTTag trả dấu vân tay mà không đọc PNG. Cả hai trả ErrNoLUT cho preset Basic.
 	LUTTag(ctx context.Context, userID, id string) (string, error)
 	LUT(ctx context.Context, userID, id string) (LUT, error)
 	// Owns cho biết preset thuộc về người dùng, KỂ CẢ khi đã xoá mềm.

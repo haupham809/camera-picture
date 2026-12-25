@@ -146,9 +146,13 @@ func testListSessionsCountsLiveImages(t *testing.T, s store.Store) {
 // đọc lại từ jsonb), và so sánh sai khiến mỗi lần retry đều đẩy revision lên.
 func testEXIFAndCameraRoundTrip(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	_, sid, _ := userWithImages(t, s, 0)
+	user, sid, _ := userWithImages(t, s, 0)
+	cam, err := s.RegisterCamera(ctx, user, z8("usb"))
+	if err != nil {
+		t.Fatalf("RegisterCamera: %v", err)
+	}
 	in := mkImages(7, 1)
-	in[0].CameraID = "NIKON Z 9/serial:3012345"
+	in[0].CameraID = cam.ID
 	in[0].EXIF = map[string]any{"iso": 800, "aperture": "f/2.8", "gps": map[string]any{"lat": 10.5}}
 
 	first, err := s.BatchUpsertImages(ctx, sid, in)
@@ -181,8 +185,14 @@ func testEXIFAndCameraRoundTrip(t *testing.T, s store.Store) {
 		t.Errorf("gửi lại y hệt: updated=%d revision %d -> %d", again.Updated, first.Revision, again.Revision)
 	}
 
-	in[0].EXIF = map[string]any{"iso": 1600, "aperture": "f/2.8"}
-	changed, err := s.BatchUpsertImages(ctx, sid, in)
+	// Gửi lại mà thiếu cameraId (app chưa đăng ký được máy) không xoá id đã biết.
+	noCam := append([]protocol.ImageInput(nil), in...)
+	noCam[0].CameraID = ""
+	if r, err := s.BatchUpsertImages(ctx, sid, noCam); err != nil || r.Updated != 0 {
+		t.Errorf("thiếu cameraId: %+v, %v", r, err)
+	}
+	noCam[0].EXIF = map[string]any{"iso": 1600, "aperture": "f/2.8"}
+	changed, err := s.BatchUpsertImages(ctx, sid, noCam)
 	if err != nil {
 		t.Fatalf("đổi exif: %v", err)
 	}

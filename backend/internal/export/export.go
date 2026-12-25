@@ -141,7 +141,8 @@ type Objects interface {
 	Put(ctx context.Context, userID, storageKey, contentType string, data []byte) (storedKey string, err error)
 }
 
-// LUTs trả hald PNG của preset, hoặc ErrNotFound.
+// LUTs trả hald PNG của preset, hoặc ErrNotFound. nil kèm lỗi nil nghĩa là preset có
+// thật nhưng không có LUT (chỉ gồm thanh chỉnh, đã chép sẵn vào overrides của ảnh).
 type LUTs interface {
 	HaldPNG(ctx context.Context, userID, presetID string) ([]byte, error)
 }
