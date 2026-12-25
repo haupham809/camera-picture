@@ -118,6 +118,8 @@ async function readLocal(uri: string): Promise<Blob> {
 export interface LedgerEntry {
   readonly item: CaptureItemRef;
   cameraId?: string;
+  /** Người dùng tự chọn từ thẻ, không phải ảnh vừa bấm máy trong buổi này. */
+  imported?: boolean;
   meta: 'pending' | 'accepted' | 'failed';
   metaError?: string;
   /** Id do server cấp, có sau khi metadata được nhận. */

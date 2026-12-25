@@ -449,6 +449,81 @@ async function controllerTests() {
     check('bấm chụp từ app: đúng một ảnh, mới nhất trước', t.getSnapshot().captured.length === 2 && t.getSnapshot().captured[1]!.id === a.id);
     t.dispose();
   }
+  console.log('\nTether: nhập ảnh có sẵn trên thẻ');
+  {
+    const { source, server, clock, make } = newTether({ existingItems: 5, pushPreview: false });
+    // Biết sẵn kích thước thì hàng đợi không phải đo file, thứ không có trong Node.
+    const fetchPreview = source.fetchPreview;
+    source.fetchPreview = async (...x) => ({ ...(await fetchPreview(...x)), byteSize: 1000 });
+    server.selected = 'managed';
+    const ledger = createSessionLedger();
+    let emits = 0;
+    const t = make({ ledger, onChange: () => void emits++, isForeign: i => i.id.endsWith('-4') });
+    t.start();
+    await flush();
+    check('chưa nối máy: báo lỗi chứ không trả thẻ trống',
+      (await t.browseCard().then(() => '', e => (e as { code: string }).code)) === 'connectionLost');
+    await t.connect(CAM);
+    await flush();
+    const live = source.shoot();
+    await clock.advance(1000);
+
+    const card = await t.browseCard();
+    check('liệt kê đủ, mới nhất trước', card.length === 6 && card[0]!.item.id === live.id, card.map(c => c.item.id));
+    check('nói rõ ảnh nào đã có, ảnh nào của buổi khác', card.map(c => c.status).join() === 'here,elsewhere,new,new,new,new');
+    check('chỉ xem thôi thì chưa nhập gì', server.ids('s1').length === 1);
+
+    const [a, b] = card.filter(c => c.status === 'new').map(c => c.item.id) as [string, string];
+    emits = 0;
+    check('nhập đúng số đã chọn, bỏ id lạ', t.importItems([a, b, live.id, 'khong-co']) === 2);
+    const quiet = emits;
+    await flush();
+    await clock.advance(1000);
+    check('chỉ ảnh đã chọn lên máy chủ', server.ids('s1').sort().join() === [a, b, live.id].sort().join());
+    check('ảnh nhập có preview và được tải lên', t.getSnapshot().localPreviews.has(a) && server.confirmed.length === 3);
+    check('nhập cả loạt không vẽ lại từng tấm', quiet <= 4, quiet);
+    check('nhập lại không nhân đôi', t.importItems([a]) === 0);
+
+    source.drop();
+    check('mất kết nối: danh sách cũ không dùng được nữa', t.importItems([card[4]!.item.id]) === 0);
+    await flush();
+    await clock.advance(5000);
+    check('nối lại: ảnh KHÔNG chọn vẫn ở ngoài', server.ids('s1').length === 3, server.ids('s1'));
+    t.dispose();
+  }
+  {
+    // Rớt khi thẻ chưa duyệt xong lần đầu, sau khi đã nhập một tấm từ hôm qua: tấm đó
+    // không được thành mốc để kéo cả ảnh hôm qua của khách khác vào.
+    const { source, server, clock, make } = newTether({ existingItems: 4 });
+    const real = source.listItems;
+    const t = make();
+    t.start();
+    await flush();
+    source.listItems = async () => {
+      throw Object.assign(new Error('x'), { code: 'storageReadFailed' });
+    };
+    await t.connect(CAM);
+    await flush();
+    source.listItems = real;
+    const oldest = (await t.browseCard()).at(-1)!.item.id;
+    t.importItems([oldest]);
+    source.drop();
+    const live = source.shoot();
+    await flush();
+    await clock.advance(5000);
+    check('ảnh nhập tay không thành mốc thời gian để nhặt ảnh', server.ids('s1').join() === oldest, server.ids('s1'));
+    check('không đoán được thì nói ra', !!t.getSnapshot().error?.includes('thẻ'), { live: live.id, e: t.getSnapshot().error });
+    t.dispose();
+  }
+  {
+    const { make } = newTether({ capabilities: ['tetheredEvents'], existingItems: 2 });
+    const t = make();
+    t.start();
+    await flush();
+    await t.connect(CAM);
+    check('máy không cho duyệt thẻ', (await t.browseCard().then(() => '', e => (e as { code: string }).code)) === 'unsupportedOperation');
+    t.dispose();
+  }
   {
     const { source, clock, make } = newTether({ pushPreview: false, battery: null });
     const t = make();

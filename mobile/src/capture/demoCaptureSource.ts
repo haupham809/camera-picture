@@ -94,14 +94,14 @@ export function createDemoCaptureSource(opts: DemoCaptureOptions = {}): DemoCapt
   const wait = () =>
     latencyMs > 0 ? new Promise<void>(r => setTimeout(r, latencyMs)) : Promise.resolve();
 
-  function record(): CaptureItemRef {
+  function record(at = now()): CaptureItemRef {
     const n = items.length;
     const item: CaptureItemRef = {
       id: `${card}-${n}`,
       filename: `DSC_${String(4000 + n).padStart(4, '0')}.NEF`,
       format: 'NEF',
       byteSize: 55 * 1024 * 1024,
-      capturedAt: new Date(now()).toISOString(),
+      capturedAt: new Date(at).toISOString(),
       isRaw: true,
       hasEmbeddedPreview: true,
     };
@@ -148,7 +148,10 @@ export function createDemoCaptureSource(opts: DemoCaptureOptions = {}): DemoCapt
     return item;
   }
 
-  for (let i = 0; i < existingItems; i++) record();
+  for (let i = 0; i < existingItems; i++) {
+    // Từ hôm trước: ảnh có sẵn trên thẻ thường là của buổi khác.
+    record(now() - 86_400_000 + i * 60_000);
+  }
 
   return {
     startDiscovery(onFound) {

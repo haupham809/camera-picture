@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiClient } from '../api/client';
-import type { CaptureItemRef, CaptureSource } from '../capture/types';
-import { TetherController, idleSnapshot, sameShot, type TetherSnapshot } from './tetherController';
+import { CaptureError, type CaptureItemRef, type CaptureSource } from '../capture/types';
+import { TetherController, idleSnapshot, sameShot, type CardItem, type TetherSnapshot } from './tetherController';
 import { createSessionLedger, type PutFile, type SessionLedger, type UploadClient } from './uploadQueue';
 
 export interface UseTetherOptions {
@@ -23,6 +23,10 @@ export interface Tether extends TetherSnapshot {
   disconnect(): Promise<void>;
   retry(): void;
   triggerShutter(): Promise<void>;
+  /** Ảnh đang nằm trên thẻ, để người dùng chọn. Hàm duy nhất ở đây có thể NÉM lỗi. */
+  browseCard(): Promise<CardItem[]>;
+  /** Nhập ảnh đã chọn; trả về số ảnh nhận mới. */
+  importItems(ids: readonly string[]): number;
   /** Gọi sau khi đổi nơi lưu trữ mà buổi chụp vẫn đang mở. */
   storageChanged(): void;
 }
@@ -92,6 +96,15 @@ export function useTether(
   const disconnect = useCallback(async () => controller.current?.it.disconnect(), []);
   const triggerShutter = useCallback(async () => controller.current?.it.triggerShutter(), []);
   const retry = useCallback(() => controller.current?.it.retry(), []);
+  const browseCard = useCallback(async () => {
+    const it = controller.current?.it;
+    if (!it) throw new CaptureError('connectionLost', 'chưa mở buổi chụp');
+    return it.browseCard();
+  }, []);
+  const importItems = useCallback(
+    (ids: readonly string[]) => controller.current?.it.importItems(ids) ?? 0,
+    [],
+  );
   const storageChanged = useCallback(() => controller.current?.it.storageChanged(), []);
 
   // Ngay sau khi đổi buổi chụp có một lần render TRƯỚC khi effect chạy. Trả ảnh
@@ -110,8 +123,10 @@ export function useTether(
       disconnect,
       retry,
       triggerShutter,
+      browseCard,
+      importItems,
       storageChanged,
     }),
-    [snapshot, source, connect, disconnect, retry, triggerShutter, storageChanged],
+    [snapshot, source, connect, disconnect, retry, triggerShutter, browseCard, importItems, storageChanged],
   );
 }

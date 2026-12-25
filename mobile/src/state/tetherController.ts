@@ -57,6 +57,13 @@ export interface TetherSnapshot {
   syncTick: number;
 }
 
+/** Một ảnh trên thẻ, trong danh sách để người dùng tự chọn nhập. */
+export interface CardItem {
+  item: CaptureItemRef;
+  /** `here`: buổi này đã có. `elsewhere`: đã vào một buổi khác từ lúc mở app. */
+  status: 'new' | 'here' | 'elsewhere';
+}
+
 export interface TetherControllerOptions {
   source: CaptureSource;
   /** null: vẫn nhận và hiện ảnh, chỉ chưa gửi đi đâu. */
@@ -120,7 +127,7 @@ function describe(code: CaptureErrorCode, message: string): string {
   return code === 'unknown' && message ? `${ERROR_TEXT.unknown} (${message})` : ERROR_TEXT[code];
 }
 
-function errorText(e: unknown): string {
+export function captureErrorText(e: unknown): string {
   return describe(codeOf(e), e instanceof Error ? e.message : String(e));
 }
 
@@ -167,6 +174,11 @@ export class TetherController {
   private connectingId: string | null = null;
   private reconnectAttempts = 0;
   private reconnectTimer: unknown = null;
+
+  /** Lần duyệt thẻ gần nhất do người dùng mở. Chỉ nhập được thứ nằm trong đây. */
+  private browsed: { epoch: number; items: Map<string, CaptureItemRef> } | null = null;
+  /** Đang nhận cả loạt: mỗi tấm một lần dựng lại danh sách là O(n²). */
+  private quiet = false;
 
   private battery: number | undefined;
   private batteryTimer: unknown = null;
@@ -266,7 +278,7 @@ export class TetherController {
       try {
         await this.source.disconnect(id);
       } catch (e) {
-        if (!this.disposed) this.captureError = errorText(e);
+        if (!this.disposed) this.captureError = captureErrorText(e);
       }
     }
     if (this.disposed || this.camera || this.connectingId) return;
@@ -290,6 +302,57 @@ export class TetherController {
     } catch (e) {
       if (!this.disposed && epoch === this.epoch) this.fail(e);
     }
+  }
+
+  /**
+   * Danh sách ảnh trên thẻ, mới nhất trước, để người dùng tự chọn.
+   *
+   * Ngoại lệ của quy ước ở trên: hàm này NÉM lỗi, vì nó trả dữ liệu cho một màn hình
+   * riêng và màn hình đó phải phân biệt được "thẻ trống" với "không đọc được thẻ".
+   */
+  async browseCard(): Promise<CardItem[]> {
+    const camera = this.camera;
+    if (this.disposed || !camera) throw new CaptureError('connectionLost', 'chưa nối máy ảnh');
+    if (!can(camera, 'storageBrowse')) {
+      throw new CaptureError('unsupportedOperation', 'thiếu storageBrowse');
+    }
+    const epoch = this.epoch;
+    const items = await this.listCard(camera.id, epoch);
+    // `listCard` trả rỗng khi rớt giữa chừng; đó không phải là thẻ trống.
+    if (this.disposed || epoch !== this.epoch) {
+      throw new CaptureError('connectionLost', 'mất kết nối khi đang duyệt thẻ');
+    }
+    this.browsed = { epoch, items: new Map(items.map(i => [i.id, i])) };
+    return byNewest(items).map(item => ({ item, status: this.statusOf(item) }));
+  }
+
+  /**
+   * Nhập đúng những ảnh người dùng đã chọn từ `browseCard`. Trả về số ảnh nhận mới.
+   *
+   * Không đụng tới `seen` hay `baselined` của phần còn lại trên thẻ: chọn vài tấm
+   * không có nghĩa là các tấm kia thuộc buổi này.
+   */
+  importItems(ids: readonly string[]): number {
+    const camera = this.camera;
+    if (this.disposed || !camera || this.browsed?.epoch !== this.epoch) {
+      this.fail(new CaptureError('connectionLost', 'danh sách thẻ đã cũ'));
+      return 0;
+    }
+    const picked: CaptureItemRef[] = [];
+    for (const id of ids) {
+      const item = this.browsed.items.get(id);
+      if (item && !this.ledger.entries.has(id)) picked.push(item);
+    }
+    this.adoptAll(picked, camera.id);
+    for (const item of picked) this.ledger.entries.get(item.id)!.imported = true;
+    this.requestMissingPreviews(new Set(picked.map(i => i.id)));
+    this.emit();
+    return picked.length;
+  }
+
+  private statusOf(item: CaptureItemRef): CardItem['status'] {
+    if (this.ledger.entries.has(item.id) || this.opts.alreadyUploaded?.(item.id)) return 'here';
+    return this.opts.isForeign?.(item) ? 'elsewhere' : 'new';
   }
 
   /** Thử lại mọi thứ đang hỏng: gửi lên server, tìm máy, đối chiếu thẻ. */
@@ -342,7 +405,7 @@ export class TetherController {
       if (!scan.active) scan.stop();
     } catch (e) {
       this.stopDiscovery = null;
-      this.captureError = errorText(e);
+      this.captureError = captureErrorText(e);
     }
   }
 
@@ -374,7 +437,7 @@ export class TetherController {
     } catch (e) {
       if (this.disposed || epoch !== this.epoch) return;
       this.connectingId = null;
-      this.captureError = errorText(e);
+      this.captureError = captureErrorText(e);
       // Chỉ tự thử lại khi đây là máy đang dùng dở; lần nối đầu hỏng thì để
       // người dùng quyết định, vì có thể họ bấm nhầm máy.
       if (this.ledger.wantedCameraId === cameraId) this.scheduleReconnect();
@@ -498,6 +561,15 @@ export class TetherController {
     this.queue.add(item, cameraId);
   }
 
+  private adoptAll(items: readonly CaptureItemRef[], cameraId: string): void {
+    this.quiet = true;
+    try {
+      for (const item of items) this.adopt(item, cameraId);
+    } finally {
+      this.quiet = false;
+    }
+  }
+
   // --- đối chiếu thẻ --------------------------------------------------------
 
   /**
@@ -542,7 +614,7 @@ export class TetherController {
           void this.reconcileCard(attempt + 1);
         }, backoff(attempt));
       } else {
-        this.captureError = `Chưa duyệt được thẻ nên có thể thiếu ảnh chụp lúc mất kết nối. ${errorText(e)}`;
+        this.captureError = `Chưa duyệt được thẻ nên có thể thiếu ảnh chụp lúc mất kết nối. ${captureErrorText(e)}`;
       }
       this.emit();
       return;
@@ -584,6 +656,9 @@ export class TetherController {
       // nên so được với nhau.
       let since = Infinity;
       for (const e of entries.values()) {
+        // Ảnh nhập tay có thể từ hôm trước. Lấy nó làm mốc là kéo theo mọi ảnh của
+        // khách khác chụp từ đó tới nay.
+        if (e.imported) continue;
         const t = Date.parse(e.item.capturedAt);
         if (e.cameraId === camera.id && t < since) since = t;
       }
@@ -597,16 +672,14 @@ export class TetherController {
       // thẻ chứa đúng ảnh máy cũ ĐÃ CHỤP trong buổi này thì vẫn là thẻ đó.
       const sameCard = items.some(i => {
         const e = entries.get(i.id);
-        return e !== undefined && e.cameraId !== camera.id && sameShot(e.item, i);
+        return e !== undefined && !e.imported && e.cameraId !== camera.id && sameShot(e.item, i);
       });
       if (sameCard && baselined.size > 0) missed = unseen;
     }
 
     for (const item of items) seen.add(item.id);
     baselined.add(camera.id);
-    for (const item of missed) {
-      if (!this.opts.isForeign?.(item)) this.adopt(item, camera.id);
-    }
+    this.adoptAll(missed.filter(i => !this.opts.isForeign?.(i)), camera.id);
   }
 
   // --- preview --------------------------------------------------------------
@@ -678,7 +751,7 @@ export class TetherController {
       const attempts = (this.previewAttempts.get(id) ?? 0) + 1;
       this.previewAttempts.set(id, attempts);
       if (attempts < PREVIEW_MAX_ATTEMPTS) this.schedulePreview(id, backoff(attempts));
-      else this.captureError = `Không lấy được preview. ${errorText(failure)}`;
+      else this.captureError = `Không lấy được preview. ${captureErrorText(failure)}`;
     }
     this.pumpPreviews();
     this.emit();
@@ -721,7 +794,7 @@ export class TetherController {
   // --- trạng thái -----------------------------------------------------------
 
   private fail(e: unknown): void {
-    this.captureError = errorText(e);
+    this.captureError = captureErrorText(e);
     this.emit();
   }
 
@@ -731,12 +804,7 @@ export class TetherController {
   }
 
   private newestFirst(): CaptureItemRef[] {
-    // So theo thời điểm chứ không theo chuỗi: cùng một giờ có thể được ghi với
-    // múi giờ khác nhau. Bằng nhau thì tấm nhận sau đứng trước.
-    return [...this.ledger.entries.values()]
-      .map((e, i) => ({ item: e.item, t: Date.parse(e.item.capturedAt) || 0, i }))
-      .sort((a, b) => b.t - a.t || b.i - a.i)
-      .map(x => x.item);
+    return byNewest([...this.ledger.entries.values()].map(e => e.item));
   }
 
   getSnapshot(): TetherSnapshot {
@@ -770,8 +838,19 @@ export class TetherController {
   }
 
   private emit(): void {
-    if (!this.disposed) this.opts.onChange?.(this.getSnapshot());
+    if (!this.disposed && !this.quiet) this.opts.onChange?.(this.getSnapshot());
   }
+}
+
+/**
+ * So theo thời điểm chứ không theo chuỗi: cùng một giờ có thể được ghi với múi giờ
+ * khác nhau. Bằng nhau thì tấm nhận sau đứng trước.
+ */
+function byNewest(items: readonly CaptureItemRef[]): CaptureItemRef[] {
+  return items
+    .map((item, i) => ({ item, t: Date.parse(item.capturedAt) || 0, i }))
+    .sort((a, b) => b.t - a.t || b.i - a.i)
+    .map(x => x.item);
 }
 
 /** Khi chưa có client: lời gọi không bao giờ xong, nên không gì bị gửi hay bị mất. */
