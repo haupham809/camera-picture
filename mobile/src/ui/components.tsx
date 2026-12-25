@@ -192,7 +192,7 @@ const s = StyleSheet.create({
   btnDanger: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.danger + '66' },
   btnPressed: { opacity: 0.7 },
   btnDisabled: { opacity: 0.4 },
-  btnIcon: { fontSize: 16 },
+  btnIcon: { fontSize: 16, color: colors.text },
   btnLabel: { ...typography.body, fontWeight: '600' },
 
   card: {
@@ -249,7 +249,7 @@ const s = StyleSheet.create({
   divider: { height: 1, backgroundColor: colors.border },
 
   empty: { alignItems: 'center', paddingVertical: spacing.xxl * 2, paddingHorizontal: spacing.xl },
-  emptyIcon: { fontSize: 40, marginBottom: spacing.md },
+  emptyIcon: { fontSize: 40, marginBottom: spacing.md, color: colors.textMuted },
   emptyTitle: { ...typography.heading, marginBottom: spacing.xs },
   emptyBody: { ...typography.caption, textAlign: 'center', lineHeight: 19, maxWidth: 280 },
 });

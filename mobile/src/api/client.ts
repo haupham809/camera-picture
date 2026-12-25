@@ -57,6 +57,8 @@ export interface ImageInput {
 }
 
 export interface AssetRecord {
+  /** File này đang nằm ở đâu; vắng với dữ liệu cũ. */
+  provider?: StorageProvider;
   storageKey: string;
   byteSize: number;
   width?: number;
@@ -209,19 +211,7 @@ export interface PersistentTokenStore extends TokenStore {
 /**
  * Dựng TokenStore bền từ một kho an toàn.
  *
- * `secure` là chỗ cắm thư viện native, ví dụ với react-native-keychain:
- *
- *   persistentTokenStore({
- *     read: async () => {
- *       const c = await Keychain.getGenericPassword();
- *       return c ? c.password : null;
- *     },
- *     write: t => Keychain.setGenericPassword('session', t),
- *     clear: () => Keychain.resetGenericPassword(),
- *   })
- *
- * Dự án chưa kèm thư viện nào như vậy, nên mặc định App dùng bản trong RAM và
- * người dùng phải đăng nhập lại mỗi lần mở app.
+ * `secure` là chỗ cắm phần native; bản iOS nằm ở platform/sessionTokens.ts.
  */
 export function persistentTokenStore(secure: {
   read(): Promise<string | null>;
@@ -391,11 +381,22 @@ export class ApiClient {
   // --- buổi chụp và đồng bộ ---
 
   /** Một trang buổi chụp, mới nhất trước. `before` là `nextBefore` của trang trước. */
-  async listSessions(opts: { limit?: number; before?: string } = {}): Promise<SessionPage> {
+  async listSessions(opts: { limit?: number; before?: string; query?: string } = {}): Promise<SessionPage> {
     const q = [`limit=${opts.limit ?? 50}`];
     if (opts.before) q.push(`before=${encodeURIComponent(opts.before)}`);
+    if (opts.query) q.push(`q=${encodeURIComponent(opts.query)}`);
     const page = await this.request<SessionPage>('GET', `/v1/sessions?${q.join('&')}`);
     return { sessions: page.sessions ?? [], nextBefore: page.nextBefore ?? '' };
+  }
+
+  /** Thay CẢ HAI trường: `clientName` rỗng nghĩa là xoá tên khách. */
+  renameSession(id: string, name: string, clientName: string): Promise<Session> {
+    return this.request<Session>('PATCH', `/v1/sessions/${encodeURIComponent(id)}`, { name, clientName });
+  }
+
+  /** Xoá hẳn, cùng mọi ảnh, chỉnh sửa và link chia sẻ. Không có đường hoàn tác. */
+  deleteSession(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/sessions/${encodeURIComponent(id)}`);
   }
 
   createSession(name: string, clientName?: string, startedAt?: Date): Promise<Session> {

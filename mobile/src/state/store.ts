@@ -177,6 +177,7 @@ const IDLE_LIST: SessionListState = {
   loadingMore: false,
   hasMore: false,
   error: null,
+  query: '',
 };
 
 /** Danh sách buổi chụp. Tải lại mỗi lần màn hình danh sách hiện ra. */
@@ -193,6 +194,12 @@ export function useSessions(client: ApiClient | null, visible: boolean) {
     ...state,
     reload: useCallback(() => void list?.reload(), [list]),
     loadMore: useCallback(() => void list?.loadMore(), [list]),
+    search: useCallback((q: string) => list?.search(q), [list]),
+    rename: useCallback(
+      async (id: string, name: string, clientName: string) => list?.rename(id, name, clientName),
+      [list],
+    ),
+    remove: useCallback(async (id: string) => list?.remove(id), [list]),
   };
 }
 

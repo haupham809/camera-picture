@@ -492,6 +492,82 @@ async function listTests() {
   broken = false;
   await list.reload();
   check('thử lại thành công thì hết lỗi', list.getSnapshot().error === null);
+
+  console.log('\nTìm, đổi tên và xoá buổi chụp');
+  const rows = new Map([['a', 'Cưới Đức'], ['b', 'Kỷ yếu'], ['c', 'Cưới Lan']]);
+  let hold: Promise<void> | null = null;
+  let refuse: Reply | null = null;
+  const srv = fakeClient(async c => {
+    const id = c.path.split('/')[3] ?? '';
+    if (c.method !== 'GET' && refuse) return refuse;
+    if (c.method === 'PATCH') {
+      const b = c.body as { name: string; clientName: string };
+      rows.set(id, b.name);
+      return { ID: id, Name: b.name, ClientName: b.clientName };
+    }
+    if (c.method === 'DELETE') {
+      rows.delete(id);
+      return new Reply(204);
+    }
+    const q = decodeURIComponent(/q=([^&]*)/.exec(c.path)?.[1] ?? '');
+    // Chụp kết quả TRƯỚC khi chờ, như một câu truy vấn đang chạy.
+    const found = [...rows].filter(([, n]) => n.includes(q));
+    if (hold) await hold;
+    return { sessions: found.map(([ID, Name]) => ({ ID, Name, ClientName: '', ShotCount: 7 })), nextBefore: '' };
+  });
+  const s = new SessionList(srv.client, 50, 0);
+  const names = () => s.getSnapshot().sessions.map(x => x.Name).join();
+  const tick = async () => {
+    await new Promise(r => setTimeout(r, 5));
+    await settle();
+  };
+  await s.reload();
+
+  const before = srv.calls.length;
+  s.search('C');
+  s.search('Cư');
+  s.search('Cưới');
+  check('từ khoá hiện ngay, chưa chờ máy chủ', s.getSnapshot().query === 'Cưới' && s.getSnapshot().loading);
+  await tick();
+  check('gõ liền tay chỉ hỏi máy chủ một lần', srv.calls.length === before + 1, srv.calls.length - before);
+  check('tìm thấy đúng buổi', names() === 'Cưới Đức,Cưới Lan', names());
+
+  const slow = gate();
+  hold = slow.wait;
+  s.search('Kỷ');
+  await tick();
+  hold = null;
+  s.search('Lan');
+  slow.open();
+  await settle();
+  check('kết quả của từ khoá cũ về muộn không hiện ra', !names().includes('Kỷ yếu'), names());
+  await tick();
+  check('kết quả của từ khoá mới', names() === 'Cưới Lan', names());
+  s.search('');
+  await tick();
+
+  await s.rename('b', 'Kỷ yếu 12A', 'Lớp 12A');
+  const renamed = s.getSnapshot().sessions.find(x => x.ID === 'b');
+  check('đổi tên: cập nhật tại chỗ, giữ số ảnh', renamed?.Name === 'Kỷ yếu 12A' && renamed.ClientName === 'Lớp 12A' && renamed.ShotCount === 7, renamed);
+
+  refuse = fail(500, 'internal');
+  check('xoá hỏng: báo lỗi', (await codeOf(s.remove('a'))) === 'internal');
+  check('xoá hỏng: buổi chụp còn nguyên trong danh sách', names().includes('Cưới Đức'));
+  refuse = fail(404, 'not_found');
+  check('máy khác đã xoá trước thì không phải lỗi', (await codeOf(s.remove('a'))) === 'không lỗi' && !names().includes('Cưới Đức'));
+  refuse = null;
+  rows.delete('a');
+
+  const mid = gate();
+  hold = mid.wait;
+  const stale = s.reload();
+  await settle();
+  hold = null;
+  await s.remove('b');
+  mid.open();
+  await stale;
+  await settle();
+  check('danh sách tải dở không làm buổi đã xoá sống lại', names() === 'Cưới Lan', names());
 }
 
 async function presetTests() {

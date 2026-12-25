@@ -461,6 +461,10 @@ export function App({
             hasMore={sessions.hasMore}
             loadingMore={sessions.loadingMore}
             onLoadMore={sessions.loadMore}
+            query={sessions.query}
+            onSearch={sessions.search}
+            onRename={sessions.rename}
+            onDelete={sessions.remove}
             onOpenSession={openSession}
             onCreateSession={createSession}
             onOpenSettings={() => {
