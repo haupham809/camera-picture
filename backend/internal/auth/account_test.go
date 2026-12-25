@@ -27,7 +27,7 @@ func TestSignUpAndSignIn(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
 
-	token, user, err := svc.SignUpWithPassword(ctx, "  Nguoi.Dung@Example.COM ", "mat-khau-du-dai-12", "Người Dùng")
+	token, user, err := svc.SignUpWithPassword(ctx, "  Nguoi.Dung@Example.COM ", "mat-khau-du-dai-12", "Người Dùng", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestSignUpAndSignIn(t *testing.T) {
 	}
 
 	// Đăng nhập lại với cách viết hoa khác phải ra cùng tài khoản.
-	_, again, err := svc.SignInWithPassword(ctx, "NGUOI.DUNG@EXAMPLE.COM", "mat-khau-du-dai-12")
+	_, again, err := svc.SignInWithPassword(ctx, "NGUOI.DUNG@EXAMPLE.COM", "mat-khau-du-dai-12", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng nhập lại: %v", err)
 	}
@@ -59,10 +59,10 @@ func TestWrongPasswordRejected(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
 
-	if _, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A"); err != nil {
+	if _, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A", "192.0.2.1"); err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}
-	_, _, err := svc.SignInWithPassword(ctx, "a@example.com", "mat-khau-sai-nhung-dai")
+	_, _, err := svc.SignInWithPassword(ctx, "a@example.com", "mat-khau-sai-nhung-dai", "192.0.2.1")
 	if !errors.Is(err, auth.ErrWrongCredentials) {
 		t.Errorf("lỗi = %v, muốn ErrWrongCredentials", err)
 	}
@@ -75,12 +75,12 @@ func TestErrorDoesNotRevealAccountExistence(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
 
-	if _, _, err := svc.SignUpWithPassword(ctx, "co-that@example.com", "mat-khau-du-dai-12", ""); err != nil {
+	if _, _, err := svc.SignUpWithPassword(ctx, "co-that@example.com", "mat-khau-du-dai-12", "", "192.0.2.1"); err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}
 
-	_, _, errExisting := svc.SignInWithPassword(ctx, "co-that@example.com", "sai-mat-khau-dai")
-	_, _, errMissing := svc.SignInWithPassword(ctx, "khong-ton-tai@example.com", "sai-mat-khau-dai")
+	_, _, errExisting := svc.SignInWithPassword(ctx, "co-that@example.com", "sai-mat-khau-dai", "192.0.2.1")
+	_, _, errMissing := svc.SignInWithPassword(ctx, "khong-ton-tai@example.com", "sai-mat-khau-dai", "192.0.2.1")
 
 	if errExisting.Error() != errMissing.Error() {
 		t.Errorf("thông báo lỗi khác nhau:\n  tài khoản có thật: %v\n  không tồn tại:     %v",
@@ -105,7 +105,7 @@ func TestOIDCOnlyAccountDoesNotLeakViaPasswordLogin(t *testing.T) {
 		t.Fatalf("liên kết: %v", err)
 	}
 
-	_, _, err = svc.SignInWithPassword(ctx, "google-user@example.com", "mat-khau-bat-ky-dai")
+	_, _, err = svc.SignInWithPassword(ctx, "google-user@example.com", "mat-khau-bat-ky-dai", "192.0.2.1")
 	if !errors.Is(err, auth.ErrWrongCredentials) {
 		t.Errorf("lỗi = %v, muốn ErrWrongCredentials chung chung", err)
 	}
@@ -118,7 +118,7 @@ func TestWeakPasswordRejected(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
 
-	if _, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "ngan", "A"); !errors.Is(err, auth.ErrWeakPassword) {
+	if _, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "ngan", "A", "192.0.2.1"); !errors.Is(err, auth.ErrWeakPassword) {
 		t.Errorf("lỗi = %v, muốn ErrWeakPassword", err)
 	}
 }
@@ -127,10 +127,10 @@ func TestDuplicateEmailRejected(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
 
-	if _, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A"); err != nil {
+	if _, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A", "192.0.2.1"); err != nil {
 		t.Fatalf("đăng ký lần 1: %v", err)
 	}
-	if _, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-khac-du-dai", "B"); !errors.Is(err, auth.ErrEmailTaken) {
+	if _, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-khac-du-dai", "B", "192.0.2.1"); !errors.Is(err, auth.ErrEmailTaken) {
 		t.Errorf("lỗi = %v, muốn ErrEmailTaken", err)
 	}
 }
@@ -139,7 +139,7 @@ func TestSessionLifecycle(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
 
-	token, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A")
+	token, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}
@@ -161,11 +161,11 @@ func TestSignOutEverywhere(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
 
-	t1, user, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A")
+	t1, user, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}
-	t2, _, err := svc.SignInWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12")
+	t2, _, err := svc.SignInWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng nhập thiết bị 2: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestExpiredSessionRejected(t *testing.T) {
 	clock := time.Now()
 	svc := auth.NewService(repo, map[auth.Provider]*auth.Verifier{}, func() time.Time { return clock })
 
-	token, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A")
+	token, _, err := svc.SignUpWithPassword(ctx, "a@example.com", "mat-khau-du-dai-12", "A", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}

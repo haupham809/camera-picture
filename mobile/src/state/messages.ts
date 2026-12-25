@@ -45,6 +45,10 @@ export function errorText(e: unknown, context: Context = 'general'): string {
       return 'Đã hết dung lượng lưu trữ. Mua thêm hoặc chọn nơi lưu khác.';
     case 'not_linked':
       return 'Chưa liên kết Google Drive. Bấm "Liên kết Google Drive" trước.';
+    case 'rate_limited':
+      return 'Bạn đã thử quá nhiều lần. Hãy đợi vài phút rồi thử lại.';
+    case 'busy':
+      return 'Máy chủ đang bận. Hãy thử lại sau vài giây.';
     case 'not_found':
       return 'Mục này không còn tồn tại.';
     case 'invalid_input':

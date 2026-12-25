@@ -53,6 +53,8 @@ export interface GridTools {
   onShare: () => void;
   onImport: () => void;
   off: FeaturesOff;
+  /** Lấy được gói XMP: bảng xuất vẫn có ích dù máy chủ chưa bật xuất ảnh. */
+  sidecars?: boolean;
 }
 
 /**
@@ -206,7 +208,7 @@ export function TetherScreen({
           />
           <MenuItem
             label="Xuất ảnh của buổi chụp"
-            off={tools.off.export}
+            off={tools.sidecars ? undefined : tools.off.export}
             onPress={openMenuItem(() => tools.onExport(null))}
           />
         </View>

@@ -228,6 +228,9 @@ const (
 	// ErrCodeNotLinked để giao diện hiển thị đúng hành động cần làm ("liên kết
 	// lại Drive"), thay vì một thông báo chung mà người dùng không xử lý được.
 	ErrCodeNotLinked = "not_linked"
+	// ErrCodeRateLimited và ErrCodeBusy luôn đi kèm header Retry-After.
+	ErrCodeRateLimited = "rate_limited"
+	ErrCodeBusy        = "busy"
 )
 
 // RegisterCameraRequest ghi nhận một thân máy vào tài khoản.

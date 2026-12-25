@@ -45,7 +45,7 @@ const (
 )
 
 var (
-	ErrNoRefreshToken = errors.New("chưa có refresh token — người dùng cần liên kết lại Drive")
+	ErrNoRefreshToken = fmt.Errorf("%w: chưa có refresh token — người dùng cần liên kết lại Drive", storage.ErrNotLinked)
 	ErrDriveAPI       = errors.New("lỗi từ Google Drive API")
 	ErrInvalidCode    = errors.New("mã uỷ quyền không hợp lệ hoặc đã dùng")
 )
@@ -112,6 +112,9 @@ type Store struct {
 	folderMu sync.Mutex
 	folders  map[string]string
 	pathMu   sync.Map // userID -> *sync.Mutex, xem ensurePath
+
+	tokenMu sync.Mutex
+	cached  map[string]cachedToken // theo userID, xem token.go
 }
 
 func New(cfg Config, tokens TokenStore, httpClient *http.Client) *Store {
@@ -121,7 +124,8 @@ func New(cfg Config, tokens TokenStore, httpClient *http.Client) *Store {
 	if cfg.FolderName == "" {
 		cfg.FolderName = "hfoto"
 	}
-	return &Store{cfg: cfg, tokens: tokens, http: httpClient, folders: map[string]string{}}
+	return &Store{cfg: cfg, tokens: tokens, http: httpClient,
+		folders: map[string]string{}, cached: map[string]cachedToken{}}
 }
 
 func (s *Store) ID() storage.ProviderID { return storage.ProviderGoogleDrive }
@@ -191,28 +195,6 @@ func (s *Store) Link(ctx context.Context, userID, code string) error {
 		return err
 	}
 	return s.tokens.SaveRootFolderID(ctx, userID, folderID)
-}
-
-// accessToken lấy access token còn hạn, tự làm mới từ refresh token.
-func (s *Store) accessToken(ctx context.Context, userID string) (string, error) {
-	rt, err := s.tokens.RefreshToken(ctx, userID)
-	if err != nil {
-		return "", err
-	}
-	if rt == "" {
-		return "", ErrNoRefreshToken
-	}
-
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, s.http)
-	ts := s.oauthConfig().TokenSource(ctx, &oauth2.Token{RefreshToken: rt})
-	tok, err := ts.Token()
-	if err != nil {
-		// Refresh thất bại thường nghĩa là người dùng đã thu hồi quyền ở phía
-		// Google. Không có cách nào tự khắc phục — phải báo để giao diện yêu cầu
-		// liên kết lại, chứ không im lặng trả lỗi kỹ thuật khó hiểu.
-		return "", fmt.Errorf("%w: %v", ErrNoRefreshToken, err)
-	}
-	return tok.AccessToken, nil
 }
 
 // ensureFolder tạo thư mục của app nếu chưa có.
@@ -347,10 +329,13 @@ func (s *Store) Upload(ctx context.Context, userID string, spec storage.UploadSp
 		s.forgetFolders(userID)
 		resp, err = s.openSession(ctx, userID, token, rootID, spec)
 	}
-	if err != nil {
+	if errors.Is(err, storage.ErrObjectNotFound) {
 		// %v chứ không %w: 404 ở đây là thư mục gốc đã bị xoá khỏi Drive, không phải
 		// "không tìm thấy ảnh".
 		return storage.Target{}, fmt.Errorf("%w: tạo phiên tải lên: %v", ErrDriveAPI, err)
+	}
+	if err != nil {
+		return storage.Target{}, fmt.Errorf("tạo phiên tải lên: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -405,7 +390,7 @@ func (s *Store) openSession(ctx context.Context, userID, token, rootID string, s
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, apiError(resp)
+		return nil, s.apiError(resp, token)
 	}
 	return resp, nil
 }
@@ -449,20 +434,19 @@ func (s *Store) Confirm(ctx context.Context, userID, key, storageKey string) (in
 // những file do app này tạo — chính app mobile cũng có thể tự xin quyền tương
 // đương qua Google Sign-In. Nhưng đừng ghi Target này ra log.
 func (s *Store) Download(ctx context.Context, userID, key string) (storage.Target, error) {
-	token, err := s.accessToken(ctx, userID)
+	token, err := s.token(ctx, userID)
 	if err != nil {
 		return storage.Target{}, err
 	}
 	// key với Drive là fileId do Google cấp, ghi lại lúc Confirm.
 	return storage.Target{
 		Provider: storage.ProviderGoogleDrive,
-		URL:      s.cfg.apiBase() + "/files/" + url.PathEscape(key) + "?alt=media",
+		URL:      s.mediaURL(key),
 		Method:   "GET",
-		Headers:  map[string]string{"Authorization": "Bearer " + token},
+		Headers:  map[string]string{"Authorization": "Bearer " + token.access},
 		Key:      key,
-		// Access token của Google sống một giờ. Trừ hao để client không bắt đầu
-		// một lượt tải bằng token sắp hết hạn giữa chừng.
-		ExpiresAt: time.Now().Add(50 * time.Minute),
+		// Đã trừ hao để client không bắt đầu một lượt tải bằng token sắp hết hạn.
+		ExpiresAt: token.until,
 	}, nil
 }
 
@@ -471,8 +455,12 @@ func (s *Store) Delete(ctx context.Context, userID, key string) error {
 	if err != nil {
 		return err
 	}
-	return s.call(ctx, token, http.MethodDelete,
+	err = s.call(ctx, token, http.MethodDelete,
 		s.cfg.apiBase()+"/files/"+url.PathEscape(key), nil, nil)
+	if errors.Is(err, storage.ErrObjectNotFound) {
+		return nil // người dùng đã tự xoá trong Drive
+	}
+	return err
 }
 
 // Usage đọc hạn mức Drive của người dùng.
@@ -528,7 +516,7 @@ func (s *Store) call(ctx context.Context, token, method, u string, body []byte, 
 	defer resp.Body.Close()
 
 	if resp.StatusCode/100 != 2 {
-		return apiError(resp)
+		return s.apiError(resp, token)
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -536,11 +524,19 @@ func (s *Store) call(ctx context.Context, token, method, u string, body []byte, 
 	return nil
 }
 
-func apiError(resp *http.Response) error {
+func (s *Store) apiError(resp *http.Response, token string) error {
 	if resp.StatusCode == http.StatusNotFound {
 		return fmt.Errorf("%w: %w", ErrDriveAPI, storage.ErrObjectNotFound)
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		// Người dùng gỡ quyền thì Google huỷ luôn access token đang nhớ.
+		s.forgetAccess(token)
+		return fmt.Errorf("%w: Google từ chối access token", ErrNoRefreshToken)
+	case resp.StatusCode == http.StatusForbidden && bytes.Contains(b, []byte("storageQuotaExceeded")):
+		return fmt.Errorf("%w: %w", ErrDriveAPI, storage.ErrQuotaExceeded)
+	}
 	return fmt.Errorf("%w: %d %s", ErrDriveAPI, resp.StatusCode, strings.TrimSpace(string(b)))
 }
 

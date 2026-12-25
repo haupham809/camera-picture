@@ -335,6 +335,7 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"POST", "/v1/sessions/bat-ky/images/batch", protocol.BatchImagesRequest{}},
 		{"GET", "/v1/sessions/bat-ky/changes?since=0", nil},
 		{"GET", "/v1/sessions/bat-ky/events", nil},
+		{"GET", "/v1/sessions/bat-ky/xmp", nil},
 		{"PUT", "/v1/images/bat-ky/edit", protocol.PutEditRequest{}},
 		{"POST", "/v1/images/bat-ky/assets/confirm", protocol.ConfirmAssetRequest{Tier: protocol.TierThumb, StorageKey: "k"}},
 		{"POST", "/v1/images/bat-ky/assets/upload-url", protocol.UploadURLRequest{Tier: protocol.TierThumb, ByteSize: 1}},
