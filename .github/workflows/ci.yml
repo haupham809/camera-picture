@@ -54,6 +54,10 @@ jobs:
       # request gọi đồng thời. Loại lỗi này gần như không tái hiện được thủ công.
       - name: go test
         working-directory: backend
+        env:
+          # culling/pgrepo không có địa chỉ mặc định như các gói khác: thiếu biến này là nó
+          # tự bỏ qua.
+          TEST_DATABASE_URL: postgres://camera:camera@127.0.0.1:5433/camera?sslmode=disable
         run: |
           # Ghi ra file thay vì nối ống: nối ống làm mất mã thoát của go test.
           # -count=1: có test đọc file ngoài module (mobile/), mà cache của go không
@@ -62,8 +66,9 @@ jobs:
           grep '^ok' test.log
           # Test tích hợp tự bỏ qua khi thiếu Postgres/MinIO, và `go test` vẫn báo
           # ok. Ở CI hai thứ đó phải có, nên một SKIP nghĩa là test đã không chạy.
-          if grep -q -- '--- SKIP' test.log; then
-            echo "Có test bị bỏ qua — thiếu Postgres hoặc MinIO?"
+          # -A1 để in luôn lý do.
+          if grep -A1 -- '--- SKIP' test.log; then
+            echo "Các test ở trên bị bỏ qua — thiếu Postgres hoặc MinIO?"
             exit 1
           fi
 

@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -102,6 +103,15 @@ type Store struct {
 	cfg    Config
 	tokens TokenStore
 	http   *http.Client
+
+	// folders nhớ id thư mục đã tạo, khoá theo (thư mục cha, tên).
+	//
+	// Một buổi chụp đẩy lên hàng trăm file vào CÙNG hai thư mục. Không nhớ lại
+	// thì mỗi file tốn thêm bốn lượt gọi Drive chỉ để hỏi đi hỏi lại hai cái tên
+	// giống hệt nhau — chậm, và ăn vào hạn mức API.
+	folderMu sync.Mutex
+	folders  map[string]string
+	pathMu   sync.Map // userID -> *sync.Mutex, xem ensurePath
 }
 
 func New(cfg Config, tokens TokenStore, httpClient *http.Client) *Store {
@@ -109,9 +119,9 @@ func New(cfg Config, tokens TokenStore, httpClient *http.Client) *Store {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	if cfg.FolderName == "" {
-		cfg.FolderName = "Camera Picture"
+		cfg.FolderName = "hfoto"
 	}
-	return &Store{cfg: cfg, tokens: tokens, http: httpClient}
+	return &Store{cfg: cfg, tokens: tokens, http: httpClient, folders: map[string]string{}}
 }
 
 func (s *Store) ID() storage.ProviderID { return storage.ProviderGoogleDrive }
@@ -227,6 +237,91 @@ func (s *Store) ensureFolder(ctx context.Context, userID, accessToken string) (s
 	return out.ID, nil
 }
 
+// ensurePath tạo (hoặc tìm lại) chuỗi thư mục "a/b" dưới thư mục gốc, trả id thư mục
+// cuối cùng.
+//
+// Drive không có khái niệm đường dẫn và CHO PHÉP hai thư mục trùng tên trong cùng thư
+// mục cha, nên phải hỏi trước khi tạo. Tuần tự hoá theo người dùng vì cùng lý do: app
+// tải nhiều file song song, và hai lượt cùng hỏi rồi cùng tạo sẽ ra hai thư mục.
+func (s *Store) ensurePath(ctx context.Context, userID, token, rootID, dir string) (string, error) {
+	mu, _ := s.pathMu.LoadOrStore(userID, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+
+	parentID := rootID
+	for _, name := range strings.Split(dir, "/") {
+		if name == "" {
+			continue
+		}
+		id, err := s.ensureChildFolder(ctx, userID, token, parentID, name)
+		if err != nil {
+			return "", err
+		}
+		parentID = id
+	}
+	return parentID, nil
+}
+
+func (s *Store) forgetFolders(userID string) {
+	s.folderMu.Lock()
+	defer s.folderMu.Unlock()
+	for k := range s.folders {
+		if strings.HasPrefix(k, userID+"\x00") {
+			delete(s.folders, k)
+		}
+	}
+}
+
+func (s *Store) ensureChildFolder(ctx context.Context, userID, token, parentID, name string) (string, error) {
+	cacheKey := userID + "\x00" + parentID + "\x00" + name
+
+	s.folderMu.Lock()
+	if id, ok := s.folders[cacheKey]; ok {
+		s.folderMu.Unlock()
+		return id, nil
+	}
+	s.folderMu.Unlock()
+
+	// Tìm trước. Dấu nháy đơn và gạch chéo ngược trong tên phải escape, nếu không một
+	// buổi chụp tên "Mai's wedding" sẽ làm hỏng cú pháp truy vấn của Drive.
+	q := fmt.Sprintf(
+		"name = '%s' and '%s' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+		strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(name), parentID)
+	u := s.cfg.apiBase() + "/files?fields=files(id)&pageSize=1&q=" + url.QueryEscape(q)
+
+	var found struct {
+		Files []struct {
+			ID string `json:"id"`
+		} `json:"files"`
+	}
+	if err := s.call(ctx, token, http.MethodGet, u, nil, &found); err != nil {
+		return "", err
+	}
+
+	id := ""
+	if len(found.Files) > 0 {
+		id = found.Files[0].ID
+	} else {
+		body, _ := json.Marshal(map[string]any{
+			"name":     name,
+			"mimeType": "application/vnd.google-apps.folder",
+			"parents":  []string{parentID},
+		})
+		var out struct {
+			ID string `json:"id"`
+		}
+		if err := s.call(ctx, token, http.MethodPost, s.cfg.apiBase()+"/files", body, &out); err != nil {
+			return "", err
+		}
+		id = out.ID
+	}
+
+	s.folderMu.Lock()
+	s.folders[cacheKey] = id
+	s.folderMu.Unlock()
+	return id, nil
+}
+
 // Upload tạo phiên tải lên có thể tiếp tục (resumable) và trả URI cho client.
 //
 // Client PUT bytes THẲNG lên Google. Server không bao giờ chạm vào dữ liệu ảnh —
@@ -240,46 +335,25 @@ func (s *Store) Upload(ctx context.Context, userID string, spec storage.UploadSp
 	if err != nil {
 		return storage.Target{}, err
 	}
-	folderID, err := s.tokens.RootFolderID(ctx, userID)
-	if err != nil || folderID == "" {
+	rootID, err := s.tokens.RootFolderID(ctx, userID)
+	if err != nil || rootID == "" {
 		return storage.Target{}, fmt.Errorf("%w: chưa có thư mục gốc", storage.ErrNotLinked)
 	}
 
-	name := spec.Name
-	if name == "" {
-		name = safeName(spec.Key)
+	resp, err := s.openSession(ctx, userID, token, rootID, spec)
+	if errors.Is(err, storage.ErrObjectNotFound) {
+		// Người dùng xoá thư mục trong Drive nhưng ta vẫn nhớ id cũ. Quên đi rồi tạo
+		// lại, nếu không mọi ảnh của buổi chụp đó hỏng cho tới khi server khởi động lại.
+		s.forgetFolders(userID)
+		resp, err = s.openSession(ctx, userID, token, rootID, spec)
 	}
-	meta, _ := json.Marshal(map[string]any{
-		"name":    name,
-		"parents": []string{folderID},
-		// Khoá của ta đi theo file để Confirm chứng minh được fileId client gửi lên
-		// đúng là file đã cấp cho ảnh này. Tên file không dùng được: người dùng đổi
-		// tên trong Drive lúc nào cũng được.
-		"appProperties": map[string]string{keyProperty: spec.Key},
-	})
-
-	u := s.cfg.uploadURL() + "?uploadType=resumable"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(meta))
 	if err != nil {
-		return storage.Target{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
-	if spec.Size > 0 {
-		req.Header.Set("X-Upload-Content-Length", fmt.Sprint(spec.Size))
-	}
-
-	resp, err := s.http.Do(req)
-	if err != nil {
-		return storage.Target{}, fmt.Errorf("%w: %v", ErrDriveAPI, err)
+		// %v chứ không %w: 404 ở đây là thư mục gốc đã bị xoá khỏi Drive, không phải
+		// "không tìm thấy ảnh".
+		return storage.Target{}, fmt.Errorf("%w: tạo phiên tải lên: %v", ErrDriveAPI, err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode/100 != 2 {
-		// %v chứ không %w: 404 ở đây là thư mục gốc đã bị xoá khỏi Drive, không phải
-		// "không tìm thấy ảnh".
-		return storage.Target{}, fmt.Errorf("%w: tạo phiên tải lên: %v", ErrDriveAPI, apiError(resp))
-	}
 	sessionURI := resp.Header.Get("Location")
 	if sessionURI == "" {
 		return storage.Target{}, fmt.Errorf("%w: thiếu header Location cho phiên resumable", ErrDriveAPI)
@@ -294,6 +368,46 @@ func (s *Store) Upload(ctx context.Context, userID string, spec storage.UploadSp
 		Key:       spec.Key,
 		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // Google giữ phiên một tuần
 	}, nil
+}
+
+// openSession tạo (nếu cần) thư mục rồi mở một phiên resumable trong đó. Lỗi nil thì
+// người gọi phải đóng Body.
+func (s *Store) openSession(ctx context.Context, userID, token, rootID string, spec storage.UploadSpec) (*http.Response, error) {
+	parentID, err := s.ensurePath(ctx, userID, token, rootID, spec.Folder)
+	if err != nil {
+		return nil, err
+	}
+	name := spec.Name
+	if name == "" {
+		name = safeName(spec.Key)
+	}
+	meta, _ := json.Marshal(map[string]any{
+		"name":    name,
+		"parents": []string{parentID},
+		// Khoá của ta đi theo file để Confirm chứng minh được fileId client gửi lên
+		// đúng là file đã cấp cho ảnh này. Tên file không dùng được: người dùng đổi
+		// tên trong Drive lúc nào cũng được.
+		"appProperties": map[string]string{keyProperty: spec.Key},
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		s.cfg.uploadURL()+"?uploadType=resumable", bytes.NewReader(meta))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	if spec.Size > 0 {
+		req.Header.Set("X-Upload-Content-Length", fmt.Sprint(spec.Size))
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrDriveAPI, err)
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		return nil, apiError(resp)
+	}
+	return resp, nil
 }
 
 // keyProperty là tên appProperty giữ khoá của ta. Drive giới hạn tên + giá trị ở
@@ -321,6 +435,8 @@ func (s *Store) Confirm(ctx context.Context, userID, key, storageKey string) (in
 		return 0, storage.ErrKeyMismatch
 	}
 	if out.Trashed {
+		// Thường là cả thư mục bị bỏ vào thùng rác; quên id để lần tải lại tạo thư mục mới.
+		s.forgetFolders(userID)
 		return 0, storage.ErrObjectNotFound
 	}
 	return parseInt64(out.Size), nil

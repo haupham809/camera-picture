@@ -17,14 +17,22 @@ export default defineConfig({
     // Đường dẫn TUYỆT ĐỐI chứ không phải tên gói: mã nguồn nằm ở mobile/src, nên
     // tên gói trần sẽ được tìm từ mobile/node_modules — nơi không có
     // react-native-web — và `vite build` hỏng.
-    alias: {
-      'react-native': fileURLToPath(new URL('./node_modules/react-native-web', import.meta.url).href),
-      '@app': fileURLToPath(new URL('../mobile/src', import.meta.url).href),
-    },
+    alias: [
+      // Khớp CHÍNH XÁC: khớp theo tiền tố sẽ nuốt luôn `react-native-safe-area-context`.
+      {
+        find: /^react-native$/,
+        replacement: fileURLToPath(new URL('./node_modules/react-native-web', import.meta.url).href),
+      },
+      { find: '@app', replacement: fileURLToPath(new URL('../mobile/src', import.meta.url).href) },
+    ],
     // mobile/ có bản React riêng của nó. Hai bản React trong một trang thì mọi
     // hook đều ném lỗi.
     dedupe: ['react', 'react-dom'],
-    extensions: ['.web.tsx', '.web.ts', '.tsx', '.ts', '.jsx', '.js'],
+    // `.web.js` dành cho thư viện đã build sẵn: thiếu nó thì Vite lấy bản native của
+    // react-native-safe-area-context và hỏng ở một file trong node_modules.
+    extensions: ['.web.tsx', '.web.ts', '.web.js', '.tsx', '.ts', '.jsx', '.js'],
   },
+  // Bước gói sẵn phụ thuộc của Vite không theo `resolve.extensions` ở trên.
+  optimizeDeps: { exclude: ['react-native-safe-area-context'] },
   server: { port: 5199, host: '127.0.0.1' },
 });

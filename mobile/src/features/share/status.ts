@@ -42,7 +42,7 @@ export function passwordProblem(password: string): string | null {
  */
 export function coverageProblem(c: { visible: number; matching: number } | undefined): string | null {
   if (!c || c.matching === 0 || c.visible >= c.matching) return null;
-  const where = 'Vào Cài đặt, chọn "Lưu trữ của Camera Picture" để ảnh chụp từ đó được tải lên.';
+  const where = 'Vào Cài đặt, chọn "Lưu trữ của hfoto" để ảnh chụp từ đó được tải lên.';
   return c.visible === 0
     ? `Khách sẽ thấy album trống: chưa ảnh nào có trên máy chủ. ${where}`
     : `Khách chỉ thấy ${c.visible}/${c.matching} ảnh; số còn lại chưa có trên máy chủ. ${where}`;

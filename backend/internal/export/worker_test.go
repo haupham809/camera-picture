@@ -198,6 +198,19 @@ func TestWorkerRenders(t *testing.T) {
 	}
 }
 
+// TestWorkerPresetWithoutLUT: preset chỉ gồm thanh chỉnh không phải là preset đã xoá.
+func TestWorkerPresetWithoutLUT(t *testing.T) {
+	w := newWorld()
+	w.luts["basic"] = nil
+	im := w.add(t, Image{})
+	_, stop := w.start(w.config())
+	defer stop()
+	w.wait(t, w.enqueue(t, im, Payload{PresetID: "basic"}), StatusDone)
+	if got := w.files[w.stored[0].StorageKey]; len(got) == 0 {
+		t.Error("không có file xuất")
+	}
+}
+
 func TestWorkerPermanentFailures(t *testing.T) {
 	w := newWorld()
 	_, stop := w.start(w.config())

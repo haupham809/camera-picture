@@ -33,6 +33,7 @@ type Store struct {
 	newID    store.IDGen
 	now      store.Clock
 	sessions map[string]*store.Session
+	cameras  map[string]*store.Camera
 	images   map[string]*imageRow
 	// byClient khoá theo (sessionID, clientID) — nền tảng của tính idempotent.
 	byClient map[string]string
@@ -56,11 +57,34 @@ func New(idGen store.IDGen, clock store.Clock) *Store {
 		newID:    idGen,
 		now:      clock,
 		sessions: map[string]*store.Session{},
+		cameras:  map[string]*store.Camera{},
 		images:   map[string]*imageRow{},
 		byClient: map[string]string{},
 		edits:    map[string]*protocol.EditRecord{},
 		gc:       map[gcKey]gcEntry{},
 	}
+}
+
+// looksLikeUUID chỉ kiểm HÌNH DẠNG, không kiểm phiên bản hay checksum: mục đích
+// là khớp hành vi của cột uuid trong Postgres, nơi mọi chuỗi sai dạng đều bị từ
+// chối trước khi chạm tới khoá ngoại.
+func looksLikeUUID(v string) bool {
+	if len(v) != 36 {
+		return false
+	}
+	for i, c := range v {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
 }
 
 func clientKey(sessionID, clientID string) string {
@@ -230,6 +254,46 @@ func (s *Store) DeleteSession(_ context.Context, sessionID string) error {
 	return nil
 }
 
+func (s *Store) RegisterCamera(_ context.Context, userID string, in protocol.RegisterCameraRequest) (store.Camera, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, cam := range s.cameras {
+		if cam.UserID == userID && cam.Manufacturer == in.Manufacturer && cam.Model == in.Model {
+			// Danh tính giữ nguyên, phần đổi theo từng lần kết nối thì cập nhật.
+			cam.Firmware = in.Firmware
+			cam.Transport = in.Transport
+			cam.Capabilities = append([]string(nil), in.Capabilities...)
+			cam.LastSeenAt = s.now()
+			return *cam, nil
+		}
+	}
+
+	cam := &store.Camera{
+		ID:           s.newID(),
+		UserID:       userID,
+		Manufacturer: in.Manufacturer,
+		Model:        in.Model,
+		Firmware:     in.Firmware,
+		Transport:    in.Transport,
+		Capabilities: append([]string(nil), in.Capabilities...),
+		LastSeenAt:   s.now(),
+	}
+	s.cameras[cam.ID] = cam
+	return *cam, nil
+}
+
+func (s *Store) GetCamera(_ context.Context, cameraID string) (store.Camera, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cam, ok := s.cameras[cameraID]
+	if !ok {
+		return store.Camera{}, store.ErrNotFound
+	}
+	return *cam, nil
+}
+
 func (s *Store) BatchUpsertImages(_ context.Context, sessionID string, in []protocol.ImageInput) (store.BatchResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -245,6 +309,9 @@ func (s *Store) BatchUpsertImages(_ context.Context, sessionID string, in []prot
 	for _, item := range in {
 		if item.ClientID == "" {
 			return store.BatchResult{}, fmt.Errorf("%w: clientId rỗng", store.ErrConflict)
+		}
+		if err := s.checkCamera(item.CameraID, sess.UserID); err != nil {
+			return store.BatchResult{}, err
 		}
 		key := clientKey(sessionID, item.ClientID)
 
@@ -281,13 +348,32 @@ func (s *Store) BatchUpsertImages(_ context.Context, sessionID string, in []prot
 	return res, nil
 }
 
+// checkCamera từ chối ảnh trỏ tới máy ảnh không tồn tại hoặc của người khác.
+//
+// Gọi phải giữ s.mu.
+func (s *Store) checkCamera(cameraID, userID string) error {
+	// Rỗng là hợp lệ: ảnh nhập từ nguồn khác, hoặc client cũ chưa đăng ký máy.
+	if cameraID == "" {
+		return nil
+	}
+	cam, ok := s.cameras[cameraID]
+	if !ok || cam.UserID != userID {
+		// Cùng một lỗi cho "không tồn tại" và "của người khác": phân biệt hai
+		// trường hợp là cho phép dò id máy ảnh của người lạ.
+		return fmt.Errorf("%w: cameraId không thuộc tài khoản này", store.ErrInvalidInput)
+	}
+	return nil
+}
+
 func applyInput(rec *protocol.ImageRecord, in protocol.ImageInput) {
 	rec.Filename = in.Filename
 	rec.Format = in.Format
 	rec.ByteSize = in.ByteSize
 	rec.CapturedAt = in.CapturedAt
 	rec.IsRaw = in.IsRaw
-	rec.CameraID = in.CameraID
+	if in.CameraID != "" { // xem sameImage trong bản pg
+		rec.CameraID = in.CameraID
+	}
 	rec.EXIF = nil
 	if len(in.EXIF) > 0 {
 		// Qua JSON để số có cùng kiểu với bản đọc lại từ jsonb.
@@ -311,7 +397,7 @@ func sameImage(rec protocol.ImageRecord, in protocol.ImageInput) bool {
 		rec.ByteSize == in.ByteSize &&
 		rec.CapturedAt.Equal(in.CapturedAt) &&
 		rec.IsRaw == in.IsRaw &&
-		rec.CameraID == in.CameraID &&
+		(in.CameraID == "" || rec.CameraID == in.CameraID) &&
 		(len(rec.EXIF) == 0 && len(in.EXIF) == 0 ||
 			reflect.DeepEqual(any(rec.EXIF), canonicalJSON(in.EXIF)))
 }
@@ -385,6 +471,12 @@ func (s *Store) PutEdit(_ context.Context, imageID string, in protocol.PutEditRe
 	row, ok := s.images[imageID]
 	if !ok {
 		return protocol.EditRecord{}, store.ErrNotFound
+	}
+	// Bản pg có cột uuid nên tự chặn presetId rác; bản này phải chặn tay, nếu
+	// không hai bản hành xử khác nhau và mọi test ở tầng trên sẽ xanh trong khi
+	// production trả lỗi. Đó đúng là thứ bộ test tuân thủ sinh ra để chặn.
+	if in.PresetID != "" && !looksLikeUUID(in.PresetID) {
+		return protocol.EditRecord{}, fmt.Errorf("%w: presetId không hợp lệ", store.ErrInvalidInput)
 	}
 	sess := s.sessions[row.sessionID]
 

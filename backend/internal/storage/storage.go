@@ -112,6 +112,9 @@ type UploadSpec struct {
 	// Name là tên cho con người đọc. Chỉ có ý nghĩa ở nơi người dùng tự mở ra xem,
 	// như Drive — ở đó mà file nào cũng tên "original.nef" thì vô dụng.
 	Name string
+	// Folder là thư mục hiển thị, dạng "2026-08-30 Minh & Lan/goc" (xem FolderPath).
+	// Cùng lý do với Name: chỉ Drive dùng, nơi lưu trữ của ta bỏ qua.
+	Folder string
 }
 
 type Provider interface {

@@ -7,31 +7,20 @@ import {
   ImageShader,
   FilterMode,
   MipmapMode,
-  Skia,
   useImage,
   type SkImage,
 } from '@shopify/react-native-skia';
 import { gradeUniforms } from './gradeShader';
-import { getLutEffect } from './haldLut';
+import { decodeInlineImage, getLutEffect } from './haldLut';
 import type { GradedImageProps } from './GradedImageProps';
 import { ImagePlaceholder } from './ImagePlaceholder';
 import { useDisplayUri } from './previewSource';
 
-/**
- * Nạp ảnh LUT từ URI thường hoặc data URI.
- *
- * LUT của người dùng về dưới dạng data URI, mà `useImage` trên Android chuyển URI
- * cho `java.net.URL` — lớp này không biết scheme `data:`. Lỗi đó im lặng: LUT là
- * null, ảnh hiện màu gốc, còn trên iOS thì vẫn đúng. Nên tự giải mã base64.
- */
+/** Nạp ảnh LUT từ URI thường hoặc data URI (xem `decodeInlineImage`). */
 function useLutImage(uri: string | null): SkImage | null {
-  const base64 = uri && /^data:[^,]*;base64,/.test(uri) ? uri.slice(uri.indexOf(',') + 1) : null;
-  const inline = useMemo(
-    () => (base64 ? Skia.Image.MakeImageFromEncoded(Skia.Data.fromBase64(base64)) : null),
-    [base64],
-  );
-  const loaded = useImage(base64 ? null : uri);
-  return base64 ? inline : loaded;
+  const inline = useMemo(() => decodeInlineImage(uri), [uri]);
+  const loaded = useImage(uri?.startsWith('data:') ? null : uri);
+  return inline ?? loaded;
 }
 
 /**

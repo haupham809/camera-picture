@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +25,8 @@ var base = time.Date(2026, 8, 24, 10, 0, 0, 123456000, time.UTC)
 func mk(user, name string, at time.Time) preset.Preset {
 	return preset.Preset{ID: ids.New(), UserID: user, Name: name, Version: 1, CreatedAt: at, UpdatedAt: at}
 }
+
+func same(a, b preset.Preset) bool { return reflect.DeepEqual(a, b) }
 
 func Run(t *testing.T, f Factory) {
 	ctx := context.Background()
@@ -58,7 +61,7 @@ func Run(t *testing.T, f Factory) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got) != 2 || got[0] != early || got[1] != late {
+		if len(got) != 2 || !same(got[0], early) || !same(got[1], late) {
 			t.Errorf("List = %+v\nmuốn %+v", got, []preset.Preset{early, late})
 		}
 		l, err := r.LUT(ctx, u, early.ID)
@@ -70,6 +73,31 @@ func Run(t *testing.T, f Factory) {
 		}
 	})
 
+	t.Run("preset thanh chỉnh", func(t *testing.T) {
+		r, newUser := f(t)
+		p := mk(newUser(), "Cưới ấm", base)
+		p.Basic = map[string]float64{"exposure": 0.2, "temperature": 0.35}
+		if err := r.Create(ctx, p, preset.LUT{}, 100); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if list, err := r.List(ctx, p.UserID); err != nil || len(list) != 1 || !same(list[0], p) {
+			t.Errorf("List = %+v, %v", list, err)
+		}
+		if _, err := r.LUT(ctx, p.UserID, p.ID); !errors.Is(err, preset.ErrNoLUT) {
+			t.Errorf("LUT = %v, muốn ErrNoLUT", err)
+		}
+		if _, err := r.LUTTag(ctx, p.UserID, p.ID); !errors.Is(err, preset.ErrNoLUT) {
+			t.Errorf("LUTTag = %v, muốn ErrNoLUT", err)
+		}
+		if err := r.Delete(ctx, p.UserID, p.ID, base); err != nil {
+			t.Fatal(err)
+		}
+		// Đã xoá thì không còn là "không có LUT" nữa.
+		if _, err := r.LUT(ctx, p.UserID, p.ID); errors.Is(err, preset.ErrNoLUT) || !errors.Is(err, preset.ErrNotFound) {
+			t.Errorf("LUT sau xoá = %v", err)
+		}
+	})
+
 	t.Run("đổi tên", func(t *testing.T) {
 		r, newUser := f(t)
 		p := mk(newUser(), "Cũ", base)
@@ -77,10 +105,10 @@ func Run(t *testing.T, f Factory) {
 		want := p
 		want.Name, want.UpdatedAt = "Mới", base.Add(time.Minute)
 		got, err := r.Rename(ctx, p.UserID, p.ID, "Mới", want.UpdatedAt)
-		if err != nil || got != want {
+		if err != nil || !same(got, want) {
 			t.Errorf("Rename = %+v, %v; muốn %+v", got, err, want)
 		}
-		if list, _ := r.List(ctx, p.UserID); len(list) != 1 || list[0] != want {
+		if list, _ := r.List(ctx, p.UserID); len(list) != 1 || !same(list[0], want) {
 			t.Errorf("List sau đổi tên = %+v", list)
 		}
 	})
@@ -105,7 +133,7 @@ func Run(t *testing.T, f Factory) {
 			t.Errorf("Owns người khác = %v, %v", ok, err)
 		}
 		// Thao tác bị từ chối không được để lại dấu vết.
-		if list, _ := r.List(ctx, p.UserID); len(list) != 1 || list[0] != p {
+		if list, _ := r.List(ctx, p.UserID); len(list) != 1 || !same(list[0], p) {
 			t.Errorf("preset của chủ bị thay đổi: %+v", list)
 		}
 	})

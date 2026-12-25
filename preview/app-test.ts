@@ -27,6 +27,7 @@ import {
 } from '@app/api/client';
 import { NEUTRAL } from '@app/color/adjust';
 import { cssAdjustFilter } from '@app/color/webFilter';
+import { DeviceExporter, type DeviceExportDeps, type DeviceRender } from '@app/export/deviceExport';
 import { copyLook } from '@app/features/adjust/clipboard';
 import { createFeaturesApi, type CullingReport, type Job } from '@app/features/api';
 import { planCull } from '@app/features/cull/selection';
@@ -48,7 +49,7 @@ import {
 import { LookEditor } from '@app/state/lookEditor';
 import { credentialProblem, errorText } from '@app/state/messages';
 import { backFrom, sessionIdOf, type Route } from '@app/state/navigation';
-import { cubeProblem, PresetStore } from '@app/state/presets';
+import { basicAdjustments, cubeProblem, matchesBasic, PresetStore, toBasic } from '@app/state/presets';
 import { PreviewUrls, previewUriFor } from '@app/state/previewUrls';
 import { buyStorage } from '@app/state/purchases';
 import { SessionList } from '@app/state/sessionList';
@@ -614,6 +615,135 @@ async function presetTests() {
   check('cường độ ngoài khoảng bị kẹp', p?.amount === 1);
 }
 
+async function basicPresetTests() {
+  console.log('\nPreset tự lưu');
+  const look = { ...NEUTRAL, amount: 0.4, exposure: 1.5, saturation: -0.2 };
+  let lutCalls = 0;
+  let sent: { name: string; basic?: Record<string, number>; cube?: string } | null = null;
+  const { client } = fakeClient(c => {
+    if (c.path.endsWith('/lut')) {
+      lutCalls++;
+      return fail(404, 'not_found');
+    }
+    if (c.method === 'POST') {
+      sent = c.body as typeof sent;
+      return new Reply(201, { id: 'b2', ...sent });
+    }
+    return { presets: [{ id: 'b1', name: 'Cũ', basic: { exposure: 0.5, la: 9, contrast: 7 } }] };
+  });
+  const store = new PresetStore(client);
+  await store.reload();
+  check('preset tự lưu không đi hỏi LUT', lutCalls === 0 && store.getSnapshot().error === null);
+  await store.createFrom('  Cưới ấm ', look);
+  await settle();
+  check('chỉ gửi phần đã chỉnh, không gửi cường độ LUT',
+    JSON.stringify(sent) === JSON.stringify({ name: 'Cưới ấm', basic: { exposure: 1.5, saturation: -0.2 } }), sent);
+  const saved = store.getSnapshot().presets.at(-1)!;
+  check('lưu xong hiện ngay trong danh sách', saved.id === 'b2' && saved.basic?.exposure === 1.5 && lutCalls === 0, saved);
+
+  const old = basicAdjustments(store.getSnapshot().presets[1]!.basic!);
+  check('khoá lạ bị bỏ, giá trị quá khoảng bị kẹp', !('la' in old) && old.contrast === 1 && old.exposure === 0.5, old);
+
+  // Đúng việc màn hình ảnh làm khi chạm preset.
+  const saves: PhotoLook[] = [];
+  const ed = new LookEditor({ ...NEUTRAL, presetId: 'phim', amount: 0.7, tint: 0.3 }, l => saves.push(l));
+  ed.apply(basicAdjustments(saved.basic!));
+  const after = saves[0]!;
+  check('áp preset đặt đúng các thanh trượt', after.exposure === 1.5 && after.saturation === -0.2 && matchesBasic(after, saved.basic!));
+  check('phần preset không nói tới thì về 0, không giữ của ảnh cũ', after.tint === 0);
+  check('LUT và cường độ đang dùng không bị đụng', after.presetId === 'phim' && after.amount === 0.7);
+  ed.undo();
+  check('hoàn tác trả lại màu trước khi áp', saves.at(-1)!.tint === 0.3 && saves.at(-1)!.exposure === 0);
+  check('kéo tay xong thì preset không còn sáng', !matchesBasic({ ...after, exposure: 1 }, saved.basic!));
+  check('lưu rồi áp lại ra đúng màu cũ', matchesBasic(look, toBasic(look)));
+}
+
+async function deviceExportTests() {
+  console.log('\nXuất ngay trên máy');
+  const shot: DeviceRender = {
+    imageId: 'a', filename: 'DSC_1.NEF', uri: 'asset://a/preview', presetId: 'p1',
+    preset: { id: 'p1', name: 'Ấm', lutUri: 'data:lut' }, amount: 0.6, adjustments: { ...NEUTRAL, exposure: 1 },
+  };
+  const setup = (over: { provider?: 'device' | 'managed' | 'google_drive'; status?: number; share?: () => Promise<unknown> } = {}) => {
+    const log: string[] = [];
+    const provider = over.provider ?? 'managed';
+    const confirmed: Array<{ storageKey: string; tier: string; width?: number }> = [];
+    const uploads: Array<Record<string, string>> = [];
+    const deps: DeviceExportDeps = {
+      files: {
+        writeJPEG: async (_b, name) => (log.push(`ghi ${name}`), `file:///x/${name}`),
+        download: async (url, _h, name) => (log.push(`tải ${url}`), `file:///x/${name}`),
+        uploadFile: async (_u, _url, _m, headers) => {
+          uploads.push(headers);
+          return { status: over.status ?? 200, body: '{"id":"drive-1"}' };
+        },
+        remove: async uri => void log.push(`xoá ${uri}`),
+      },
+      client: {
+        downloadUrl: async () => ({ provider, url: 'https://kho/a.jpg', method: 'GET', storageKey: 'k', expiresAt: '' }),
+        requestUpload: async (_id, req) => (log.push(`xin ${req.tier} ${req.byteSize}`), {
+          provider, url: 'https://kho/put', method: 'PUT', headers: { Authorization: 'x' }, storageKey: 'da-chinh/DSC_1.jpg', expiresAt: '',
+        }),
+        confirmAsset: async (_id, x) => void confirmed.push(x),
+        storageOptions: async () => ({ options: [], selected: provider }),
+      },
+      resolveUri: async uri => (uri ? 'https://kho/preview.jpg' : null),
+      render: async (uri, lut, amount, a) => {
+        log.push(`dựng ${uri} ${lut} ${amount} ${a.exposure}`);
+        return { base64: 'AAAA', width: 1620, height: 1080, byteSize: 3 };
+      },
+      share: over.share ?? (async uri => void log.push(`chia sẻ ${uri}`)),
+    };
+    return { it: new DeviceExporter(deps), log, confirmed, uploads };
+  };
+  const textOf = async (p: Promise<unknown>) => p.then(() => '', e => errorText(e));
+
+  {
+    const { it, log } = setup();
+    await it.save(shot);
+    check('dựng đúng màu đang hiện, chia sẻ rồi dọn file', log.join('|') ===
+      'dựng https://kho/preview.jpg data:lut 0.6 1|ghi DSC_1.jpg|chia sẻ file:///x/DSC_1.jpg|xoá file:///x/DSC_1.jpg', log);
+  }
+  {
+    const { it, log } = setup({ share: async () => { throw new Error('không mở được bảng chia sẻ'); } });
+    const text = await textOf(it.save(shot));
+    check('chia sẻ hỏng vẫn dọn file và nói rõ lý do', log.at(-1)!.startsWith('xoá') && text.includes('bảng chia sẻ'), text);
+  }
+  {
+    const { it, log } = setup();
+    const text = await textOf(it.save({ ...shot, preset: { id: 'p1', name: 'Ấm', lutUri: null } }));
+    check('LUT chưa về thì KHÔNG xuất ra file màu gốc', text.includes('preset') && log.length === 0, text);
+    check('preset tự lưu không cần LUT', (await textOf(it.save({ ...shot, preset: { id: 'b', name: 'b', basic: { exposure: 1 } } }))) === '');
+    check('chưa có bản xem trước thì nói rõ', (await textOf(it.save({ ...shot, uri: '' }))).includes('xem trước'));
+  }
+  {
+    const { it, log, confirmed, uploads } = setup();
+    await it.upload(shot);
+    check('tải lên: xin chỗ, đẩy file, xác nhận', log.includes('xin export 3') && confirmed[0]?.storageKey === 'da-chinh/DSC_1.jpg' && confirmed[0].tier === 'export' && confirmed[0].width === 1620, confirmed);
+    check('header của nơi lưu trữ được gửi kèm', uploads[0]?.Authorization === 'x' && uploads[0]['Content-Type'] === 'image/jpeg');
+  }
+  {
+    const { it, confirmed } = setup({ provider: 'google_drive' });
+    await it.upload(shot);
+    check('Drive: khoá là id file Google trả về', confirmed[0]?.storageKey === 'drive-1');
+  }
+  {
+    const { it, log, confirmed } = setup({ status: 403 });
+    const text = await textOf(it.upload(shot));
+    check('nơi lưu trữ từ chối thì KHÔNG xác nhận', confirmed.length === 0 && text.includes('403') && log.at(-1)!.startsWith('xoá'), text);
+  }
+  {
+    const { it, log } = setup({ provider: 'device' });
+    check('chọn chỉ lưu trên máy thì chỉ đường sang Cài đặt', (await textOf(it.upload(shot))).includes('Cài đặt') && log.length === 0);
+  }
+  {
+    const { it, log } = setup();
+    await it.saveExported('a', 'DSC_1.NEF');
+    check('file máy chủ đã xuất: tải về, chia sẻ, dọn', log.join('|') ===
+      'tải https://kho/a.jpg|chia sẻ file:///x/DSC_1.jpg|xoá file:///x/DSC_1.jpg', log);
+  }
+}
+
 async function previewTests() {
   console.log('\nẢnh xem trước');
   const assets = { preview: { storageKey: 'k1', byteSize: 1 } };
@@ -939,6 +1069,8 @@ async function main() {
   await clientTests();
   await listTests();
   await presetTests();
+  await basicPresetTests();
+  await deviceExportTests();
   await previewTests();
   await lookTests();
   await batchTests();

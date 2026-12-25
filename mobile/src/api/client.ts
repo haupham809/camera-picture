@@ -52,8 +52,29 @@ export interface ImageInput {
   byteSize: number;
   capturedAt: string;
   isRaw: boolean;
+  /** Id do server cấp (`registerCamera`), không phải id của SDK: id lạ là 400 cả lô. */
   cameraId?: string;
   exif?: Record<string, unknown>;
+}
+
+/** Tên trường viết hoa vì server trả thẳng struct Go, như `Session`. */
+export interface Camera {
+  ID: string;
+  Manufacturer: string;
+  Model: string;
+  Firmware: string;
+  Transport: 'usb' | 'wifi';
+  Capabilities: string[] | null;
+  LastSeenAt: string;
+}
+
+export interface RegisterCameraRequest {
+  manufacturer: string;
+  model: string;
+  firmware?: string;
+  transport: 'usb' | 'wifi';
+  /** Do đường capture báo, không suy từ tên hãng. */
+  capabilities?: string[];
 }
 
 export interface AssetRecord {
@@ -141,10 +162,15 @@ export interface AssetTicket {
   expiresAt: string;
 }
 
+/** Khoá và đơn vị theo color/adjust.ts. Đọc phải qua `sanitize`: bản app khác có thể đã ghi. */
+export type PresetBasic = Record<string, number>;
+
 export interface PresetRecord {
   id: string;
   name: string;
   version: number;
+  /** Có khi đây là bộ chỉnh màu người dùng tự lưu; khi đó preset không có LUT. */
+  basic?: PresetBasic;
   createdAt: string;
   updatedAt: string;
 }
@@ -472,6 +498,13 @@ export class ApiClient {
     return this.request<void>('DELETE', `/v1/images/${encodeURIComponent(imageId)}`);
   }
 
+  // --- máy ảnh ---
+
+  /** Idempotent theo (hãng, model): cắm lại cùng thân máy trả về đúng id cũ. */
+  registerCamera(req: RegisterCameraRequest): Promise<Camera> {
+    return this.request<Camera>('POST', '/v1/cameras', req);
+  }
+
   // --- preset màu ---
 
   async listPresets(): Promise<PresetRecord[]> {
@@ -482,6 +515,11 @@ export class ApiClient {
   /** Gửi NGUYÊN VĂN file .cube; server là nơi duy nhất chuyển sang ảnh hald. */
   createPreset(name: string, cube: string): Promise<PresetRecord> {
     return this.request<PresetRecord>('POST', '/v1/presets', { name, cube });
+  }
+
+  /** Lưu một bộ chỉnh màu thành preset, không kèm LUT. */
+  createBasicPreset(name: string, basic: PresetBasic): Promise<PresetRecord> {
+    return this.request<PresetRecord>('POST', '/v1/presets', { name, basic });
   }
 
   renamePreset(id: string, name: string): Promise<PresetRecord> {

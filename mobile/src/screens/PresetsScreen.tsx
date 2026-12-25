@@ -64,7 +64,7 @@ export function PresetsScreen({
           </>
         ) : null}
         {own.length === 0 && !error ? (
-          <Text style={s.hint}>{loading ? 'đang tải…' : 'Chưa có preset nào.'}</Text>
+          <Text style={s.hint}>{loading ? 'đang tải…' : 'Chưa có preset nào. Nhập file .cube ở trên, hoặc mở một ảnh, chỉnh màu rồi bấm "Lưu thành preset".'}</Text>
         ) : null}
         {own.map(p => (
           <PresetRow key={p.id} preset={p} onRename={onRename} onDelete={onDelete} />
@@ -155,10 +155,17 @@ function PresetRow({
       {mode === 'rename' ? (
         <Input value={name} onChangeText={setName} autoFocus accessibilityLabel="Tên mới" />
       ) : (
-        <Text style={s.name}>{preset.name}</Text>
+        <View>
+          <Text style={s.name}>{preset.name}</Text>
+          {preset.basic ? <Text style={s.hint}>Bộ chỉnh màu bạn đã lưu</Text> : null}
+        </View>
       )}
       {mode === 'delete' ? (
-        <Notice tone="warning">Ảnh đang dùng preset này sẽ hiện lại màu gốc.</Notice>
+        <Notice tone="warning">
+          {preset.basic
+            ? 'Ảnh đã chỉnh theo preset này vẫn giữ nguyên màu.'
+            : 'Ảnh đang dùng preset này sẽ hiện lại màu gốc.'}
+        </Notice>
       ) : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
 

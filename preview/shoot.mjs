@@ -21,7 +21,7 @@ const CHROME =
 // Cổng đọc từ môi trường: nếu một tiến trình vite cũ còn giữ 5199, vite tự
 // nhảy sang cổng khác và ảnh chụp sẽ là của server cũ với cache hỏng.
 const BASE = process.env.PREVIEW_URL ?? 'http://127.0.0.1:5199';
-const SCREENS = ['signin', 'sessions', 'tether', 'tether-empty', 'photo', 'storage', 'client'];
+const SCREENS = ['signin', 'sessions', 'tether', 'tether-empty', 'tether-fulldownload', 'photo', 'storage', 'presets', 'client'];
 
 // shots/ không nằm trong repo nên máy mới chưa có thư mục này.
 mkdirSync('shots', { recursive: true });

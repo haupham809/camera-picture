@@ -1,4 +1,5 @@
-import { toApiError, type ApiClient, type ApiError, type PresetRecord } from '../api/client';
+import { toApiError, type ApiClient, type ApiError, type PresetBasic, type PresetRecord } from '../api/client';
+import { ADJUST_KEYS, sanitize, type Adjustments } from '../color/adjust';
 import type { PresetVisual } from '../color/GradedImageProps';
 import { ORIGINAL_PRESET_ID } from './look';
 import { Observable } from './observable';
@@ -43,7 +44,15 @@ export class PresetStore extends Observable<PresetsState> {
 
   /** Các thao tác ghi NÉM lỗi để form giữ lại thứ người dùng đã nhập. */
   async create(name: string, cube: string): Promise<PresetRecord> {
-    const rec = await this.client.createPreset(name.trim(), cube);
+    return this.add(await this.client.createPreset(name.trim(), cube));
+  }
+
+  /** Lưu bộ chỉnh màu đang có trên một tấm ảnh để dùng cho tấm khác. */
+  async createFrom(name: string, a: Adjustments): Promise<PresetRecord> {
+    return this.add(await this.client.createBasicPreset(name.trim(), toBasic(a)));
+  }
+
+  private add(rec: PresetRecord): PresetRecord {
     this.records = [...this.records.filter(r => r.id !== rec.id), rec];
     // Tăng thế hệ: một lượt reload đang bay đã đọc danh sách TRƯỚC khi có preset
     // này, để nó ghi đè là preset vừa nhập biến mất.
@@ -73,7 +82,7 @@ export class PresetStore extends Observable<PresetsState> {
   private async loadLuts(mine: number): Promise<void> {
     for (const r of this.records) {
       if (mine !== this.generation) return;
-      if (this.luts.has(r.id)) continue;
+      if (r.basic || this.luts.has(r.id)) continue;
       try {
         this.luts.set(r.id, await this.client.presetLutDataUri(r.id));
         this.publish({});
@@ -93,10 +102,32 @@ export class PresetStore extends Observable<PresetsState> {
           id: r.id,
           name: r.name,
           lutUri: this.luts.get(r.id) ?? null,
+          ...(r.basic ? { basic: r.basic } : {}),
         })),
       ],
     });
   }
+}
+
+/** Bỏ khoá bằng 0 và cường độ: cường độ thuộc về LUT, mà preset loại này không có LUT. */
+export function toBasic(a: Adjustments): PresetBasic {
+  const out: PresetBasic = {};
+  for (const { key } of ADJUST_KEYS) if (a[key] !== 0) out[key] = a[key];
+  return out;
+}
+
+/**
+ * Các giá trị mà preset này đặt lên ảnh. Khoá vắng mặt là 0, KHÔNG phải "giữ nguyên":
+ * nếu không, cùng một preset cho ra hai màu tuỳ ảnh trước đó đã chỉnh gì.
+ */
+export function basicAdjustments(basic: Readonly<Record<string, number>>): Omit<Adjustments, 'amount'> {
+  const { amount: _lutOnly, ...rest } = sanitize(basic);
+  return rest;
+}
+
+export function matchesBasic(a: Adjustments, basic: Readonly<Record<string, number>>): boolean {
+  const want = basicAdjustments(basic);
+  return ADJUST_KEYS.every(({ key }) => a[key] === want[key]);
 }
 
 /** Bắt lỗi rõ ràng trước khi gửi vài MB lên mạng. Server vẫn là bên phán quyết. */
