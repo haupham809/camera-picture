@@ -474,7 +474,7 @@ cd preview && npx tsx capture-test.ts
 | Xuất ảnh, gợi ý chọn ảnh, album cho khách | ✅ Chạy trên server thật; chỉ đọc được JPEG, **không giải mã RAW** |
 | Giao diện mobile | ✅ Nối API thật, bấm được trên trình duyệt |
 | Luồng tether | ✅ Với máy ảnh giả; **chưa tether được với máy thật** |
-| Dự án Xcode | ⚠️ Có trong repo; chỉ mới được xác nhận build và mở trên simulator |
+| Dự án Xcode | ✅ Build và mở được trên simulator iOS 27.3 (Xcode 27.3), hiện màn hình đăng nhập; **chưa chạy trên máy thật** |
 | Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
 | Đăng nhập Apple/Google, IAP | ⚠️ Server xong; app cần thư viện native |
 | Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |
