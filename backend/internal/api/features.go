@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/export"
@@ -73,19 +72,28 @@ func (s *Server) SetCulling(svc *culling.Service) {
 
 // SetExport bật xuất ảnh và trả worker cho người gọi chạy.
 func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker {
-	lookup := exportLookup{s.store}
+	files := s.Files(objects)
+	lookup := exportLookup{s.store, files.Ref}
 	w := export.NewWorker(export.Config{
 		Repo: repo, Lookup: lookup, Log: s.log,
-		Objects: exportObjects{objects, s.store},
+		Objects: files,
 		LUTs:    exportLUTs{s.presets},
 		Store: func(ctx context.Context, a export.Stored) error {
-			u, err := objects.Usage(ctx, a.UserID)
+			p, key, err := files.resolve(a.StorageKey)
 			if err != nil {
 				return err
 			}
+			quota := int64(-1)
+			if storage.Has(p, storage.CapEnforcedQuota) {
+				u, err := p.Usage(ctx, a.UserID)
+				if err != nil {
+					return err
+				}
+				quota = u.LimitBytes
+			}
 			err = s.store.ConfirmAsset(ctx, a.ImageID, store.AssetCommit{
-				Tier: a.Tier, Provider: objects.ID(), StorageKey: a.StorageKey, ByteSize: a.ByteSize,
-				Width: a.Width, Height: a.Height, QuotaBytes: u.LimitBytes,
+				Tier: a.Tier, Provider: p.ID(), StorageKey: key, ByteSize: a.ByteSize,
+				Width: a.Width, Height: a.Height, QuotaBytes: quota,
 			})
 			switch {
 			case errors.Is(err, storage.ErrQuotaExceeded):
@@ -105,13 +113,15 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 
 // SetGallery bật album cho khách. d chỉ cần các trường thuộc về cấu hình và repo.
 //
-// objects là nil thì album chỉ hiện màu gốc, không đóng dấu.
+// objects là nil thì album chỉ hiện màu gốc, không đóng dấu, và không có ảnh trên Drive.
 func (s *Server) SetGallery(d gallery.Deps, objects ObjectStore) error {
 	d.RequireAuth, d.UserID, d.Log = s.requireAuth, currentUserID, s.log
 	d.DownloadURL = s.galleryURL
 	if objects != nil {
-		d.Render = newGalleryRenderer(s.store, exportObjects{objects, s.store}, exportLUTs{s.presets}).render
-		d.Open = s.galleryOpener(objects)
+		files := s.Files(objects)
+		g := newGalleryRenderer(s.store, files.Ref, files, exportLUTs{s.presets})
+		d.Render, d.Fetch = g.render, g.fetch
+		d.Open = s.galleryOpener(files)
 	}
 	h, err := gallery.New(d)
 	if err != nil {
@@ -134,21 +144,21 @@ func (s *Server) galleryURL(ctx context.Context, ownerID, imageID string, tier p
 		return "", gallery.ErrUnavailable
 	}
 	t, err := s.downloadTarget(ctx, ownerID, img, tier, asset)
-	if errors.Is(err, storage.ErrProviderNotFound) || errors.Is(err, storage.ErrObjectNotFound) {
-		return "", gallery.ErrUnavailable
-	}
 	if err != nil {
-		return "", err
+		return "", galleryErr(err)
 	}
 	// Drive đòi header Authorization. Trình duyệt của khách không gửi được, và token đó
 	// cũng không được phép tới tay khách.
 	if len(t.Headers) > 0 {
-		return "", gallery.ErrUnavailable
+		return "", gallery.ErrNoDirectURL
 	}
 	return t.URL, nil
 }
 
-type exportLookup struct{ store store.Store }
+type exportLookup struct {
+	store store.Store
+	ref   refFunc
+}
 
 func (l exportLookup) Image(ctx context.Context, userID, imageID string) (export.Image, error) {
 	sessionID, err := l.store.SessionOfImage(ctx, imageID)
@@ -173,10 +183,10 @@ func (l exportLookup) Image(ctx context.Context, userID, imageID string) (export
 	if err != nil {
 		return export.Image{}, exportErr(err)
 	}
-	return exportImage(sessionID, im, e), nil
+	return exportImage(sessionID, im, e, l.ref), nil
 }
 
-func exportImage(sessionID string, im protocol.ImageRecord, e protocol.EditRecord) export.Image {
+func exportImage(sessionID string, im protocol.ImageRecord, e protocol.EditRecord, ref refFunc) export.Image {
 	x := export.Image{
 		ID: im.ID, SessionID: sessionID, Format: im.Format, IsRaw: im.IsRaw,
 		Assets:   map[protocol.AssetTier]string{},
@@ -184,9 +194,8 @@ func exportImage(sessionID string, im protocol.ImageRecord, e protocol.EditRecor
 		Rating: e.Rating, Flagged: e.Flagged, Rejected: e.Rejected,
 	}
 	for tier, a := range im.Assets {
-		// Chỉ file trên hạ tầng của ta là server mở được.
-		if a.Provider == string(storage.ProviderManaged) {
-			x.Assets[tier] = a.StorageKey
+		if r, ok := ref(a.Provider, a.StorageKey); ok {
+			x.Assets[tier] = r
 		}
 	}
 	return x
@@ -233,7 +242,7 @@ func (l exportLookup) SessionImages(ctx context.Context, userID, sessionID strin
 		if im.Deleted {
 			continue
 		}
-		out = append(out, exportImage(sessionID, im, edits[id]))
+		out = append(out, exportImage(sessionID, im, edits[id], l.ref))
 	}
 	return out, nil
 }
@@ -244,26 +253,6 @@ func exportErr(err error) error {
 		return export.ErrNotFound
 	}
 	return err
-}
-
-type exportObjects struct {
-	ObjectStore
-	store store.Store
-}
-
-func (o exportObjects) Open(ctx context.Context, userID, key string) (io.ReadCloser, error) {
-	r, err := o.ObjectStore.Open(ctx, userID, key)
-	return r, exportErr(err)
-}
-
-func (o exportObjects) Put(ctx context.Context, userID, key, contentType string, data []byte) (string, error) {
-	// Lên lịch xoá trước khi ghi, như mọi upload khác: server chết giữa lúc ghi file và
-	// lúc ghi nhận asset thì file vẫn có người dọn. ConfirmAsset gỡ lịch này.
-	if err := o.store.DeferObjectDelete(ctx, o.ID(), userID, storage.UserPrefix(userID)+key,
-		time.Now().Add(store.UploadGrace)); err != nil {
-		return "", err
-	}
-	return o.ObjectStore.Put(ctx, userID, key, contentType, data)
 }
 
 type exportLUTs struct{ presets preset.Repo }

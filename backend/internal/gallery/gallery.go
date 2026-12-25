@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -26,9 +27,14 @@ var (
 	// ErrLocked: album có mật khẩu và người xem chưa mở khoá, hoặc phiên đã hết hạn.
 	ErrLocked        = errors.New("album cần mật khẩu")
 	ErrWrongPassword = errors.New("mật khẩu không đúng")
-	// ErrUnavailable để DownloadURL báo "nơi lưu trữ này không cấp được URL mở thẳng
-	// trong trình duyệt" (ví dụ Google Drive đòi header Authorization).
+	// ErrUnavailable: file không còn, hoặc nằm ở nơi server không đọc được.
 	ErrUnavailable = errors.New("ảnh chưa xem được trên web")
+	// ErrNoDirectURL để DownloadURL báo "nơi lưu trữ này không cấp được URL mở thẳng
+	// trong trình duyệt" (ví dụ Google Drive đòi header Authorization).
+	ErrNoDirectURL = fmt.Errorf("%w: không có URL mở thẳng", ErrUnavailable)
+	// ErrStorageOffline: chủ album đã gỡ quyền đọc kho ảnh. Ảnh vẫn còn, nên khách
+	// không được thấy câu trả lời giống hệt ảnh đã xoá.
+	ErrStorageOffline = errors.New("kho ảnh của nhiếp ảnh gia đang mất kết nối")
 )
 
 // Share là một đường link đã chia sẻ. Không có trường nào chứa token thô.

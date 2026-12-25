@@ -33,7 +33,13 @@ export function GradedImage({
   // <Image source={{uri: ''}}> khiến trình duyệt tải lại chính trang hiện tại.
   if (!display.uri) {
     return (
-      <ImagePlaceholder width={width} height={height} style={style} missing={display.missing} />
+      <ImagePlaceholder
+        width={width}
+        height={height}
+        style={style}
+        missing={display.missing}
+        unlinked={display.unlinked}
+      />
     );
   }
 

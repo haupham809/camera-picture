@@ -8,12 +8,12 @@ import (
 
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/protocol"
-	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
-// galleryOpener là gallery.Deps.Open: đọc file mà galleryURL sẽ cấp URL cho khách.
-func (s *Server) galleryOpener(objects ObjectStore) func(context.Context, string, string, protocol.AssetTier) (io.ReadCloser, error) {
+// galleryOpener là gallery.Deps.Open: đọc file mà galleryURL sẽ cấp URL cho khách,
+// kể cả ảnh trên Drive mà server đọc hộ được.
+func (s *Server) galleryOpener(files ServerFiles) func(context.Context, string, string, protocol.AssetTier) (io.ReadCloser, error) {
 	return func(ctx context.Context, ownerID, imageID string, tier protocol.AssetTier) (io.ReadCloser, error) {
 		im, err := s.store.GetImage(ctx, imageID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -22,15 +22,15 @@ func (s *Server) galleryOpener(objects ObjectStore) func(context.Context, string
 		if err != nil {
 			return nil, err
 		}
-		key := exportImage("", im, protocol.EditRecord{}).Assets[tier]
-		if key == "" || im.Deleted {
+		ref, ok := exportImage("", im, protocol.EditRecord{}, files.Ref).Assets[tier]
+		if !ok || ref == "" || im.Deleted {
 			return nil, gallery.ErrUnavailable
 		}
-		rc, err := objects.Open(ctx, ownerID, key)
-		if errors.Is(err, storage.ErrObjectNotFound) {
-			return nil, gallery.ErrUnavailable
+		rc, err := files.Open(ctx, ownerID, ref)
+		if err != nil {
+			return nil, galleryErr(err)
 		}
-		return rc, err
+		return rc, nil
 	}
 }
 

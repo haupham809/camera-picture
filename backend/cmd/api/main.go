@@ -327,10 +327,12 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		// Truyền nil trần khi không có MinIO. Con trỏ *miniostore.Store rỗng nhét vào
 		// interface sẽ KHÁC nil và làm sập worker ở lần đọc đầu tiên.
 		var objects culling.Objects
+		var cfg culling.Config
 		if managed != nil {
-			objects = managed
+			files := srv.Files(managed)
+			objects, cfg.Ref = files, files.Ref
 		}
-		svc := culling.NewService(cullingpg.New(pool), cullingpg.NewSource(pool), objects, log, culling.Config{})
+		svc := culling.NewService(cullingpg.New(pool), cullingpg.NewSource(pool), objects, log, cfg)
 		srv.SetCulling(svc)
 		if managed != nil {
 			workers = append(workers, svc.Run)

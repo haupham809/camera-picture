@@ -1,9 +1,13 @@
 package api
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +20,7 @@ import (
 )
 
 func TestGalleryBulkRender(t *testing.T) {
-	g := newGalleryRenderer(nil, nil, nil)
+	g := newGalleryRenderer(nil, nil, nil, nil)
 	g.maxBytes = 100
 	ctx := context.Background()
 	sized := func(n int) func(context.Context) ([]byte, error) {
@@ -84,6 +88,10 @@ type openOnly struct {
 	got string
 }
 
+func (o *openOnly) ID() storage.ProviderID { return storage.ProviderManaged }
+func (o *openOnly) Capabilities() []storage.Capability {
+	return []storage.Capability{storage.CapServerSideRender}
+}
 func (o *openOnly) Open(_ context.Context, userID, key string) (io.ReadCloser, error) {
 	o.got = userID + " " + key
 	return nil, o.err
@@ -105,7 +113,8 @@ func TestGalleryOpener(t *testing.T) {
 		}
 	}
 	objects := &openOnly{}
-	open := (&Server{store: st}).galleryOpener(objects)
+	files := ServerFiles{managed: objects, store: st}
+	open := (&Server{store: st}).galleryOpener(files)
 
 	put(storage.ProviderManaged)
 	if _, err := open(ctx, "chu", id, protocol.TierPreview); err != nil || objects.got != "chu k" {
@@ -124,5 +133,43 @@ func TestGalleryOpener(t *testing.T) {
 	put(storage.ProviderGoogleDrive)
 	if _, err := open(ctx, "chu", id, protocol.TierPreview); !errors.Is(err, gallery.ErrUnavailable) || objects.got != "" {
 		t.Errorf("file trên Drive: %v", err)
+	}
+}
+
+// Ảnh nằm trên Drive: server đọc hộ nên khách tải được cả ảnh lẫn ZIP.
+func TestGalleryDownloadDrivePhoto(t *testing.T) {
+	d := newDriveWorld(t)
+	rec := d.owner.do(t, "POST", "/v1/sessions/"+d.sess+"/shares", map[string]any{"allowDownload": true})
+	link := decodeInto[map[string]any](t, rec)
+	u, _ := link["url"].(string)
+	if rec.Code != http.StatusCreated || u == "" {
+		t.Fatalf("tạo link: %d %s", rec.Code, rec.Body.String())
+	}
+	base := strings.TrimPrefix(u, "http://anh.test")
+	want := d.objects["anh-xem-truoc"]
+	if one := do(t, d.owner.h, "GET", base+"/photos/"+d.image+"/download", nil); one.Code != 200 ||
+		!bytes.Equal(one.Body.Bytes(), want) || one.Header().Get("Content-Type") != "image/jpeg" {
+		t.Errorf("tải một ảnh Drive: %d %s", one.Code, one.Body.String())
+	}
+	all := do(t, d.owner.h, "GET", base+"/download", nil)
+	zr, err := zip.NewReader(bytes.NewReader(all.Body.Bytes()), int64(all.Body.Len()))
+	if err != nil || all.Code != 200 || len(zr.File) != 1 {
+		t.Fatalf("ZIP Drive: %d %v %q", all.Code, err, all.Body.String())
+	}
+	rc, err := zr.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil || !bytes.Equal(got, want) {
+		t.Errorf("nội dung ZIP Drive: %v, %d byte", err, len(got))
+	}
+
+	d.revoke(true)
+	d.asset(storage.ProviderGoogleDrive, "anh-xem-truoc")
+	if rec := do(t, d.owner.h, "GET", base+"/photos/"+d.image+"/download", nil); rec.Code != 503 ||
+		!strings.Contains(rec.Body.String(), "storage_offline") {
+		t.Errorf("Drive mất quyền: %d %s, muốn 503", rec.Code, rec.Body.String())
 	}
 }

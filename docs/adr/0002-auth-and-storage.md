@@ -120,6 +120,22 @@ refresh token. Với `icloud` và `device` thì không — bản xuất chất l
 render trên thiết bị hoặc không có. Đây là khác biệt về tính năng giữa các lựa
 chọn, phải hiển thị cho người dùng thấy khi chọn.
 
+### Xem ảnh nằm trên Drive
+
+Drive không có URL ký sẵn; mọi lượt đọc cần header `Authorization`. Hai đường khác nhau:
+
+- **App của chủ ảnh** nhận header từ `download-url` và tải thẳng từ Google. Bộ nạp của
+  Skia chỉ nhận URL trần (iOS: `dataWithContentsOfURL`), nên module native tải về file
+  trong Caches rồi đưa Skia đường dẫn file. Không byte nào qua JS hay qua API. Đã loại
+  phương án URL ký HMAC trỏ về một proxy của ta: nó bắt server gánh băng thông của mọi
+  lần cuộn lưới ảnh, và là thêm một loại quyền truy cập phải giữ.
+- **Khách xem album** không bao giờ được nhận token, nên server đọc hộ. Đây là **ngoại lệ
+  duy nhất** của luật "file không đi qua API", và chỉ gồm thumb và preview: tối đa 20 MB
+  mỗi file, 6 lượt cùng lúc, 30 giây mỗi lượt, giữ lại trong cache RAM của album.
+
+Bản xuất nằm cùng nơi với ảnh nguồn: ảnh nguồn trên Drive thì ghi vào `da-chinh` của Drive,
+không ăn vào hạn mức `managed` mà người dùng chưa chọn mua.
+
 ### Quota
 
 Chỉ áp dụng cho `managed`. Với các provider khác, quota là chuyện giữa người dùng

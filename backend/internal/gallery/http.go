@@ -31,6 +31,7 @@ const (
 	codePasswordRequired = "password_required"
 	codeWrongPassword    = "wrong_password"
 	codeDownloadBusy     = "download_busy"
+	codeStorageOffline   = "storage_offline"
 )
 
 // Deps là mọi thứ package cần từ bên ngoài.
@@ -38,8 +39,11 @@ type Deps struct {
 	Repo Repo
 
 	// DownloadURL cấp URL ngắn hạn mở được bằng một GET trần từ trình duyệt. Trả
-	// ErrUnavailable khi nơi lưu trữ không làm được (Google Drive đòi header).
+	// ErrNoDirectURL khi nơi lưu trữ không làm được (Google Drive đòi header).
 	DownloadURL func(ctx context.Context, ownerID, imageID string, tier protocol.AssetTier) (string, error)
+
+	// Fetch đọc hộ JPEG khi DownloadURL trả ErrNoDirectURL. Là nil thì ảnh đó thành 404.
+	Fetch func(ctx context.Context, ownerID, imageID string, tier protocol.AssetTier) ([]byte, error)
 
 	// Render trả JPEG đã áp chỉnh sửa và đóng dấu. data nil nghĩa là ảnh này không có
 	// gì để áp, cứ dùng DownloadURL. Hàm này là nil thì link có màu hoặc đóng dấu bị từ
@@ -459,17 +463,24 @@ func (h *Handler) image(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	tier = pickTier(p, tier)
+	tier = pickTier(p, tier)
 	data, err := h.rendered(r.Context(), sh, p, tier, false)
 	if err != nil {
 		return err
 	}
 	if data != nil {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-		_, _ = w.Write(data)
+		writeJPEG(w, data)
 		return nil
 	}
 	raw, err := h.d.DownloadURL(r.Context(), sh.OwnerID, p.ID, tier)
+	if errors.Is(err, ErrNoDirectURL) && h.d.Fetch != nil {
+		data, err := h.d.Fetch(r.Context(), sh.OwnerID, p.ID, tier)
+		if err != nil {
+			return err
+		}
+		writeJPEG(w, data)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -505,6 +516,12 @@ func (h *Handler) rendered(ctx context.Context, sh Share, p Photo, tier protocol
 		return nil, errors.New("Render không trả ảnh nào cho link có đóng dấu")
 	}
 	return data, err
+}
+
+func writeJPEG(w http.ResponseWriter, data []byte) {
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
 }
 
 func (h *Handler) favourite(on bool) func(http.ResponseWriter, *http.Request) error {
@@ -666,6 +683,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 			return
 		}
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+	case errors.Is(err, ErrStorageOffline):
+		fail(w, http.StatusServiceUnavailable, codeStorageOffline, ErrStorageOffline.Error())
 	case errors.Is(err, ErrLocked):
 		fail(w, http.StatusUnauthorized, codePasswordRequired, ErrLocked.Error())
 	case errors.Is(err, ErrWrongPassword):

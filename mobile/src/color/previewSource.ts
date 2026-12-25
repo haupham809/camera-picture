@@ -9,7 +9,14 @@ import { isAssetUri, type PreviewUrls } from '../state/previewUrls';
  */
 export const PreviewUrlsContext = createContext<PreviewUrls | null>(null);
 
-export function useDisplayUri(uri: string): { uri: string | null; missing: boolean } {
+export interface DisplayUri {
+  uri: string | null;
+  missing: boolean;
+  /** Thiếu ảnh vì cần liên kết lại nơi lưu trữ, không phải vì ảnh không còn. */
+  unlinked?: boolean;
+}
+
+export function useDisplayUri(uri: string): DisplayUri {
   const urls = useContext(PreviewUrlsContext);
   const remote = isAssetUri(uri);
   const [resolved, setResolved] = useState<{ from: string; url: string | null } | null>(null);
@@ -29,6 +36,9 @@ export function useDisplayUri(uri: string): { uri: string | null; missing: boole
   if (!remote) return { uri, missing: false };
   if (!urls) return { uri: null, missing: true };
   // `from` chặn việc hiện ảnh của địa chỉ CŨ trong lúc chờ địa chỉ mới.
-  if (resolved?.from === uri) return { uri: resolved.url, missing: resolved.url === null };
+  if (resolved?.from === uri) {
+    const missing = resolved.url === null;
+    return { uri: resolved.url, missing, unlinked: missing && urls.needsRelink(uri) };
+  }
   return { uri: urls.peek(uri) ?? null, missing: false };
 }
