@@ -10,6 +10,7 @@ import (
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
+	"github.com/hauph/camera/backend/internal/look"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
@@ -176,10 +177,11 @@ func (l exportLookup) Image(ctx context.Context, userID, imageID string) (export
 }
 
 func exportImage(sessionID string, im protocol.ImageRecord, e protocol.EditRecord) export.Image {
+	color := look.Effective(im, e)
 	x := export.Image{
 		ID: im.ID, SessionID: sessionID, Format: im.Format, IsRaw: im.IsRaw,
 		Assets:   map[protocol.AssetTier]string{},
-		PresetID: e.PresetID, Overrides: e.Overrides,
+		PresetID: color.PresetID, Overrides: color.Overrides,
 		Rating: e.Rating, Flagged: e.Flagged, Rejected: e.Rejected,
 	}
 	for tier, a := range im.Assets {

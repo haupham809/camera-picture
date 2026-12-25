@@ -11,6 +11,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
+	"github.com/hauph/camera/backend/internal/look"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/store"
 )
@@ -82,7 +83,8 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 		if err != nil {
 			return nil, err
 		}
-		p.PresetID, p.Overrides = e.PresetID, e.Overrides
+		color := look.Effective(im, e)
+		p.PresetID, p.Overrides = color.PresetID, color.Overrides
 	}
 	if !p.Changes() {
 		return nil, nil
