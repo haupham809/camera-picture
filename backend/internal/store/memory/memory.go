@@ -106,7 +106,20 @@ func cloneImage(rec protocol.ImageRecord) protocol.ImageRecord {
 		rec.Assets = assets
 	}
 	rec.EXIF = cloneOverrides(rec.EXIF)
+	rec.Look = cloneLook(rec.Look)
 	return rec
+}
+
+func cloneLook(l *protocol.Look) *protocol.Look {
+	if l == nil {
+		return nil
+	}
+	return &protocol.Look{PresetID: l.PresetID, Overrides: cloneOverrides(l.Overrides)}
+}
+
+func cloneSession(sess store.Session) store.Session {
+	sess.Look = cloneLook(sess.Look)
+	return sess
 }
 
 // cloneOverrides sao chép map do caller cấp hoặc do store giữ, cùng lý do với
@@ -176,7 +189,7 @@ func (s *Store) ListSessions(_ context.Context, userID, query string, limit int,
 		if before != nil && !newer(before.StartedAt, before.ID, sess.StartedAt, sess.ID) {
 			continue
 		}
-		out = append(out, store.SessionSummary{Session: *sess})
+		out = append(out, store.SessionSummary{Session: cloneSession(*sess)})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return newer(out[i].StartedAt, out[i].ID, out[j].StartedAt, out[j].ID)
@@ -214,7 +227,19 @@ func (s *Store) GetSession(_ context.Context, sessionID string) (store.Session, 
 	if !ok {
 		return store.Session{}, store.ErrNotFound
 	}
-	return *sess, nil
+	return cloneSession(*sess), nil
+}
+
+func (s *Store) SetSessionLook(_ context.Context, sessionID string, look *protocol.Look) (store.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return store.Session{}, store.ErrNotFound
+	}
+	sess.Look = cloneLook(look)
+	return cloneSession(*sess), nil
 }
 
 func (s *Store) RenameSession(_ context.Context, sessionID, name, clientName string) (store.Session, error) {
@@ -226,7 +251,7 @@ func (s *Store) RenameSession(_ context.Context, sessionID, name, clientName str
 		return store.Session{}, store.ErrNotFound
 	}
 	sess.Name, sess.ClientName = name, clientName
-	return *sess, nil
+	return cloneSession(*sess), nil
 }
 
 func (s *Store) DeleteSession(_ context.Context, sessionID string) error {
@@ -333,7 +358,7 @@ func (s *Store) BatchUpsertImages(_ context.Context, sessionID string, in []prot
 		}
 
 		id := s.newID()
-		rec := protocol.ImageRecord{ID: id, ClientID: item.ClientID}
+		rec := protocol.ImageRecord{ID: id, ClientID: item.ClientID, Look: cloneLook(sess.Look)}
 		applyInput(&rec, item)
 		rec.Revision = s.nextRevision(sess)
 		rec.UpdatedAt = now
@@ -442,7 +467,7 @@ func (s *Store) Changes(_ context.Context, sessionID string, since int64, limit 
 
 	sort.Slice(all, func(i, j int) bool { return all[i].rev < all[j].rev })
 
-	resp := protocol.ChangesResponse{Revision: since}
+	resp := protocol.ChangesResponse{Revision: since, SessionLook: cloneLook(sess.Look)}
 	if len(all) > limit {
 		all = all[:limit]
 		resp.HasMore = true

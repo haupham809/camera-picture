@@ -54,9 +54,9 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (store.Session
 	var sess store.Session
 	var clientName *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, user_id, name, client_name, started_at, revision
+		SELECT id, user_id, name, client_name, started_at, revision, look
 		FROM sessions WHERE id = $1`, sessionID).
-		Scan(&sess.ID, &sess.UserID, &sess.Name, &clientName, &sess.StartedAt, &sess.Revision)
+		Scan(&sess.ID, &sess.UserID, &sess.Name, &clientName, &sess.StartedAt, &sess.Revision, &sess.Look)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.Session{}, store.ErrNotFound
 	}
@@ -88,7 +88,7 @@ func (s *Store) ListSessions(ctx context.Context, userID, query string, limit in
 	// LIMIT nằm trong truy vấn con để chỉ đếm ảnh cho đúng trang đang trả về, không
 	// phải cho mọi buổi chụp người dùng từng có.
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id, p.user_id, p.name, p.client_name, p.started_at, p.revision,
+		SELECT p.id, p.user_id, p.name, p.client_name, p.started_at, p.revision, p.look,
 		       (SELECT count(*) FROM images i WHERE i.session_id = p.id AND i.deleted_at IS NULL)
 		FROM (
 			SELECT * FROM sessions
@@ -112,7 +112,7 @@ func (s *Store) ListSessions(ctx context.Context, userID, query string, limit in
 		var sess store.SessionSummary
 		var clientName *string
 		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.Name, &clientName,
-			&sess.StartedAt, &sess.Revision, &sess.ShotCount); err != nil {
+			&sess.StartedAt, &sess.Revision, &sess.Look, &sess.ShotCount); err != nil {
 			return nil, fmt.Errorf("đọc dòng buổi chụp: %w", err)
 		}
 		if clientName != nil {
@@ -142,6 +142,20 @@ func (s *Store) RenameSession(ctx context.Context, sessionID, name, clientName s
 			return store.Session{}, store.ErrNotFound
 		}
 		return store.Session{}, fmt.Errorf("đổi tên buổi chụp: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.Session{}, store.ErrNotFound
+	}
+	return s.GetSession(ctx, sessionID)
+}
+
+func (s *Store) SetSessionLook(ctx context.Context, sessionID string, look *protocol.Look) (store.Session, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET look = $2 WHERE id = $1`, sessionID, look)
+	if err != nil {
+		if isInvalidUUID(err) {
+			return store.Session{}, store.ErrNotFound
+		}
+		return store.Session{}, fmt.Errorf("đặt màu cho ảnh chụp tiếp: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return store.Session{}, store.ErrNotFound
@@ -260,9 +274,11 @@ func (s *Store) BatchUpsertImages(ctx context.Context, sessionID string, in []pr
 		// lấn nhau.
 		var current int64
 		var ownerID string
+		// Đọc màu dưới cùng khoá: đổi màu chen giữa lô thì cả lô vẫn cùng một màu.
+		var look *protocol.Look
 		err := tx.QueryRow(ctx,
-			`SELECT revision, user_id FROM sessions WHERE id = $1 FOR UPDATE`, sessionID).
-			Scan(&current, &ownerID)
+			`SELECT revision, user_id, look FROM sessions WHERE id = $1 FOR UPDATE`, sessionID).
+			Scan(&current, &ownerID, &look)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return store.ErrNotFound
 		}
@@ -336,11 +352,11 @@ func (s *Store) BatchUpsertImages(ctx context.Context, sessionID string, in []pr
 				batch.Queue(`
 					INSERT INTO images (id, session_id, client_id, filename, format,
 						byte_size, captured_at, is_raw, revision, created_at, updated_at,
-						camera_id, exif)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12)`,
+						camera_id, exif, look)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13)`,
 					p.id, sessionID, p.item.ClientID, p.item.Filename, string(p.item.Format),
 					p.item.ByteSize, p.item.CapturedAt, p.item.IsRaw, rev, now,
-					nullIfEmpty(p.item.CameraID), exifOrEmpty(p.item.EXIF))
+					nullIfEmpty(p.item.CameraID), exifOrEmpty(p.item.EXIF), look)
 			} else {
 				res.Updated++
 				batch.Queue(`
@@ -514,7 +530,7 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 		WITH merged AS (
 			SELECT i.revision, 'image' AS kind, i.id AS image_id, i.client_id,
 			       i.filename, i.format, i.byte_size, i.captured_at, i.is_raw,
-			       i.camera_id, i.exif,
+			       i.camera_id, i.exif, i.look,
 			       i.deleted_at IS NOT NULL AS deleted, i.updated_at,
 			       NULL::uuid AS preset_id, NULL::jsonb AS overrides,
 			       NULL::smallint AS rating, NULL::boolean AS flagged,
@@ -525,7 +541,7 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			UNION ALL
 
 			SELECT e.revision, 'edit', e.image_id, NULL, NULL, NULL, NULL, NULL, NULL,
-			       NULL::uuid, NULL,
+			       NULL::uuid, NULL, NULL::jsonb,
 			       false, e.updated_at,
 			       e.preset_id, e.overrides, e.rating, e.flagged, e.rejected,
 			       e.updated_by_device
@@ -543,7 +559,7 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 	resp := protocol.ChangesResponse{
 		Images:   []protocol.ImageRecord{},
 		Edits:    []protocol.EditRecord{},
-		Revision: since,
+		Revision: since, SessionLook: sess.Look,
 	}
 
 	var scanned int
@@ -566,6 +582,7 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			isRaw                      *bool
 			cameraID                   *string
 			exif                       map[string]any
+			look                       *protocol.Look
 			deleted                    bool
 			updatedAt                  time.Time
 			presetID                   *string
@@ -575,14 +592,14 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			device                     *string
 		)
 		if err := rows.Scan(&rev, &kind, &imageID, &clientID, &filename, &format,
-			&byteSize, &capturedAt, &isRaw, &cameraID, &exif, &deleted, &updatedAt,
+			&byteSize, &capturedAt, &isRaw, &cameraID, &exif, &look, &deleted, &updatedAt,
 			&presetID, &overrides, &rating, &flagged, &rejected, &device); err != nil {
 			return protocol.ChangesResponse{}, fmt.Errorf("đọc dòng thay đổi: %w", err)
 		}
 
 		if kind == "image" {
 			rec := protocol.ImageRecord{
-				ID: imageID, Revision: rev, Deleted: deleted, UpdatedAt: updatedAt,
+				ID: imageID, Revision: rev, Deleted: deleted, UpdatedAt: updatedAt, Look: look,
 			}
 			if clientID != nil {
 				rec.ClientID = *clientID
@@ -763,11 +780,11 @@ func (s *Store) GetImage(ctx context.Context, imageID string) (protocol.ImageRec
 	var cameraID *string
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, client_id, filename, format, byte_size, captured_at, is_raw,
-		       revision, updated_at, deleted_at, camera_id, exif
+		       revision, updated_at, deleted_at, camera_id, exif, look
 		FROM images WHERE id = $1`, imageID).
 		Scan(&rec.ID, &rec.ClientID, &rec.Filename, &rec.Format, &rec.ByteSize,
 			&rec.CapturedAt, &rec.IsRaw, &rec.Revision, &rec.UpdatedAt, &deletedAt,
-			&cameraID, &rec.EXIF)
+			&cameraID, &rec.EXIF, &rec.Look)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return protocol.ImageRecord{}, store.ErrNotFound
 	}

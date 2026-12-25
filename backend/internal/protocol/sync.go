@@ -107,6 +107,16 @@ type ChangesResponse struct {
 	// Since = Revision. Không tự động gộp phía server để một buổi chụp lớn
 	// không tạo ra một response khổng lồ giữ trong bộ nhớ.
 	HasMore bool `json:"hasMore"`
+	// SessionLook là màu đang đặt cho ảnh chụp tiếp, null khi không đặt. Là TRẠNG THÁI
+	// hiện tại chứ không phải delta, có mặt ở mọi trang: máy khác biết màu vừa đổi mà
+	// không cần thêm một con trỏ, và đổi nó không đẩy revision của ảnh nào.
+	SessionLook *Look `json:"sessionLook"`
+}
+
+// Look là màu dùng chung: preset cộng thanh chỉnh, cùng khoá và đơn vị với EditRecord.
+type Look struct {
+	PresetID  string         `json:"presetId,omitempty"`
+	Overrides map[string]any `json:"overrides,omitempty"`
 }
 
 type ImageRecord struct {
@@ -121,6 +131,10 @@ type ImageRecord struct {
 	// CameraID rỗng là bình thường: ảnh nhập từ nguồn khác, hoặc client chưa đăng ký máy.
 	CameraID string         `json:"cameraId,omitempty"`
 	EXIF     map[string]any `json:"exif,omitempty"`
+
+	// Look là màu của buổi chụp lúc ảnh này tới server lần đầu, không đổi về sau. Chỉ có
+	// hiệu lực khi ảnh chưa được chỉnh màu riêng — xem internal/look.
+	Look *Look `json:"look,omitempty"`
 
 	// Assets có thể RỖNG, và đó là trạng thái bình thường: ảnh vẫn nằm trên thẻ.
 	Assets map[AssetTier]AssetRecord `json:"assets,omitempty"`
