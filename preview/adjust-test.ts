@@ -19,6 +19,8 @@ import { fileURLToPath } from 'node:url';
 import {
   ADJUST_KEYS,
   ADJUST_SKSL,
+  flatAdjustUniforms,
+  HSL_BANDS,
   NEUTRAL,
   applyToRgb,
   isNeutral,
@@ -91,6 +93,37 @@ for (const c of golden.cases) {
   check(c.name, w.max < 1e-6, w.at);
 }
 
+console.log('\nBộ pha màu HSL (bản CPU)');
+{
+  check('8 dải, mỗi dải 3 thanh', HSL_BANDS.length === 8 && ADJUST_KEYS.length === 7 + 24);
+  const allZero = sanitize(Object.fromEntries(HSL_BANDS.flatMap(b => [b.keys.hue, b.keys.sat, b.keys.lum].map(k => [k, 0]))));
+  const sample: RGB = [0.83, 0.37, 0.19];
+  check('HSL bằng 0 là không đổi một bit',
+    applyToRgb(allZero, sample).every((v, i) => v === sample[i]) && isNeutral(allZero));
+  const redBand = sanitize({ hslRedHue: 1, hslRedSat: 1, hslRedLum: 1 });
+  check('dải đỏ đổi đỏ thuần', applyToRgb(redBand, [1, 0, 0]).some((v, i) => v !== [1, 0, 0][i]));
+  const green: RGB = [0, 0.7, 0];
+  check('dải đỏ không đụng màu lục', applyToRgb(redBand, green).every((v, i) => v === green[i]));
+  const grey: RGB = [0.5, 0.5, 0.5];
+  const allMax = sanitize(Object.fromEntries(HSL_BANDS.flatMap(b => [b.keys.hue, b.keys.sat, b.keys.lum].map((k, i) => [k, i === 1 ? -1 : 1]))));
+  check('xám không đổi dù kéo mọi thanh HSL', applyToRgb(allMax, grey).every((v, i) => v === grey[i]));
+  let prev = -1;
+  let monotonic = true;
+  for (let i = 0; i <= 20; i++) {
+    const v = i / 10 - 1;
+    const [r, g, b] = applyToRgb(sanitize({ hslOrangeLum: v }), [0.9, 0.5, 0.2]);
+    const l = (Math.max(r, g, b) + Math.min(r, g, b)) / 2;
+    if (l < prev - 1e-9) monotonic = false;
+    prev = l;
+  }
+  check('độ sáng đơn điệu theo thanh luminance', monotonic);
+  // Hue 350 nằm giữa hồng tím 320 và đỏ 360 (trọng số đỏ 0.75): +30° × 0.75 → 12.5°.
+  const [wr, wg, wb] = applyToRgb(sanitize({ hslRedHue: 1 }), [1, 0, 0.16666666666666666]);
+  const mx = Math.max(wr, wg, wb), mn = Math.min(wr, wg, wb);
+  const hue = mx === wr ? ((wg - wb) / (mx - mn)) * 60 + (wg < wb ? 360 : 0) : NaN;
+  check('tông màu quay vòng qua 360°', Math.abs(hue - 12.5) < 1e-6, String(hue));
+}
+
 console.log('\nBản SkSL so với Go');
 const requireMobile = createRequire(resolve(here, '../mobile/package.json'));
 // CanvasKit nằm dưới react-native-skia; đi qua nó để đúng phiên bản app đang dùng.
@@ -126,7 +159,7 @@ if (effect) {
 
   const run = (a: Adjustments, rgb: RGB): RGB => {
     const u = toUniforms(a);
-    const shader = effect.makeShader([...u.adjGain, ...u.adjTone, ...rgb]);
+    const shader = effect.makeShader([...flatAdjustUniforms(u), ...rgb]);
     paint.setShader(shader);
     canvas.drawPaint(paint);
     target.flush();
@@ -135,8 +168,10 @@ if (effect) {
     return [px[0]!, px[1]!, px[2]!];
   };
 
-  // 0.1 mức 8-bit: đủ rộng cho float32 trong shader, đủ hẹp để không ai thấy được.
-  const limit = 0.1 / 255;
+  // 0,25 mức 8-bit: pow trong float32 lệch tới ~0,04 mức, và bộ HSL khuếch đại
+  // chút ít ở màu gần trắng có chroma nhỏ (ca "hsl tổng hợp" tới ~0,13 mức).
+  // Vẫn dưới một phần tư bước 8-bit nên mắt không thấy được.
+  const limit = 0.25 / 255;
   for (const c of golden.cases) {
     const a = sanitize(c.overrides);
     const w = worst(c.out, c.in.map((rgb) => run(a, rgb)), c.in);
@@ -208,7 +243,10 @@ console.log('\nShader thật của GradedImage (chỉnh màu + LUT)');
       return max * 255;
     };
 
-    const edited: Adjustments = { ...NEUTRAL, exposure: 0.7, contrast: 0.3, temperature: 0.4, saturation: -0.2, shadows: 0.5 };
+    const edited: Adjustments = {
+      ...NEUTRAL, exposure: 0.7, contrast: 0.3, temperature: 0.4, saturation: -0.2, shadows: 0.5,
+      hslRedHue: 0.6, hslOrangeSat: -0.4, hslGreenLum: 0.5, hslBlueHue: -0.5, hslMagentaSat: 0.3,
+    };
     const invert = (c: RGB): RGB => [1 - c[0], 1 - c[1], 1 - c[2]];
     const mix = (c: RGB, d: RGB, k: number) => c.map((v, i) => v + (d[i]! - v) * k) as RGB;
 

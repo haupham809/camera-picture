@@ -21,11 +21,13 @@ import {
   persistentTokenStore,
   toApiError,
   toBase64DataUri,
+  type EditHistoryEntry,
   type EditRecord,
   type ImageRecord,
   type LookRecord,
   type PutEditRequest,
 } from '@app/api/client';
+import { isMfaChallenge } from '@app/account/types';
 import { NEUTRAL } from '@app/color/adjust';
 import { cssAdjustFilter } from '@app/color/webFilter';
 import { DeviceExporter, type DeviceExportDeps, type DeviceRender } from '@app/export/deviceExport';
@@ -38,6 +40,8 @@ import { parseDriveCallback } from '@app/state/driveLink';
 import { BatchEditor } from '@app/state/batchEditor';
 import { CullingWatcher } from '@app/state/cullingReport';
 import { ExportTracker, matchesExport, settleEdits } from '@app/state/exportTracker';
+import { EditHistoryStore } from '@app/state/editHistory';
+import { relativeTime, summarizeVersion } from '@app/features/history/summary';
 import { probeFeatures } from '@app/state/features';
 import {
   DEFAULT_LOOK,
@@ -58,6 +62,17 @@ import { PreviewUrls, previewUriFor } from '@app/state/previewUrls';
 import { buyStorage } from '@app/state/purchases';
 import { SessionList } from '@app/state/sessionList';
 import { SessionSync } from '@app/state/sessionSync';
+import {
+  backupCodeProblem,
+  formatBackupCode,
+  formatBackupCodes,
+  mfaFactorBody,
+  mfaFactorProblem,
+  normalizeBackupCode,
+  normalizeTotpCode,
+  shouldAutoSubmitTotp,
+  totpCodeProblem,
+} from '@app/state/totp';
 
 let passed = 0;
 let failed = 0;
@@ -1193,6 +1208,236 @@ async function restTests() {
   check('EXIF thiếu một phần chỉ hiện phần có', exifLine(some) === '1/250 · ISO 400', exifLine(some));
 }
 
+/**
+ * Xác thực hai lớp (TOTP): định dạng đầu vào và các lời gọi client.
+ *
+ * Chạy bằng fakeClient nên khẳng định đúng HÌNH DẠNG JSON mà server thật mong
+ * đợi (tên trường, đường dẫn, khi nào lưu token) — phần khớp với server thật
+ * nằm ở itest.ts.
+ */
+async function totpTests() {
+  console.log('\nXác thực hai lớp (TOTP)');
+  check('mã TOTP 6 chữ số hợp lệ, kể cả có khoảng trắng', totpCodeProblem('123456') === null && totpCodeProblem('123 456') === null && normalizeTotpCode('12 34 56') === '123456');
+  check('mã TOTP thiếu/thừa/chữ bị chặn', !!totpCodeProblem('12345') && !!totpCodeProblem('1234567') && !!totpCodeProblem('12a456'));
+  check('tự gửi khi đủ 6 số và không bận', shouldAutoSubmitTotp('123456', false) && !shouldAutoSubmitTotp('123456', true) && !shouldAutoSubmitTotp('12345', false));
+  check('mã dự phòng nhận chữ thường, khoảng trắng, không gạch', backupCodeProblem('abcd efgh ijkl mnop') === null && normalizeBackupCode('abcd-efgh-ijkl-mnop') === 'ABCDEFGHIJKLMNOP');
+  check('mã dự phòng sai độ dài/ký tự bị chặn', !!backupCodeProblem('ABCD') && !!backupCodeProblem('ABCD-EFGH-IJKL-MN0P'));
+  check('định dạng mã dự phòng 4-4-4-4', formatBackupCode('abcdefghijklmnop') === 'ABCD-EFGH-IJKL-MNOP');
+  check('chép tất cả mã mỗi dòng một mã', formatBackupCodes(['abcdefghijklmnop', 'QRSTUVWXYZ234567']) === 'ABCD-EFGH-IJKL-MNOP\nQRST-UVWX-YZ23-4567');
+  check('mfaFactorBody chọn đúng trường', JSON.stringify(mfaFactorBody('totp', ' 123 456 ')) === '{"code":"123456"}' && JSON.stringify(mfaFactorBody('backup_code', 'abcd-efgh-ijkl-mnop')) === '{"backupCode":"ABCDEFGHIJKLMNOP"}');
+  check('mfaFactorProblem theo từng yếu tố', mfaFactorProblem('totp', '123456') === null && mfaFactorProblem('totp', 'abc') !== null && mfaFactorProblem('backup_code', 'ABCD-EFGH-IJKL-MNOP') === null);
+
+  const err = (code: string) => Object.assign(new Error('RAW'), { name: 'ApiError', code });
+  check('401 bước mã có câu riêng', errorText(err('unauthorized'), 'mfa').includes('Mã xác thực'));
+  check('401 quản lý TOTP có câu riêng', errorText(err('unauthorized'), 'totp').includes('Mật khẩu'));
+  check('409 quản lý TOTP có câu riêng', errorText(err('conflict'), 'totp') !== errorText(err('conflict'), 'general'));
+
+  // signIn trả thách thức MFA: KHÔNG lưu token, KHÔNG đá người dùng ra ngoài.
+  const challenge = { mfaRequired: true, ticket: 'phieu-1', methods: ['totp', 'backup_code'] };
+  const a = fakeClient(() => challenge, { token: null });
+  const out = await a.client.signIn('a@example.com', 'mat-khau-du-dai-12');
+  check('signin trả MFA challenge', isMfaChallenge(out) && out.ticket === 'phieu-1' && out.methods.includes('backup_code'));
+  check('signin MFA không lưu token', a.client.tokens.get() === null);
+  check('signin gửi credentialCheck nên 401 không đá', a.kicked() === 0 && a.calls[0]!.path === '/v1/auth/signin');
+
+  // 401 ở bước mã không kích hoạt onUnauthorized (mã sai không phải phiên hết hạn).
+  const b = fakeClient(() => fail(401, 'unauthorized', 'sai'), { token: null });
+  await codeOf(b.client.signInWithTOTP('phieu-1', { code: '000000' }));
+  check('sai mã không đá về đăng nhập', b.kicked() === 0);
+
+  // Đăng nhập thành công bằng mã TOTP: đúng thân request, lưu token.
+  let c = fakeClient(call => (call.path === '/v1/auth/signin/totp' ? { token: 'tok-mfa', user: { id: 'u1', emailVerified: false } } : fail(500, 'internal')), { token: null });
+  const res = await c.client.signInWithTOTP('phieu-1', { code: '123456' });
+  check('signin/totp gửi ticket + code', JSON.stringify(c.calls[0]!.body) === '{"ticket":"phieu-1","code":"123456"}' && c.calls[0]!.method === 'POST');
+  check('signin/totp lưu token', res.token === 'tok-mfa' && c.client.tokens.get() === 'tok-mfa');
+
+  c = fakeClient(() => ({ token: 'tok-bk', user: { id: 'u1', emailVerified: false } }), { token: null });
+  await c.client.signInWithTOTP('phieu-2', { backupCode: 'ABCDEFGHIJKLMNOP' });
+  check('signin/totp gửi backupCode', JSON.stringify(c.calls[0]!.body) === '{"ticket":"phieu-2","backupCode":"ABCDEFGHIJKLMNOP"}');
+
+  // Quản lý TOTP.
+  const d = fakeClient(call => {
+    if (call.path === '/v1/auth/totp' && call.method === 'GET') return { enabled: true, backupCodesRemaining: 7 };
+    if (call.path === '/v1/auth/totp/setup') return { secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', otpauthUri: 'otpauth://totp/hfoto:a?secret=x' };
+    if (call.path === '/v1/auth/totp/confirm') return { backupCodes: ['A', 'B'] };
+    if (call.path === '/v1/auth/totp/regenerate' || call.path === '/v1/auth/totp/backup-codes') return { backupCodes: ['C'] };
+    if (call.path === '/v1/auth/totp/disable') return new Reply(204);
+    return fail(500, 'internal');
+  });
+  const st = await d.client.totpStatus();
+  check('totpStatus đọc đúng GET /v1/auth/totp', st.enabled && st.backupCodesRemaining === 7 && d.calls[0]!.method === 'GET' && d.calls[0]!.auth === 'Bearer tok');
+  const setup = await d.client.totpSetup('mat-khau');
+  check('totpSetup gửi mật khẩu hiện tại', setup.secret.length > 0 && JSON.stringify(d.calls[1]!.body) === '{"password":"mat-khau"}');
+  await d.client.totpSetup();
+  check('totpSetup không mật khẩu gửi thân rỗng', JSON.stringify(d.calls[2]!.body) === '{}');
+  const conf = await d.client.totpConfirm('123456');
+  check('totpConfirm trả danh sách mã dự phòng', conf.backupCodes.length === 2 && JSON.stringify(d.calls[3]!.body) === '{"code":"123456"}');
+  await d.client.totpDisable({ code: '654321' });
+  check('totpDisable gửi đúng yếu tố và nhận 204', d.calls[4]!.path === '/v1/auth/totp/disable' && JSON.stringify(d.calls[4]!.body) === '{"code":"654321"}');
+  const regen = await d.client.totpRegenerateBackupCodes('111111');
+  check('tạo lại mã dự phòng', regen.backupCodes[0] === 'C' && d.calls[5]!.path === '/v1/auth/totp/backup-codes');
+  check('lỗi quản lý TOTP không đá về đăng nhập', d.kicked() === 0);
+
+  // 401 khi đọc trạng thái là phiên hết hạn thật → phải đá về đăng nhập.
+  const e = fakeClient(() => fail(401, 'unauthorized', 'hết phiên'));
+  await codeOf(e.client.totpStatus());
+  check('totpStatus 401 đá về đăng nhập', e.kicked() === 1);
+}
+
+async function historyTests() {
+  console.log('\nLịch sử chỉnh sửa');
+
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    s.put('a', full({ rating: 4, presetId: 'p1', overrides: { exposure: 0.5 } }));
+    const entries: EditHistoryEntry[] = [
+      {
+        id: 'h2', imageId: 'a', revision: s.rev, presetId: 'p1', rating: 4, flagged: false, rejected: false,
+        overrides: { exposure: 0.5 }, recordedAt: '2026-08-26T10:00:00Z',
+      },
+      {
+        id: 'h1', imageId: 'a', revision: 1, rating: 2, flagged: false, rejected: false,
+        overrides: { exposure: 0.2 }, recordedAt: '2026-08-26T09:00:00Z',
+      },
+    ];
+    const { client, calls } = fakeClient(c => {
+      if (c.method === 'GET' && c.path.includes('/edits')) return { entries };
+      if (c.method === 'POST' && c.path.endsWith('/h1/restore')) {
+        const rec = s.put('a', full({ rating: 2, overrides: { exposure: 0.2 } }));
+        entries.unshift({
+          id: 'h3', imageId: 'a', revision: rec.revision, rating: 2, flagged: false, rejected: false,
+          overrides: { exposure: 0.2 }, recordedAt: '2026-08-26T11:00:00Z',
+        });
+        return rec;
+      }
+      return s.handle(c);
+    });
+    const sync = new SessionSync(client, 's');
+    const store = new EditHistoryStore(client, sync, 'a');
+    await store.load();
+    check('tải được lịch sử', store.getSnapshot().loaded && store.getSnapshot().entries.length === 2);
+    check('… gọi đúng ảnh đang mở', calls.some(c => c.path === '/v1/images/a/edits'), calls[0]);
+
+    const ok = await store.restore('h1');
+    const st = store.getSnapshot();
+    check('khôi phục xong thì tải lại, bản mới đứng đầu', ok && st.entries[0]?.id === 'h3' && st.restoringId === null, st);
+    check(
+      'khôi phục đi vào bản chỉnh sửa hiện tại qua đường đồng bộ',
+      sync.getSnapshot().edits.get('a')?.rating === 2 && sync.getSnapshot().edits.get('a')?.overrides?.exposure === 0.2,
+      sync.getSnapshot().edits.get('a'),
+    );
+
+    // Khôi phục một bản khi đang có lệnh ghi trên đường: phải chờ lệnh đó xong rồi
+    // mới gửi, nếu không lệnh ghi có thể về sau và đè lên bản vừa khôi phục.
+    const s2 = new FakeSession();
+    s2.addImage('a');
+    const gatePut = gate();
+    let puts = 0;
+    const order: string[] = [];
+    const fake2 = fakeClient(async c => {
+      if (c.method === 'PUT') {
+        order.push('PUT');
+        if (puts++ === 0) await gatePut.wait;
+        return s2.handle(c);
+      }
+      if (c.method === 'POST' && c.path.includes('/restore')) {
+        order.push('POST');
+        return s2.put('a', full({ rating: 1 }));
+      }
+      return s2.handle(c);
+    });
+    const sync2 = new SessionSync(fake2.client, 's');
+    await sync2.sync();
+    const pPut = sync2.putEdit('a', { rating: 5 });
+    const pRestore = sync2.restoreEdit('a', 'h1');
+    await settle();
+    check('khôi phục xếp sau lệnh ghi đang bay', order.join() === 'PUT', order);
+    gatePut.open();
+    await Promise.all([pPut, pRestore]);
+    check('… và không bị lệnh ghi cũ đè lên', order.join() === 'PUT,POST' && s2.edits.get('a')?.rating === 1, order);
+    check('bản khôi phục cũng cập nhật giao diện', sync2.getSnapshot().edits.get('a')?.rating === 1);
+  }
+
+  {
+    const { client } = fakeClient(() => fail(404, 'not_found', 'không tìm thấy'));
+    const store = new EditHistoryStore(client, { restoreEdit: async () => null }, 'a');
+    await store.load();
+    check('máy chủ cũ trả 404: ẩn nút, không báo lỗi', !store.getSnapshot().available && store.getSnapshot().error === null);
+  }
+  {
+    const { client } = fakeClient(() => fail(501, 'not_configured'));
+    const store = new EditHistoryStore(client, { restoreEdit: async () => null }, 'a');
+    await store.load();
+    check('máy chủ chưa bật (501): ẩn nút', !store.getSnapshot().available && store.getSnapshot().error === null);
+  }
+  {
+    const { client } = fakeClient(() => fail(500, 'internal'));
+    const store = new EditHistoryStore(client, { restoreEdit: async () => null }, 'a');
+    await store.load();
+    check(
+      'lỗi khác: vẫn hiện nút và báo lỗi để thử lại',
+      store.getSnapshot().available && store.getSnapshot().error?.code === 'internal',
+    );
+  }
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    s.put('a', full({ rating: 5 }));
+    const { client } = fakeClient(c => {
+      if (c.method === 'GET' && c.path.includes('/edits')) {
+        return { entries: [{ id: 'h1', imageId: 'a', revision: 1, rating: 2, flagged: false, rejected: false, recordedAt: '' }] };
+      }
+      if (c.method === 'POST') return fail(500, 'internal');
+      return s.handle(c);
+    });
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    const store = new EditHistoryStore(client, sync, 'a');
+    await store.load();
+    const ok = await store.restore('h1');
+    const st = store.getSnapshot();
+    check(
+      'khôi phục hỏng: báo lỗi, giữ nguyên bản hiện tại',
+      !ok && st.restoreError?.code === 'internal' && st.restoringId === null && sync.getSnapshot().edits.get('a')?.rating === 5,
+      st.restoreError,
+    );
+    store.dismissRestoreError();
+    check('đóng được thông báo lỗi khôi phục', store.getSnapshot().restoreError === null);
+  }
+
+  {
+    const presets = [{ id: 'p1', name: 'Phim' }];
+    const older: EditHistoryEntry = {
+      id: 'h1', imageId: 'a', revision: 1, presetId: '', rating: 2, flagged: false, rejected: false,
+      overrides: { custom: 3, exposure: 0.2, amount: 0.85 }, recordedAt: '2026-08-26T09:00:00Z',
+    };
+    const newer: EditHistoryEntry = {
+      id: 'h2', imageId: 'a', revision: 2, presetId: 'p1', rating: 4, flagged: true, rejected: false,
+      overrides: { custom: 3, exposure: 0.5, saturation: -0.2, amount: 0.7 }, recordedAt: '2026-08-26T10:00:00Z',
+    };
+    const now = summarizeVersion(newer, older, presets);
+    check('tóm tắt sao, preset, cờ', now.stars === '★★★★☆' && now.preset === 'Phim' && now.flags.join() === 'Gắn cờ', now);
+    check(
+      'liệt kê đúng thanh chỉnh khác bản trước',
+      now.changes.join(' | ') === 'Preset: Gốc → Phim | Cường độ 70% | Phơi sáng +0.5 | Bão hoà -0.2',
+      now.changes,
+    );
+    const oldest = summarizeVersion(older, undefined, presets);
+    check('bản cũ nhất: bỏ cường độ khi không có preset', oldest.changes.join(' | ') === 'Phơi sáng +0.2', oldest.changes);
+    check('bản giống hệt bản trước: không có thay đổi', summarizeVersion(newer, { ...newer, id: 'x' }, presets).changes.length === 0);
+    check('preset đã xoá vẫn có nhãn riêng', summarizeVersion({ ...newer, presetId: 'gone' }, older, presets).preset === 'Preset đã xoá');
+    check('chưa chấm sao và bị loại', summarizeVersion({ ...newer, rating: 0, flagged: false, rejected: true }, older, presets).flags.join() === 'Loại');
+
+    const t = Date.parse('2026-08-26T10:00:00Z');
+    check('thời gian tương đối: vừa xong', relativeTime('2026-08-26T10:00:00Z', t + 10_000) === 'vừa xong');
+    check('thời gian tương đối: phút', relativeTime('2026-08-26T10:00:00Z', t + 5 * 60_000) === '5 phút trước');
+    check('thời gian tương đối: giờ', relativeTime('2026-08-26T10:00:00Z', t + 3 * 3_600_000) === '3 giờ trước');
+    check('thời gian tương đối: ngày', relativeTime('2026-08-26T10:00:00Z', t + 26 * 3_600_000) === '1 ngày trước');
+    check('thời gian tương đối: ngày hỏng thì rỗng', relativeTime('không-phải-ngày', t) === '');
+  }
+}
+
 function sourceTests() {
   console.log('\nRanh giới mã nguồn');
   const root = fileURLToPath(new URL('../mobile/src/', import.meta.url).href);
@@ -1200,6 +1445,45 @@ function sourceTests() {
     .filter(f => /\.tsx?$/.test(f) && !f.startsWith('demo'))
     .filter(f => /from '[^']*demo\/fixtures'/.test(readFileSync(root + f, 'utf8')));
   check('mã sản phẩm không import dữ liệu mẫu', bad.length === 0, bad);
+}
+
+async function hslStateTests() {
+  console.log('\nBộ HSL trong state');
+  const base = { ...NEUTRAL, presetId: '', amount: 0.85, hslYellowHue: 0.4, hslAquaSat: -0.7 };
+  // look.ts
+  const e = (over: Partial<EditRecord>): EditRecord => ({
+    imageId: 'a', rating: 0, flagged: false, rejected: false, revision: 1, updatedAt: '', ...over,
+  });
+  check('khoá HSL cũng là màu riêng', hasColor(e({ overrides: { hslRedHue: 0 } })) && !hasColor(e({ overrides: { hslRedHue: 'x' } })));
+  check('cùng look xét cả HSL', sameLook(base, { ...base }) && !sameLook(base, { ...base, hslYellowHue: 0.5 }));
+  check('mô tả màu HSL', describeLook(base, []) === 'đã chỉnh màu' && describeLook({ ...DEFAULT_LOOK, hslRedLum: 0.2 }, []) === 'đã chỉnh màu');
+  const patch = photoLookPatch(base);
+  check('lưu màu ghi đủ khoá HSL', patch.overrides!.hslYellowHue === 0.4 && patch.overrides!.hslAquaSat === -0.7 && patch.overrides!.hslRedHue === 0);
+  const sent = toSessionLook(base, []);
+  check('màu cho ảnh chụp tiếp mang theo HSL', sent?.overrides?.hslYellowHue === 0.4 && sent.overrides.hslAquaSat === -0.7);
+  // presets.ts
+  const basic = toBasic(base);
+  check('preset thanh chỉnh gửi cả HSL', basic.hslYellowHue === 0.4 && basic.hslAquaSat === -0.7 && !('hslRedHue' in basic));
+  const restored = basicAdjustments(basic);
+  check('áp lại preset HSL ra đúng giá trị', restored.hslYellowHue === 0.4 && restored.hslAquaSat === -0.7 && matchesBasic(base, basic));
+  // lookEditor.ts
+  const saves: PhotoLook[] = [];
+  const ed = new LookEditor({ ...NEUTRAL, presetId: '' }, l => saves.push(l));
+  ed.change({ hslRedHue: 0.5 }, 'hslRedHue');
+  ed.change({ hslRedHue: 0.8 }, 'hslRedHue');
+  ed.commit();
+  check('kéo thanh HSL gộp một bước, lưu một lần', saves.length === 1 && saves[0]!.hslRedHue === 0.8);
+  ed.undo();
+  check('hoàn tác HSL về 0 và lưu', saves.length === 2 && saves[1]!.hslRedHue === 0);
+  ed.redo();
+  check('làm lại HSL cũng lưu', saves.length === 3 && saves[2]!.hslRedHue === 0.8);
+  // clipboard.ts: copyLook giữ đủ HSL và chuẩn hoá khoá thiếu về 0.
+  const copied = copyLook({ presetId: '', overrides: { hslBlueLum: 0.6 } });
+  check('chép look có HSL', copied.adjustments.hslBlueLum === 0.6 && copied.adjustments.hslRedHue === 0);
+  const applied: PhotoLook[] = [];
+  const ed2 = new LookEditor({ ...NEUTRAL, presetId: '' }, l => applied.push(l));
+  ed2.apply(copied.adjustments);
+  check('dán look ghi HSL vào ảnh', applied[0]!.hslBlueLum === 0.6 && applied[0]!.hslBlueHue === 0);
 }
 
 async function main() {
@@ -1212,10 +1496,13 @@ async function main() {
   await deviceExportTests();
   await previewTests();
   await lookTests();
+  await hslStateTests();
   await newShotsTests();
   await batchTests();
   await toolTests();
+  await historyTests();
   await restTests();
+  await totpTests();
   sourceTests();
   console.log(`\n${passed} đạt, ${failed} hỏng`);
   process.exit(failed === 0 ? 0 : 1);

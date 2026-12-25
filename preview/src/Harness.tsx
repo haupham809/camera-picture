@@ -76,6 +76,22 @@ const heavyTether: Tether = {
 
 const locked = { enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
 
+/** Lịch sử mẫu cho màn hình ảnh: mới nhất trước, có bản dùng preset nội bộ để đối chiếu. */
+const demoHistory = [
+  {
+    id: 'h3', imageId: 'demo', revision: 31, presetId: 'warm', rating: 4, flagged: true, rejected: false,
+    overrides: { exposure: 0.4, contrast: 0.1, amount: 0.85 }, recordedAt: '2026-08-26T10:05:00Z',
+  },
+  {
+    id: 'h2', imageId: 'demo', revision: 24, presetId: 'warm', rating: 4, flagged: false, rejected: false,
+    overrides: { exposure: 0.2, contrast: 0.1, amount: 0.85 }, recordedAt: '2026-08-26T10:02:00Z',
+  },
+  {
+    id: 'h1', imageId: 'demo', revision: 12, rating: 2, flagged: false, rejected: false,
+    overrides: { amount: 0.85 }, recordedAt: '2026-08-26T09:58:00Z',
+  },
+];
+
 export function Harness() {
   const [shots] = useState(() => demoShots(12));
   const [shot, setShot] = useState<ShotView>(shots[0]!);
@@ -93,8 +109,17 @@ export function Harness() {
           <SignInScreen
             apple={locked}
             google={locked}
-            onEmail={async () => {}}
+            onEmail={async (email, password) => {
+              if (!email.includes('@') || !password) return null;
+              // Màn hình xem trước: mọi tài khoản đều rơi vào bước mã để thấy được giao diện MFA.
+              return { ticket: 'phieu-demo', methods: ['totp', 'backup_code'] };
+            }}
             onOidc={async () => {}}
+            onMfa={async (_ticket, factor) => {
+              if ('code' in factor && factor.code !== '123456') {
+                throw Object.assign(new Error('mã sai'), { name: 'ApiError', code: 'unauthorized' });
+              }
+            }}
           />
         );
 
@@ -175,6 +200,14 @@ export function Harness() {
             onSavePreset={async (name, a) => setPresets(p => [...p, { id: `own-${p.length}`, name, basic: toBasic(a) }])}
             onBack={() => {}}
             onClientMode={() => {}}
+            history={{
+              available: true,
+              entries: demoHistory,
+              loading: false,
+              onOpen: () => {},
+              onRetry: () => {},
+              onRestore: () => {},
+            }}
           />
         );
 
@@ -199,6 +232,29 @@ export function Harness() {
             onSelect={async p => setStorage(p)}
             purchases={null}
             drive={{ open: async () => {}, finish: async () => {}, status: null }}
+            copyText={copyText}
+            totp={{
+              status: async () => ({ enabled: false, backupCodesRemaining: 0 }),
+              setup: async () => ({
+                secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+                otpauthUri:
+                  'otpauth://totp/hfoto:minh@example.com?algorithm=SHA1&digits=6&issuer=hfoto&period=30&secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+              }),
+              confirm: async () => [
+                'ABCD-EFGH-IJKL-MNOP',
+                'QRST-UVWX-YZ23-4567',
+                'ABCD-EFGH-IJKL-MNOQ',
+                'QRST-UVWX-YZ23-456A',
+                'ABCD-EFGH-IJKL-MNOR',
+                'QRST-UVWX-YZ23-456B',
+                'ABCD-EFGH-IJKL-MNOS',
+                'QRST-UVWX-YZ23-456C',
+                'ABCD-EFGH-IJKL-MNOT',
+                'QRST-UVWX-YZ23-456D',
+              ],
+              disable: async () => {},
+              regenerate: async () => ['WXYZ-2345-6789-ABCD'],
+            }}
             account={{
               email: 'minh@example.com',
               linkable: [],

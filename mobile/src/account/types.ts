@@ -30,6 +30,56 @@ export interface AuthResult {
   readonly user: User;
 }
 
+/** Yếu tố thứ hai có thể nộp ở bước sau khi mật khẩu đúng. */
+export type MfaFactor = 'totp' | 'backup_code';
+
+/**
+ * Tài khoản đã bật xác thực hai lớp: mật khẩu đúng nhưng CHƯA có phiên.
+ *
+ * `ticket` ngắn hạn, dùng một lần; đổi nó cùng mã TOTP (hoặc mã dự phòng) ở
+ * `POST /v1/auth/signin/totp` để lấy token. Không được lưu ticket lại.
+ */
+export interface MfaChallenge {
+  readonly mfaRequired: true;
+  readonly ticket: string;
+  readonly methods: readonly MfaFactor[];
+}
+
+export type SignInOutcome = AuthResult | MfaChallenge;
+
+export function isMfaChallenge(r: SignInOutcome): r is MfaChallenge {
+  return (r as { mfaRequired?: unknown }).mfaRequired === true;
+}
+
+// ---------------------------------------------------------------------------
+// Xác thực hai lớp (TOTP)
+// ---------------------------------------------------------------------------
+
+export interface TotpStatus {
+  readonly enabled: boolean;
+  readonly pending?: boolean;
+  readonly backupCodesRemaining: number;
+}
+
+export interface TotpSetup {
+  /** Bí mật base32, không padding. Chỉ hiện một lần lúc bật. */
+  readonly secret: string;
+  /** otpauth://totp/... để ứng dụng xác thực quét hoặc thêm bằng tay. */
+  readonly otpauthUri: string;
+}
+
+/** Tắt TOTP: nộp ĐÚNG MỘT trong ba yếu tố. */
+export interface TotpDisableRequest {
+  readonly code?: string;
+  readonly backupCode?: string;
+  readonly password?: string;
+}
+
+export interface BackupCodesResult {
+  /** 10 mã dự phòng, chỉ trả một lần. */
+  readonly backupCodes: readonly string[];
+}
+
 /**
  * Yêu cầu đăng nhập bằng Apple hoặc Google.
  *

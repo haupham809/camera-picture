@@ -163,6 +163,7 @@ func TestGraderMatchesReference(t *testing.T) {
 	for _, o := range []map[string]any{
 		{"exposure": 0.7, "contrast": 0.35, "temperature": 0.4, "tint": -0.2, "saturation": 0.25, "highlights": -0.6, "shadows": 0.45, "amount": 0.6},
 		{"exposure": -2.0, "saturation": -1.0},
+		{"exposure": 0.3, "hslRedHue": 0.8, "hslOrangeSat": -0.5, "hslBlueLum": 0.6, "hslGreenHue": -1.0},
 	} {
 		a := adjust.FromOverrides(o)
 		g := newGrader(RenderOptions{Adjust: a, LUT: cube})

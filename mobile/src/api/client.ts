@@ -6,16 +6,22 @@
  * phải sửa cả bên kia.
  */
 
-import type {
-  AuthErrorCode,
-  AuthProviders,
-  AuthResult,
-  Entitlement,
-  OIDCSignInRequest,
-  StorageOption,
-  StorageProvider,
-  StorageUsage,
-  User,
+import {
+  isMfaChallenge,
+  type AuthErrorCode,
+  type AuthProviders,
+  type AuthResult,
+  type BackupCodesResult,
+  type Entitlement,
+  type OIDCSignInRequest,
+  type SignInOutcome,
+  type StorageOption,
+  type StorageProvider,
+  type StorageUsage,
+  type TotpDisableRequest,
+  type TotpSetup,
+  type TotpStatus,
+  type User,
 } from '../account/types';
 
 // ---------------------------------------------------------------------------
@@ -124,6 +130,20 @@ export interface EditRecord {
   revision: number;
   updatedAt: string;
   updatedByDevice?: string;
+}
+
+/** Một trạng thái chỉnh sửa ĐÃ TỪNG được lưu trên máy chủ (không phải bản hiện tại). */
+export interface EditHistoryEntry {
+  id: string;
+  imageId: string;
+  revision: number;
+  presetId?: string;
+  overrides?: Record<string, unknown>;
+  rating: number;
+  flagged: boolean;
+  rejected: boolean;
+  updatedByDevice?: string;
+  recordedAt: string;
 }
 
 export interface BatchImagesResponse {
@@ -352,15 +372,88 @@ export class ApiClient {
     return res;
   }
 
-  async signIn(email: string, password: string): Promise<AuthResult> {
-    const res = await this.request<AuthResult>(
+  /**
+   * Đăng nhập email + mật khẩu.
+   *
+   * Tài khoản bật xác thực hai lớp trả `MfaChallenge` thay vì token: phải gọi
+   * `signInWithTOTP` với ticket + mã. CHỈ lưu token khi thực sự có token.
+   */
+  async signIn(email: string, password: string): Promise<SignInOutcome> {
+    const res = await this.request<SignInOutcome>(
       'POST',
       '/v1/auth/signin',
       { email, password },
       { credentialCheck: true },
     );
+    if (!isMfaChallenge(res)) this.tokens.set(res.token);
+    return res;
+  }
+
+  /**
+   * Hoàn tất đăng nhập hai lớp: đổi ticket + mã TOTP hoặc mã dự phòng lấy phiên.
+   *
+   * `credentialCheck` để 401 (mã sai, ticket hết hạn) không bị hiểu là phiên hết
+   * hạn và đá người dùng đi nơi khác.
+   */
+  async signInWithTOTP(
+    ticket: string,
+    factor: { readonly code: string } | { readonly backupCode: string },
+  ): Promise<AuthResult> {
+    const body = 'code' in factor ? { ticket, code: factor.code } : { ticket, backupCode: factor.backupCode };
+    const res = await this.request<AuthResult>('POST', '/v1/auth/signin/totp', body, {
+      credentialCheck: true,
+    });
     this.tokens.set(res.token);
     return res;
+  }
+
+  /** Trạng thái xác thực hai lớp. Ném `not_configured` khi máy chủ chưa có khoá mã hoá. */
+  totpStatus(): Promise<TotpStatus> {
+    return this.request<TotpStatus>('GET', '/v1/auth/totp');
+  }
+
+  /**
+   * Bắt đầu bật TOTP. Trả bí mật + URI; tài khoản có mật khẩu phải gửi mật khẩu
+   * hiện tại. Gọi lại thay bí mật đang chờ.
+   */
+  totpSetup(password?: string): Promise<TotpSetup> {
+    return this.request<TotpSetup>(
+      'POST',
+      '/v1/auth/totp/setup',
+      password ? { password } : {},
+      // 401 ở đây là sai mật khẩu hiện tại, không phải phiên hết hạn.
+      { credentialCheck: true },
+    );
+  }
+
+  /** Xác nhận đã cài bí mật; trả 10 mã dự phòng — lần duy nhất thấy chúng. */
+  totpConfirm(code: string): Promise<BackupCodesResult> {
+    return this.request<BackupCodesResult>(
+      'POST',
+      '/v1/auth/totp/confirm',
+      { code },
+      { credentialCheck: true },
+    );
+  }
+
+  /** Tắt TOTP bằng mã hiện tại, mã dự phòng hoặc mật khẩu. */
+  totpDisable(req: TotpDisableRequest): Promise<void> {
+    return this.request<void>(
+      'POST',
+      '/v1/auth/totp/disable',
+      req,
+      { credentialCheck: true },
+    );
+  }
+
+  /** Tạo lại 10 mã dự phòng; mã cũ mất hiệu lực ngay. */
+  totpRegenerateBackupCodes(code: string): Promise<BackupCodesResult> {
+    return this.request<BackupCodesResult>(
+      'POST',
+      '/v1/auth/totp/backup-codes',
+      { code },
+      { credentialCheck: true },
+    );
   }
 
   /**
@@ -495,6 +588,29 @@ export class ApiClient {
 
   putEdit(imageId: string, edit: PutEditRequest): Promise<EditRecord> {
     return this.request<EditRecord>('PUT', `/v1/images/${encodeURIComponent(imageId)}/edit`, edit);
+  }
+
+  /** Lịch sử chỉnh sửa của ảnh, mới nhất trước. Không có bản nào thì trả mảng rỗng. */
+  async editHistory(imageId: string, limit?: number): Promise<EditHistoryEntry[]> {
+    const q = limit === undefined ? '' : `?limit=${limit}`;
+    const res = await this.request<{ entries: EditHistoryEntry[] | null }>(
+      'GET',
+      `/v1/images/${encodeURIComponent(imageId)}/edits${q}`,
+    );
+    return res.entries ?? [];
+  }
+
+  /**
+   * Khôi phục một phiên bản cũ thành trạng thái hiện tại.
+   *
+   * Máy chủ ghi nó như một lần PUT edit mới (revision mới), nên bản trả về đi tiếp qua
+   * đường đồng bộ bình thường. Khôi phục cũng là một phiên bản trong lịch sử.
+   */
+  restoreEdit(imageId: string, entryId: string): Promise<EditRecord> {
+    return this.request<EditRecord>(
+      'POST',
+      `/v1/images/${encodeURIComponent(imageId)}/edits/${encodeURIComponent(entryId)}/restore`,
+    );
   }
 
   /**

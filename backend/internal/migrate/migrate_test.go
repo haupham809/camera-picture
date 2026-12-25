@@ -94,7 +94,7 @@ func TestMigrationsApply(t *testing.T) {
 	// Kiểm tra vài bảng và cột mà tầng trên phụ thuộc vào.
 	wantTables := []string{
 		"users", "identities", "user_passwords", "sessions_auth",
-		"sessions", "images", "image_assets", "presets", "image_edits",
+		"sessions", "images", "image_assets", "presets", "image_edits", "image_edit_history",
 		"storage_links", "entitlements", "storage_usage",
 	}
 	for _, tbl := range wantTables {
