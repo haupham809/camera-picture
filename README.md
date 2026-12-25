@@ -205,8 +205,9 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
 - **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
-  Nguồn là JPEG tốt nhất server có: với RAW thường là preview, và kết quả ghi rõ
-  `sourceTier`. Công thức chỉnh màu: [docs/adjustments.md](docs/adjustments.md).
+  Nguồn là JPEG lớn nhất server có: với RAW thường là preview, hoặc JPEG máy ảnh nhúng
+  trong file RAW nếu bản gốc đã tải lên (NEF, NRW, ARW, DNG, CR2, CR3, RAF). Kết quả ghi
+  rõ `sourceTier`; `embedded` là JPEG nhúng đó, **không phải** ảnh tráng từ RAW. Công thức chỉnh màu: [docs/adjustments.md](docs/adjustments.md).
 - **Gợi ý chọn ảnh** là phân tích ảnh cổ điển, không phải AI, và không bao giờ tự sửa
   sao hay cờ. Ngưỡng chưa hiệu chỉnh trên buổi chụp thật.
 - **Album cho khách** chỉ lưu hash của token; link sai, hết hạn và thu hồi trông giống

@@ -2,8 +2,9 @@
 // ghi lại thành asset tier `export`.
 //
 // Giới hạn phải nói rõ: server KHÔNG giải mã được RAW (không có libraw). Với ảnh
-// RAW, bản xuất đi từ proxy hoặc preview JPEG do điện thoại tải lên, và kết quả
-// ghi rõ sourceTier để giao diện không hứa chất lượng mà nó không có.
+// RAW, bản xuất đi từ JPEG lớn nhất trong số: proxy hoặc preview do điện thoại tải
+// lên, và JPEG máy ảnh nhúng sẵn trong file RAW. Kết quả ghi rõ sourceTier để giao
+// diện không hứa chất lượng mà nó không có.
 //
 // Hàng đợi nằm trong Postgres thay vì một message broker: số lượng việc nhỏ, và
 // việc xuất phải sống sót qua lần khởi động lại server — xem pgrepo.go.
@@ -76,6 +77,12 @@ type Result struct {
 	// SourceTier cho biết bản xuất dựng từ đâu. "preview" nghĩa là chỉ ~2MP.
 	SourceTier protocol.AssetTier `json:"sourceTier"`
 }
+
+// SourceEmbedded là SourceTier khi bản xuất dựng từ JPEG máy ảnh nhúng trong file RAW.
+//
+// Không dùng "original": giao diện sẽ hiểu là ảnh được dựng từ dữ liệu RAW, trong khi
+// màu và dải sáng của nó đã bị máy ảnh chốt lại. Không bao giờ là tier của một asset.
+const SourceEmbedded protocol.AssetTier = "embedded"
 
 // Repo là hàng đợi. Các hàm nhận Job từ Claim đều so vé (ID + Attempts) và trả
 // ErrLostClaim khi việc không còn thuộc về người gọi.
@@ -162,7 +169,8 @@ type Stored struct {
 // nên phải idempotent.
 type StoreAsset func(ctx context.Context, s Stored) error
 
-// Source chọn bản JPEG tốt nhất server có, hoặc ok=false.
+// Source chọn file JPEG tốt nhất server có, hoặc ok=false. Không tính JPEG nằm trong
+// file RAW: xem rawOriginal.
 func (im Image) Source() (tier protocol.AssetTier, key string, ok bool) {
 	tiers := []protocol.AssetTier{protocol.TierProxy, protocol.TierPreview}
 	if !im.IsRaw && im.Format == protocol.FormatJPEG {
@@ -174,6 +182,28 @@ func (im Image) Source() (tier protocol.AssetTier, key string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+// rawOriginal trả khoá của file RAW gốc có thể chứa JPEG nhúng, "" nếu không có.
+//
+// Ảnh RAW không phải của Nikon tới đây với định dạng "unknown" (xem ImageFormat bên
+// app), nên nhận cả nó và để rawpreview nhận dạng bằng nội dung.
+func (im Image) rawOriginal() string {
+	if !im.IsRaw {
+		return ""
+	}
+	switch im.Format {
+	case protocol.FormatNEF, protocol.FormatNRW, protocol.FormatUnknown:
+		return im.Assets[protocol.TierOriginal]
+	}
+	return ""
+}
+
+// exportable báo server có gì để dựng bản xuất không. Với ảnh chỉ có RAW đây mới là
+// "có thể": trong file có JPEG nhúng hay không thì lúc chạy mới biết.
+func (im Image) exportable() bool {
+	_, _, ok := im.Source()
+	return ok || im.rawOriginal() != ""
 }
 
 // noSourceMessage giải thích vì sao không xuất được, theo đúng việc cần làm tiếp.

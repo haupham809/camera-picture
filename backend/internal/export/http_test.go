@@ -83,6 +83,16 @@ func TestExportImageHTTP(t *testing.T) {
 	}
 
 	onCard := w.add(t, Image{Assets: map[protocol.AssetTier]string{}})
+	rawOnly := w.add(t, Image{IsRaw: true, Format: protocol.FormatNEF,
+		Assets: map[protocol.AssetTier]string{protocol.TierOriginal: "nef"}})
+	if code, out := call(t, h, w.user, "POST", "/v1/images/"+rawOnly.ID+"/export", ""); code != 202 {
+		t.Errorf("ảnh chỉ có RAW phải được nhận: %d %v", code, out)
+	}
+	heif := w.add(t, Image{Format: protocol.FormatHEIF,
+		Assets: map[protocol.AssetTier]string{protocol.TierOriginal: "heif"}})
+	if code, out := call(t, h, w.user, "POST", "/v1/images/"+heif.ID+"/export", ""); code != 409 || !strings.Contains(out["message"].(string), "HEIF") {
+		t.Errorf("HEIF: %d %v", code, out)
+	}
 	stranger := ids.New()
 	for name, c := range map[string]struct {
 		user, method, path, body string
