@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   Canvas,
   Fill,
+  Rect,
   Shader,
   ImageShader,
   FilterMode,
@@ -11,6 +12,7 @@ import {
   type SkImage,
 } from '@shopify/react-native-skia';
 import { gradeUniforms } from './gradeShader';
+import { isNeutralCrop, layoutFrame, layoutResult, skiaMatrix, type Affine } from './crop';
 import { decodeInlineImage, getLutEffect } from './haldLut';
 import type { GradedImageProps } from './GradedImageProps';
 import { ImagePlaceholder } from './ImagePlaceholder';
@@ -32,12 +34,20 @@ function useLutImage(uri: string | null): SkImage | null {
  * Hai bản dùng CHUNG một bộ props (xem GradedImageProps) để màn hình gọi chúng
  * không cần biết mình đang chạy ở đâu. Nếu để chữ ký khác nhau, mọi màn hình sẽ
  * phải rẽ nhánh theo nền tảng — và đó là thứ lan ra rất nhanh.
+ *
+ * Cắt/xoay đi bằng ma trận đặt lên chính runtime shader: toạ độ cục bộ của shader
+ * là pixel ảnh nguồn (SkImage đã xoay theo EXIF khi giải mã), nên ảnh con
+ * ImageShader để mặc định (không fit/rect) và phần chỉnh màu + LUT giữ nguyên.
+ * Cùng công thức với export/render.ts và bản Go — xem color/crop.ts.
  */
 export function GradedImage({
   uri,
   preset,
   amount = 1,
   adjustments,
+  crop,
+  cropFrame = false,
+  onImageSize,
   width,
   height,
   style,
@@ -46,6 +56,12 @@ export function GradedImage({
   const image = useImage(display.uri);
   const lut = useLutImage(preset?.lutUri ?? null);
   const effect = getLutEffect();
+
+  const natW = image?.width() ?? 0;
+  const natH = image?.height() ?? 0;
+  useEffect(() => {
+    if (natW > 0 && natH > 0) onImageSize?.(natW, natH);
+  }, [natW, natH, onImageSize]);
 
   // useImage trả null trong lúc đang tải. Vẽ ô trống thay vì để Canvas nhận
   // image null — nếu không, khung hình sẽ nháy đen mỗi lần đổi ảnh.
@@ -61,24 +77,61 @@ export function GradedImage({
     );
   }
 
+  const cropActive = !!crop && !isNeutralCrop(crop) && width > 0 && height > 0;
+  let frameRect: { x: number; y: number; width: number; height: number } = { x: 0, y: 0, width, height };
+  let matrix: Affine | null = null;
+  if (cropActive) {
+    if (cropFrame) {
+      const fr = layoutFrame(crop, natW, natH, width, height);
+      matrix = fr.sourceToBox;
+      frameRect = { x: 0, y: 0, width, height };
+    } else {
+      const res = layoutResult(crop, natW, natH, width, height);
+      matrix = res.sourceToBox;
+      frameRect = { x: res.display.x, y: res.display.y, width: res.display.w, height: res.display.h };
+    }
+  }
+
+  const uniforms = gradeUniforms(adjustments, amount, !!lut);
+
   return (
     <View style={[{ width, height }, style]}>
       <Canvas style={StyleSheet.absoluteFill}>
-        <Fill>
-          <Shader source={effect} uniforms={gradeUniforms(adjustments, amount, !!lut)}>
-            <ImageShader image={image} fit="cover" rect={{ x: 0, y: 0, width, height }} />
-            {/* Khi chưa có LUT vẫn phải truyền một ảnh vào con thứ hai: shader
-                khai hai `uniform shader`, thiếu một cái là biên dịch lỗi. Truyền
-                lại chính ảnh nguồn; gradeUniforms đặt amount = 0 để nó không
-                có tác dụng, còn phần chỉnh màu vẫn chạy. */}
-            <ImageShader
-              image={lut ?? image}
-              tx="clamp"
-              ty="clamp"
-              sampling={{ filter: FilterMode.Linear, mipmap: MipmapMode.None }}
-            />
-          </Shader>
-        </Fill>
+        {matrix ? (
+          <Rect x={frameRect.x} y={frameRect.y} width={frameRect.width} height={frameRect.height}>
+            <Shader source={effect} uniforms={uniforms} matrix={skiaMatrix(matrix)}>
+              {/* Toạ độ cục bộ của shader là pixel ảnh nguồn: không fit, không rect. */}
+              <ImageShader
+                image={image}
+                tx="clamp"
+                ty="clamp"
+                sampling={{ filter: FilterMode.Linear, mipmap: MipmapMode.None }}
+              />
+              <ImageShader
+                image={lut ?? image}
+                tx="clamp"
+                ty="clamp"
+                sampling={{ filter: FilterMode.Linear, mipmap: MipmapMode.None }}
+              />
+            </Shader>
+          </Rect>
+        ) : (
+          <Fill>
+            <Shader source={effect} uniforms={uniforms}>
+              <ImageShader image={image} fit="cover" rect={{ x: 0, y: 0, width, height }} />
+              {/* Khi chưa có LUT vẫn phải truyền một ảnh vào con thứ hai: shader
+                  khai hai `uniform shader`, thiếu một cái là biên dịch lỗi. Truyền
+                  lại chính ảnh nguồn; gradeUniforms đặt amount = 0 để nó không
+                  có tác dụng, còn phần chỉnh màu vẫn chạy. */}
+              <ImageShader
+                image={lut ?? image}
+                tx="clamp"
+                ty="clamp"
+                sampling={{ filter: FilterMode.Linear, mipmap: MipmapMode.None }}
+              />
+            </Shader>
+          </Fill>
+        )}
       </Canvas>
     </View>
   );

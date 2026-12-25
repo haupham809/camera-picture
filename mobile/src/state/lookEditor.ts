@@ -1,5 +1,5 @@
 import * as history from '../features/adjust/history';
-import type { PhotoLook } from './look';
+import { sameLookState, type PhotoLook } from './look';
 import { Observable } from './observable';
 
 /**
@@ -24,12 +24,12 @@ export class LookEditor extends Observable<history.History<PhotoLook>> {
   /** `gesture` khác null là đang kéo: gộp vào một bước và CHƯA lưu. */
   change(patch: Partial<PhotoLook>, gesture: string | null = null): void {
     const h = this.getSnapshot();
-    this.set(history.change(h, { ...h.present, ...patch }, gesture));
+    this.set(history.change(h, { ...h.present, ...patch }, gesture, sameLookState));
   }
 
   /** Thả tay. Kéo đi rồi kéo về chỗ cũ thì không gửi gì. */
   commit(): void {
-    this.set(history.endGesture(this.getSnapshot()));
+    this.set(history.endGesture(this.getSnapshot(), sameLookState));
     this.persist();
   }
 
@@ -60,17 +60,17 @@ export class LookEditor extends Observable<history.History<PhotoLook>> {
    */
   receive(saved: PhotoLook): void {
     const h = this.getSnapshot();
-    if (history.shallowEqual(saved, this.saved) || h.gesture !== null) return;
+    if (sameLookState(saved, this.saved) || h.gesture !== null) return;
     this.saved = saved;
-    if (history.shallowEqual(saved, h.present)) return;
+    if (sameLookState(saved, h.present)) return;
     const past = [...h.past];
-    while (past.length > 0 && history.shallowEqual(past[past.length - 1], saved)) past.pop();
+    while (past.length > 0 && sameLookState(past[past.length - 1]!, saved)) past.pop();
     this.set({ past, present: saved, future: [], gesture: null });
   }
 
   private persist(): void {
     const { present } = this.getSnapshot();
-    if (history.shallowEqual(present, this.saved)) return;
+    if (sameLookState(present, this.saved)) return;
     this.saved = present;
     this.save(present);
   }

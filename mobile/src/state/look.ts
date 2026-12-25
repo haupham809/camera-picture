@@ -1,5 +1,6 @@
 import type { EditRecord, LookRecord } from '../api/client';
 import { ADJUST_KEYS, isNeutral, NEUTRAL, sanitize, type Adjustments } from '../color/adjust';
+import { isNeutralCrop, NEUTRAL_CROP, readCrop, type Crop } from '../color/crop';
 import type { PresetVisual } from '../color/GradedImageProps';
 import { UserError } from './messages';
 import type { EditPatch } from './sessionSync';
@@ -10,15 +11,37 @@ export const ORIGINAL_PRESET_ID = '';
 /**
  * Toàn bộ màu của một tấm ảnh, dạng PHẲNG để so sánh nông và gộp vào lịch sử
  * hoàn tác được: chọn preset và kéo phơi sáng là hai bước trên cùng một dòng.
+ *
+ * `crop` đi cùng đây vì nó cũng nằm trong `overrides`, nhưng KHÔNG phải màu:
+ * xem `hasColor` và `sameLook`.
  */
-export type PhotoLook = Adjustments & { presetId: string };
+export type PhotoLook = Adjustments & { presetId: string; crop: Crop };
 
-/** Ảnh chưa ai đụng tới màu. 0.85 là cường độ khi người dùng chọn preset đầu tiên. */
+/**
+ * Ảnh chưa ai đụng tới màu. 0.85 là cường độ khi người dùng chọn preset đầu tiên.
+ */
 export const DEFAULT_LOOK: Readonly<PhotoLook> = Object.freeze({
   ...NEUTRAL,
   presetId: ORIGINAL_PRESET_ID,
   amount: 0.85,
+  crop: NEUTRAL_CROP,
 });
+
+/** So sánh đầy đủ một PhotoLook, kể cả crop (crop là object nên shallowEqual không đủ). */
+export function sameLookState(a: PhotoLook, b: PhotoLook): boolean {
+  const ac = a.crop ?? NEUTRAL_CROP;
+  const bc = b.crop ?? NEUTRAL_CROP;
+  return (
+    a.presetId === b.presetId &&
+    a.amount === b.amount &&
+    ADJUST_KEYS.every(({ key }) => a[key] === b[key]) &&
+    ac.x === bc.x &&
+    ac.y === bc.y &&
+    ac.w === bc.w &&
+    ac.h === bc.h &&
+    ac.angle === bc.angle
+  );
+}
 
 /**
  * Người dùng đã chọn màu cho riêng ảnh này chưa. PHẢI khớp `look.HasColor` phía Go.
@@ -43,17 +66,25 @@ export function hasColor(edit: EditRecord | undefined): boolean {
  */
 export function effectiveLook(edit: EditRecord | undefined, arrived?: LookRecord | null): PhotoLook {
   if (hasColor(edit)) return fromRecord(edit!);
-  return arrived ? fromRecord(arrived) : { ...DEFAULT_LOOK };
+  // Ảnh chỉ cắt/xoay mà chưa chọn màu riêng: màu vẫn theo buổi chụp, crop thì theo ảnh.
+  const base = arrived ? fromRecord(arrived) : { ...DEFAULT_LOOK };
+  return { ...base, crop: readCrop(edit?.overrides) };
 }
 
 export function fromRecord({ presetId, overrides }: LookRecord): PhotoLook {
-  return { ...sanitize(overrides), presetId: presetId ?? ORIGINAL_PRESET_ID };
+  return { ...sanitize(overrides), presetId: presetId ?? ORIGINAL_PRESET_ID, crop: readCrop(overrides) };
 }
 
-/** Ghi đủ mọi khoá đã biết; khoá lạ trong `overrides` được giữ vì SessionSync gộp
- *  theo khoá. */
-export function photoLookPatch({ presetId, ...adjustments }: PhotoLook): EditPatch {
-  return { presetId, overrides: { ...adjustments } };
+/**
+ * Ghi đủ mọi khoá đã biết; khoá lạ trong `overrides` được giữ vì SessionSync gộp
+ * theo khoá. Crop trung tính được ghi thành undefined để JSON bỏ khoá đó khi gửi
+ * lên server (xoá crop cũ).
+ */
+export function photoLookPatch({ presetId, crop, ...adjustments }: PhotoLook): EditPatch {
+  return {
+    presetId,
+    overrides: { ...adjustments, crop: isNeutralCrop(crop) ? undefined : crop },
+  };
 }
 
 // --- màu cho ảnh chụp tiếp ---
@@ -106,7 +137,8 @@ export function describeLook(look: PhotoLook, presets: readonly PresetVisual[]):
   }
   if (!isNeutral(look)) {
     const own = presets.find(
-      ({ basic }) => basic && sameLook({ ...sanitize(basic), presetId: '' }, { ...look, presetId: '' }),
+      ({ basic }) =>
+        basic && sameLook({ ...sanitize(basic), presetId: '', crop: NEUTRAL_CROP }, { ...look, presetId: '' }),
     );
     parts.push(own ? own.name : 'đã chỉnh màu');
   }
