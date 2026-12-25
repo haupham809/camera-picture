@@ -235,6 +235,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 			AppleRootCertsPEM: pemBytes,
 			BundleID:          bundleID,
 			Environment:       env,
+			SandboxAccounts:   splitEnv("APPLE_SANDBOX_USER_IDS"),
 			Now:               time.Now,
 		})
 		if err != nil {
@@ -243,11 +244,21 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		appleVerifier = v
 		receiptVerifier = appstore.NewReceiptVerifier(v)
 		log.Info("xác minh hoá đơn App Store sẵn sàng", "bundleId", bundleID, "environment", env)
+		if env == appstore.EnvironmentXcode {
+			log.Warn("APPLE_ENVIRONMENT=Xcode — hoá đơn do Xcode tự ký được chấp nhận, KHÔNG dùng cho người dùng thật")
+		}
 	} else {
 		log.Warn("thiếu APPLE_ROOT_CERT_FILE — mọi hoá đơn mua dung lượng đều bị từ chối")
 	}
 
 	billSvc := billing.NewService(billRepo, receiptVerifier, billing.DefaultCatalog(), time.Now)
+	billSvc.SetAccountLookup(func(ctx context.Context, userID string) (bool, error) {
+		_, err := authRepo.UserByID(ctx, userID)
+		if errors.Is(err, auth.ErrUserNotFound) {
+			return false, nil
+		}
+		return err == nil, err
+	})
 
 	// --- lưu trữ ---
 	sd := api.StorageDeps{Billing: billSvc}

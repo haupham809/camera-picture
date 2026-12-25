@@ -51,6 +51,7 @@ func (s *Server) storageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/storage/select", s.requireAuth(s.storageSelect))
 	mux.HandleFunc("GET /v1/storage/drive/auth-url", s.requireAuth(s.driveAuthURL))
 	mux.HandleFunc("POST /v1/storage/drive/link", s.requireAuth(s.driveLink))
+	mux.HandleFunc("GET /v1/billing/plans", s.requireAuth(s.billingPlans))
 	mux.HandleFunc("POST /v1/billing/redeem", s.requireAuth(s.redeemPurchase))
 
 	// KHÔNG có requireAuth — Apple gọi endpoint này, và Apple không có token của
@@ -245,6 +246,61 @@ func (s *Server) driveLink(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type planView struct {
+	ProductID    string `json:"productId"`
+	Name         string `json:"name"`
+	StorageBytes int64  `json:"storageBytes"`
+}
+
+type currentPlanView struct {
+	planView
+	Platform billing.Platform `json:"platform"`
+	// ExpiresAt đã tính ân hạn.
+	ExpiresAt time.Time `json:"expiresAt"`
+	// InGrace: store chưa trừ được tiền kỳ mới, người dùng cần sửa cách thanh toán.
+	InGrace bool `json:"inGrace"`
+}
+
+// billingPlans trả các gói bán được và gói đang dùng. Giá KHÔNG nằm ở đây: chỉ cửa hàng
+// biết giá theo quốc gia và thuế của người mua.
+func (s *Server) billingPlans(w http.ResponseWriter, r *http.Request) {
+	// Chưa xác minh được hoá đơn thì phải giấu luôn việc bán: khách sẽ bị trừ tiền mà
+	// máy chủ từ chối hoá đơn.
+	if s.storage.AppleNotifications == nil || s.storage.Billing == nil {
+		s.notConfigured(w, "mua dung lượng")
+		return
+	}
+	user, _ := userFrom(r.Context())
+	active, err := s.storage.Billing.Active(r.Context(), user.ID)
+	if err != nil {
+		s.failBilling(w, err)
+		return
+	}
+
+	plans := []planView{}
+	names := map[string]string{}
+	for _, p := range s.storage.Billing.Products() {
+		plans = append(plans, planView{p.ID, p.Name, p.StorageBytes})
+		names[p.ID] = p.Name
+	}
+	current := []currentPlanView{}
+	for _, e := range active {
+		name := names[e.ProductID]
+		if name == "" {
+			name = e.ProductID
+		}
+		current = append(current, currentPlanView{
+			planView:  planView{e.ProductID, name, e.StorageBytes},
+			Platform:  e.Platform,
+			ExpiresAt: e.Until(),
+			InGrace:   !time.Now().Before(e.ExpiresAt),
+		})
+	}
+	respond(w, http.StatusOK, map[string]any{
+		"plans": plans, "current": current, "freeBytes": int64(billing.FreeQuotaBytes),
+	})
+}
+
 type redeemRequest struct {
 	Platform billing.Platform `json:"platform"`
 	Receipt  string           `json:"receipt"`
@@ -279,7 +335,10 @@ func (s *Server) redeemPurchase(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]any{
 		"productId":    ent.ProductID,
 		"storageBytes": ent.StorageBytes,
-		"expiresAt":    ent.ExpiresAt,
+		"expiresAt":    ent.Until(),
+		// false khi hoá đơn là thật nhưng kỳ đó đã hết hoặc đã hoàn tiền: app vẫn phải
+		// đóng giao dịch, nhưng không được báo là đã cộng dung lượng.
+		"active": ent.ActiveAt(time.Now()),
 	})
 }
 
