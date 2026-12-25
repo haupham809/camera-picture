@@ -128,6 +128,15 @@ nhau bằng chung một bộ số `testdata/golden.json`.
 Xoá preset là xoá mềm: ảnh đã chỉnh còn trỏ tới nó. Id do máy chủ cấp, và preset của
 người khác trả **404 chứ không 403** — 403 xác nhận rằng id đó có thật.
 
+### Cắt và xoay thẳng
+
+Cắt/xoay cũng **không phá hoại**, lưu trong `overrides["crop"] = {x, y, w, h, angle}`
+(vùng cắt chuẩn hoá 0..1 trên ảnh đã xoay theo EXIF, góc ±45°, dương = xoay theo
+chiều kim đồng hồ). Đây là hình học chứ không phải màu: preset, thanh chỉnh và màu
+cho ảnh chụp tiếp giữ nguyên crop; chép/dán look chỉ chép màu, không chép crop. Hình
+học dùng chung giữa Go (`internal/imaging/geometry`) và thiết bị (`mobile/src/color/crop.ts`),
+ép khớp bằng bộ số vàng; hợp đồng đầy đủ ở [docs/crop.md](docs/crop.md).
+
 ### Màu cho ảnh chụp tiếp
 
 Nhiếp ảnh gia đặt một màu cho buổi chụp, và mỗi ảnh nhận màu đó **vào lúc máy chủ thấy nó
@@ -146,7 +155,7 @@ chụp tiếp chính là tắt màu (DELETE) — mặc định vốn đã là m�
 
 | | Trên máy chủ | Lưu về máy |
 |---|---|---|
-| Kết xuất | Go, chạy nền, áp LUT + chỉnh màu + đóng dấu | GPU thiết bị, đúng shader đang hiển thị |
+| Kết xuất | Go, chạy nền, áp LUT + chỉnh màu + cắt/xoay + đóng dấu | GPU thiết bị, đúng shader đang hiển thị (kể cả cắt/xoay) |
 | Đi đâu | Kho `managed`, tầng `export` | Bảng chia sẻ của iOS |
 | Cần gì | Ảnh đã đồng bộ, có MinIO | Bản iOS có `ImageExport` |
 
