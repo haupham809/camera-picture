@@ -6,11 +6,12 @@ import { createCaptureSource, type CaptureSource } from './capture';
 import { NEUTRAL } from './color/adjust';
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
-import type { SessionExportOptions } from './features/api';
+import type { CreateShareOptions, SessionExportOptions } from './features/api';
 import { BatchNotice } from './features/cull/BatchNotice';
 import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
 import { afterCull, nextId, position, previousId } from './features/cull/navigation';
 import { applyCull, planCull, toPatch, toRequest, type CullAction, type Selection } from './features/cull/selection';
+import { ImportScreen } from './screens/ImportScreen';
 import { ExportScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
 import { IDLE_BATCH } from './state/batchEditor';
 import { matchesExport, settleLooks } from './state/exportTracker';
@@ -207,6 +208,15 @@ export function App({
     () => new Set(sync.images.filter(i => i.assets?.preview).map(i => i.clientId)),
     [sync.images],
   );
+  const onServer = useMemo(
+    () =>
+      new Set(
+        sync.images
+          .filter(i => [i.assets?.preview, i.assets?.thumb].some(a => a?.provider === 'managed'))
+          .map(i => i.id),
+      ),
+    [sync.images],
+  );
   const tether = useTether(source, active, sessionId, {
     alreadyUploaded: id => uploaded.has(id),
   });
@@ -394,8 +404,20 @@ export function App({
     const scope = ids ?? shots.filter(x => matchesExport(x, opts)).map(x => x.id);
     await settleLooks(sync.session, scope, session);
     if (ids) {
-      await tools.exporter.startImages(ids, { longEdge: opts.longEdge, quality: opts.quality });
+      await tools.exporter.startImages(ids, {
+        longEdge: opts.longEdge,
+        quality: opts.quality,
+        watermark: opts.watermark,
+      });
     } else await tools.exporter.startSession(sessionId, opts);
+  };
+
+  // Màu chung của buổi chỉ nằm trên máy này. Không ghi xuống trước thì album hiện màu
+  // gốc cho mọi tấm chưa chỉnh riêng, trong khi lưới ảnh ở đây lại có màu.
+  const prepareShare = async (opts: CreateShareOptions) => {
+    if (!opts.graded || !sync.session) return;
+    const scope = shots.filter(x => matchesExport(x, opts)).map(x => x.id);
+    await settleLooks(sync.session, scope, session);
   };
 
   const batchNotice = (
@@ -510,6 +532,7 @@ export function App({
                 onDismiss: () => tools.batch?.dismiss(),
                 onExport: ids => setRoute({ ...route, name: 'export', ids }),
                 onSuggest: () => setRoute({ ...route, name: 'suggest' }),
+                onImport: () => setRoute({ ...route, name: 'import' }),
                 onShare: () => setRoute({ ...route, name: 'share' }),
                 off: tools.off,
               }}
@@ -589,6 +612,19 @@ export function App({
           />
         )}
 
+        {route.name === 'import' && (
+          <ImportScreen
+            title={route.title}
+            cameraId={tether.camera?.id ?? null}
+            load={tether.browseCard}
+            onImport={ids => {
+              if (tether.importItems(ids) > 0) back();
+            }}
+            error={tether.error}
+            onBack={back}
+          />
+        )}
+
         {route.name === 'suggest' && tools.culling && (
           <SuggestScreen
             title={route.title}
@@ -607,6 +643,8 @@ export function App({
             api={tools.api}
             sessionId={route.sessionId}
             copyText={copyText}
+            onBeforeCreate={prepareShare}
+            onServer={onServer}
             onFlagPicks={ids => cullMany(ids, { type: 'flag', value: true })}
             footer={batchNotice}
             onBack={back}

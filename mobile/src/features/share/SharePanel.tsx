@@ -4,8 +4,8 @@ import { Button, Card, EmptyState, Field, Input, Notice, Pill, SectionLabel } fr
 import { colors, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
 import type { CreatedShare, CreateShareOptions, ShareFeedback, ShareSummary } from '../api';
-import { ChipGroup, ErrorText, PanelHeader, Thumb, ToggleRow } from '../widgets';
-import { expiryText, MIN_PASSWORD, passwordProblem, rankPicks, shareState } from './status';
+import { ChipGroup, ErrorText, PanelHeader, Thumb, ToggleRow, WatermarkField } from '../widgets';
+import { coverageProblem, expiryText, MIN_PASSWORD, passwordProblem, rankPicks, shareState } from './status';
 
 const EXPIRY = [
   { value: 1, label: '1 ngày' },
@@ -29,6 +29,7 @@ const RATINGS = [
  */
 export function SharePanel({
   shares,
+  visibleFor,
   defaultTitle = '',
   loading,
   error,
@@ -41,6 +42,8 @@ export function SharePanel({
   now = Date.now(),
 }: {
   shares: ShareSummary[];
+  /** Số ảnh khách sẽ thấy lúc này với bộ lọc đang chọn, và số ảnh khớp bộ lọc. */
+  visibleFor?: (f: { minRating: number; flaggedOnly: boolean }) => { visible: number; matching: number };
   defaultTitle?: string;
   loading?: boolean;
   error?: string | null;
@@ -61,10 +64,14 @@ export function SharePanel({
   const [minRating, setMinRating] = useState<number>(0);
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [showFilenames, setShowFilenames] = useState(false);
+  // Bật sẵn: gửi khách bản chưa chỉnh là ngoại lệ, không phải mặc định.
+  const [graded, setGraded] = useState(true);
+  const [watermark, setWatermark] = useState('');
   const [created, setCreated] = useState<{ url: string; id: string; locked: boolean } | null>(null);
 
   const create = useAction();
   const badPassword = passwordProblem(password);
+  const gap = coverageProblem(visibleFor?.({ minRating, flaggedOnly }));
   const submit = async () => {
     const res = await onCreate({
       title: title.trim() || undefined,
@@ -73,6 +80,8 @@ export function SharePanel({
       minRating: minRating || undefined,
       flaggedOnly: flaggedOnly || undefined,
       showFilenames: showFilenames || undefined,
+      graded,
+      watermark: watermark.trim() || undefined,
     });
     setCreated({ url: res.url, id: res.id, locked: password !== '' });
     // Không giữ mật khẩu trong bộ nhớ lâu hơn cần thiết.
@@ -103,6 +112,17 @@ export function SharePanel({
           <ToggleRow label="Chỉ ảnh có cờ" value={flaggedOnly} onChange={setFlaggedOnly} />
         </Field>
         <ToggleRow label="Hiện tên file" value={showFilenames} onChange={setShowFilenames} />
+        <ToggleRow
+          label="Hiện màu đã chỉnh"
+          hint={
+            graded
+              ? 'Khách thấy preset và chỉnh sửa của bạn. Ảnh chụp thêm sau khi tạo link giữ màu gốc cho tới khi bạn chỉnh.'
+              : 'Khách thấy ảnh màu gốc từ máy ảnh.'
+          }
+          value={graded}
+          onChange={setGraded}
+        />
+        <WatermarkField value={watermark} onChange={setWatermark} />
         <Field
           label="Mật khẩu (không bắt buộc)"
           hint={`Ít nhất ${MIN_PASSWORD} ký tự. Đặt xong sẽ không xem lại được.`}
@@ -116,9 +136,7 @@ export function SharePanel({
             autoComplete="new-password"
           />
         </Field>
-        {/* Album lấy thẳng bản xem trước do máy ảnh tạo; chưa có bước nào áp màu lên
-            đó. Không nói trước thì nhiếp ảnh gia gửi đi với niềm tin sai. */}
-        <Notice tone="info">Khách xem ảnh màu gốc, chưa có preset và phần chỉnh màu của bạn.</Notice>
+        {gap ? <Notice>{gap}</Notice> : null}
         {badPassword ? <ErrorText>{badPassword}</ErrorText> : null}
         {create.error ? <ErrorText>{create.error}</ErrorText> : null}
         <Button label="Tạo link" loading={create.busy} disabled={badPassword !== null}
@@ -228,6 +246,13 @@ function ShareCard({
       {share.photoCount !== undefined ? (
         <Text style={s.caption}>
           {`${share.photoCount} ảnh · ♥ ${share.favouriteCount ?? 0} · ${share.commentCount ?? 0} góp ý`}
+        </Text>
+      ) : null}
+      {share.graded || share.watermark ? (
+        <Text style={s.caption}>
+          {[share.graded ? 'Màu đã chỉnh' : '', share.watermark ? `Đóng dấu "${share.watermark}"` : '']
+            .filter(Boolean)
+            .join(' · ')}
         </Text>
       ) : null}
 

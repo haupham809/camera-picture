@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GradedImage } from '../color/GradedImage';
+import { Field, Input } from '../ui/components';
 import { colors, HIT_SIZE, radius, spacing, typography } from '../ui/theme';
 
 /** Các mảnh giao diện nhỏ dùng chung giữa các bảng tính năng. */
@@ -86,6 +87,24 @@ export function ToggleRow({
         <View style={[s.knob, value && s.knobOn]} />
       </View>
     </Pressable>
+  );
+}
+
+/** PHẢI khớp với MaxRunes trong backend/internal/imaging/watermark. */
+const MAX_WATERMARK = 60;
+
+/** Ô chữ đóng dấu, dùng chung cho xuất ảnh và chia sẻ để hai nơi nói cùng một điều. */
+export function WatermarkField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label="Đóng dấu chữ (không bắt buộc)" hint="Hiện mờ ở góc dưới bên phải mỗi ảnh.">
+      <Input
+        value={value}
+        onChangeText={onChange}
+        placeholder="© Tên studio"
+        aria-label="Đóng dấu chữ, không bắt buộc"
+        maxLength={MAX_WATERMARK}
+      />
+    </Field>
   );
 }
 

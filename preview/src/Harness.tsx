@@ -187,7 +187,7 @@ export function Harness() {
         );
 
       case 'app-demo':
-        demoSource ??= createDemoCaptureSource();
+        demoSource ??= createDemoCaptureSource({ existingItems: 6 });
         return <App {...appProps} captureSource={demoSource} />;
 
       default:

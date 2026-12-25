@@ -23,6 +23,8 @@ export type Route =
   | ({ name: 'presets'; imageId: string } & InSession)
   | ({ name: 'suggest' } & InSession)
   | ({ name: 'share' } & InSession)
+  /** Chọn ảnh có sẵn trên thẻ. */
+  | ({ name: 'import' } & InSession)
   /**
    * `ids` null là cả buổi chụp. `imageId` có mặt khi mở từ một tấm ảnh, để quay lại
    * đúng tấm đó thay vì ra lưới.
@@ -42,6 +44,7 @@ export function backFrom(route: Route): Route {
       return { name: 'tether', sessionId: route.sessionId, title: route.title };
     case 'suggest':
     case 'share':
+    case 'import':
       return { name: 'tether', sessionId: route.sessionId, title: route.title };
     case 'export':
       return route.imageId

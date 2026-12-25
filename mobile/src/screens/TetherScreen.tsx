@@ -50,6 +50,7 @@ export interface GridTools {
   onExport: (ids: string[] | null) => void;
   onSuggest: () => void;
   onShare: () => void;
+  onImport: () => void;
   off: FeaturesOff;
 }
 
@@ -181,6 +182,14 @@ export function TetherScreen({
 
       {tools && panel === 'menu' ? (
         <View style={s.menu}>
+          {tether?.available ? (
+            <MenuItem
+              label="Nhập ảnh có sẵn trên thẻ"
+              off={!tether.camera || !can(tether.camera, 'storageBrowse')}
+              why={tether.camera ? 'Máy ảnh này không cho duyệt thẻ.' : 'Kết nối máy ảnh trước.'}
+              onPress={openMenuItem(tools.onImport)}
+            />
+          ) : null}
           <MenuItem
             label="Gợi ý chọn ảnh"
             off={tools.off.culling}
@@ -418,7 +427,17 @@ function mergeTiles(
   return [...waiting, ...known];
 }
 
-function MenuItem({ label, off, onPress }: { label: string; off?: boolean; onPress: () => void }) {
+function MenuItem({
+  label,
+  off,
+  why = 'Máy chủ chưa bật tính năng này.',
+  onPress,
+}: {
+  label: string;
+  off?: boolean;
+  why?: string;
+  onPress: () => void;
+}) {
   return (
     <Pressable
       onPress={onPress}
@@ -429,7 +448,7 @@ function MenuItem({ label, off, onPress }: { label: string; off?: boolean; onPre
       style={({ pressed }) => [s.menuItem, pressed && { opacity: 0.6 }]}
     >
       <Text style={[typography.body, off && { color: colors.textFaint }]}>{label}</Text>
-      {off ? <Text style={typography.caption}>Máy chủ chưa bật tính năng này.</Text> : null}
+      {off ? <Text style={typography.caption}>{why}</Text> : null}
     </Pressable>
   );
 }

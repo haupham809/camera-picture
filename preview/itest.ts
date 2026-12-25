@@ -203,12 +203,38 @@ async function featureTests(c: ApiClient) {
   const feedback = await api.getFeedback(share.id);
   check('chủ album đọc được góp ý',
     feedback.favourites[0]?.imageId === id(0) && feedback.comments[0]?.text === 'Tấm này đẹp', JSON.stringify(feedback));
+  const usedBefore = (await c.storageUsage()).usedBytes;
   const listed = (await api.listShares(session.ID))[0];
   check('danh sách link có số liệu', listed?.id === share.id && listed.favouriteCount === 1 && listed.commentCount === 1,
     JSON.stringify(listed));
+
+  // Album có màu và đóng dấu: ảnh khách nhận phải KHÁC bản gốc, và khác nhau theo chỉnh sửa.
+  const photo = async (token: string, imageId: string) => {
+    const res = await fetch(`${BASE}/g/${token}/photos/${imageId}/image/preview`);
+    return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+  };
+  const original = await photo(share.token, id(0));
+  const styled = await api.createShare(session.ID, { graded: true, watermark: '© Studio Thử' });
+  const colour = await photo(styled.token, id(0));
+  check('album có màu trả ảnh đã dựng, không phải bản gốc',
+    original.status === 200 && colour.status === 200 && !!jpegSize(colour.bytes) && !colour.bytes.equals(original.bytes),
+    `HTTP ${original.status}, ${colour.status}`);
+  await sync.putEdit(id(0), photoLookPatch({ ...NEUTRAL, presetId: '', exposure: -1.5 }));
+  const darker = await photo(styled.token, id(0));
+  check('sửa màu sau khi gửi link: khách thấy bản mới', darker.status === 200 && !darker.bytes.equals(colour.bytes));
+  const styledRow = (await api.listShares(session.ID)).find(x => x.id === styled.id);
+  check('danh sách link nói rõ có màu và chữ đóng dấu', styledRow?.graded === true && styledRow.watermark === '© Studio Thử');
+  await expectError('chữ đóng dấu quá dài bị từ chối',
+    () => api.createShare(session.ID, { watermark: 'x'.repeat(61) }), 'invalid_input');
+
   await api.revokeShare(share.id);
   check('thu hồi xong khách không vào được', !(await fetch(base)).ok);
-  check('link đã thu hồi hiện đúng trạng thái', !!(await api.listShares(session.ID))[0]?.revokedAt);
+  check('link đã thu hồi hiện đúng trạng thái', !!(await api.listShares(session.ID)).find(x => x.id === share.id)?.revokedAt);
+
+  await c.deleteSession(session.ID);
+  check('xoá buổi chụp thì link của khách cũng chết', (await photo(styled.token, id(0))).status === 404);
+  await expectError('buổi đã xoá không còn đồng bộ được', () => c.changes(session.ID, 0), 'not_found');
+  check('xoá buổi chụp trả lại dung lượng', (await c.storageUsage()).usedBytes < usedBefore, `${usedBefore}`);
 }
 
 async function main() {
@@ -446,6 +472,21 @@ async function main() {
     () => new ApiClient({ baseUrl: BASE }).me(),
     'unauthorized',
   );
+
+  // --- quản lý buổi chụp ---
+  console.log('\nTìm và đổi tên buổi chụp');
+  const wedding = await c.createSession('Cưới Đức & Hạnh', 'Nguyễn Đức');
+  const find = async (query: string) => (await c.listSessions({ query })).sessions.map(x => x.ID);
+  check('tìm không dấu, không phân biệt hoa thường', (await find('CUOI DUC')).join() === wedding.ID);
+  check('mỗi từ khớp một chỗ, thứ tự bất kỳ', (await find('hanh duc nguyen')).join() === wedding.ID);
+  check('tìm theo tên khách', (await find('nguyễn')).includes(wedding.ID));
+  check('ký tự đặc biệt là chữ thường, không phải mẫu tìm', (await find('%')).length === 0);
+  const renamed = await c.renameSession(wedding.ID, 'Cưới Đức Hạnh', '');
+  check('đổi tên và xoá tên khách', renamed.Name === 'Cưới Đức Hạnh' && renamed.ClientName === '');
+  await expectError('không đổi tên buổi của người khác', () => attacker.renameSession(wedding.ID, 'x', ''), 'not_found');
+  await expectError('không xoá buổi của người khác', () => attacker.deleteSession(wedding.ID), 'not_found');
+  await c.deleteSession(wedding.ID);
+  check('xoá xong không còn trong danh sách', (await find('duc hanh')).length === 0);
 
   // --- lưu trữ ---
   console.log('\nLưu trữ');

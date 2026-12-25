@@ -18,6 +18,8 @@ export interface RenderOptions {
   longEdge?: number;
   /** Chất lượng JPEG 1..100. */
   quality?: number;
+  /** Dòng chữ đóng lên góc ảnh. */
+  watermark?: string;
 }
 
 export interface SessionExportOptions extends RenderOptions {
@@ -74,6 +76,10 @@ export interface CreateShareOptions {
   minRating?: number;
   flaggedOnly?: boolean;
   showFilenames?: boolean;
+  /** Album hiện màu đã chỉnh. Máy chủ mặc định là KHÔNG. */
+  graded?: boolean;
+  /** Dòng chữ đóng lên góc mọi ảnh trong album. */
+  watermark?: string;
 }
 
 export interface CreatedShare {
@@ -96,6 +102,8 @@ export interface ShareSummary {
   photoCount?: number;
   favouriteCount?: number;
   commentCount?: number;
+  graded?: boolean;
+  watermark?: string;
 }
 
 export interface ShareComment {

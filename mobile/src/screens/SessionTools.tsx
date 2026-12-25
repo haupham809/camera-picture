@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { FeaturesApi, SessionExportOptions, ShareSummary } from '../features/api';
+import type { CreateShareOptions, FeaturesApi, SessionExportOptions, ShareSummary } from '../features/api';
 import type { CullAction } from '../features/cull/selection';
 import { SuggestionPanel } from '../features/cull/SuggestionPanel';
 import { ExportPanel } from '../features/export/ExportPanel';
@@ -21,7 +21,7 @@ import type { ShotView } from './types';
  * bảng (chỉ nhận props) với kho trạng thái; theo dõi ở đây chứ không ở App để mỗi
  * lượt hỏi tiến độ không vẽ lại cả app.
  */
-function Frame({
+export function Frame({
   title,
   onBack,
   footer,
@@ -92,12 +92,18 @@ export function ShareScreen({
   onBack,
   api,
   sessionId,
+  onServer,
   copyText,
+  onBeforeCreate,
   onFlagPicks,
   footer,
 }: Common & {
   api: FeaturesApi;
   sessionId: string;
+  /** Ảnh có file trên kho của máy chủ. Album không đọc được nơi nào khác. */
+  onServer: ReadonlySet<string>;
+  /** Lưu cho xong chỉnh sửa trước khi có link. Ném lỗi thì không tạo link nào. */
+  onBeforeCreate: (opts: CreateShareOptions) => Promise<void>;
   copyText?: (text: string) => Promise<void>;
   onFlagPicks: (ids: string[]) => void;
   footer?: ReactNode;
@@ -125,10 +131,15 @@ export function ShareScreen({
     <Frame title={title} onBack={onBack} footer={footer}>
       <SharePanel
         shares={shares ?? []}
+        visibleFor={f => {
+          const matching = shots.filter(x => matchesExport(x, f));
+          return { matching: matching.length, visible: matching.filter(x => onServer.has(x.id)).length };
+        }}
         loading={shares === null}
         error={error}
         defaultTitle={title}
         onCreate={async opts => {
+          await onBeforeCreate(opts);
           const made = await api.createShare(sessionId, opts);
           await reload();
           return made;

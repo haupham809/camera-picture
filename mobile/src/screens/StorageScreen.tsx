@@ -155,6 +155,8 @@ export function StorageScreen({
           const active = opt.provider === selected;
           return (
             <Pressable
+              role="radio"
+              aria-checked={active}
               key={opt.provider}
               disabled={busy}
               onPress={() => {

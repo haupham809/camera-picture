@@ -24,7 +24,7 @@ import { afterCull, nextId, position, previousId } from '@app/features/cull/navi
 import * as S from '@app/features/cull/selection';
 import { flagLabels, rejectable } from '@app/features/cull/suggestions';
 import { isTransient, pollJobs, summarize } from '@app/features/export/jobs';
-import { expiryText, passwordProblem, rankPicks, shareState } from '@app/features/share/status';
+import { coverageProblem, expiryText, passwordProblem, rankPicks, shareState } from '@app/features/share/status';
 
 let passed = 0;
 let failed = 0;
@@ -322,6 +322,10 @@ console.log('\nChia sẻ');
   eq('đúng giờ hết hạn là hết hạn', [shareState(at(0), now), expiryText(at(0), now)], ['expired', 'Đã hết hạn']);
   eq('thu hồi thắng còn hạn', shareState({ ...at(50), revokedAt: '2026-08-22T00:00:00Z' }, now), 'revoked');
   check('mật khẩu ngắn bị chặn, bỏ trống thì không', passwordProblem('1234567') !== null && passwordProblem('') === null && passwordProblem('đủtámkýtự') === null);
+  check('album trống hoặc thiếu ảnh thì báo trước',
+    !!coverageProblem({ visible: 0, matching: 5 })?.includes('trống') && !!coverageProblem({ visible: 2, matching: 5 })?.includes('2/5'));
+  check('đủ ảnh hoặc chưa có ảnh nào khớp thì im lặng',
+    coverageProblem({ visible: 5, matching: 5 }) === null && coverageProblem({ visible: 0, matching: 0 }) === null && coverageProblem(undefined) === null);
   eq('xếp ảnh khách thích', rankPicks([{ imageId: 'a', count: 1 }, { imageId: 'b', count: 3 }, { imageId: 'c', count: 0 }]).map(p => p.imageId), ['b', 'a']);
 }
 
@@ -350,6 +354,9 @@ console.log('\nLời gọi API');
   reply = {};
   await api.createShare('s', { title: 'T', password: '' });
   eq('mật khẩu rỗng không được gửi', last(), ['POST', '/v1/sessions/s/shares', { title: 'T' }]);
+
+  await api.createShare('s', { graded: false, watermark: '© Hậu' });
+  eq('tắt màu phải được gửi đi, không rơi mất', last()![2], { graded: false, watermark: '© Hậu' });
 
   reply = { shares: null };
   eq('danh sách link null', await api.listShares('s'), []);

@@ -4,7 +4,7 @@ import { Button, Card, Field, Notice, Pill } from '../../ui/components';
 import { colors, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
 import type { SessionExportOptions } from '../api';
-import { ChipGroup, ErrorText, PanelHeader, ToggleRow } from '../widgets';
+import { ChipGroup, ErrorText, PanelHeader, ToggleRow, WatermarkField } from '../widgets';
 import { summarize, type PollOutcome, type TrackedJob } from './jobs';
 
 /** 0 đứng thay cho "giữ nguyên", vì ChipGroup cần một giá trị thật. */
@@ -71,12 +71,14 @@ export function ExportPanel({
   const [quality, setQuality] = useState<number>(90);
   const [minRating, setMinRating] = useState<number>(0);
   const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [watermark, setWatermark] = useState('');
 
   const start = useAction();
   const submit = async () =>
     onStart({
       longEdge: longEdge || undefined,
       quality,
+      watermark: watermark.trim() || undefined,
       ...(scope === 'session'
         ? { minRating: minRating || undefined, flaggedOnly: flaggedOnly || undefined }
         : {}),
@@ -106,6 +108,7 @@ export function ExportPanel({
         <Field label="Chất lượng JPEG">
           <ChipGroup label="Chất lượng JPEG" options={QUALITY} value={quality} onChange={setQuality} />
         </Field>
+        <WatermarkField value={watermark} onChange={setWatermark} />
         <Notice tone="info">
           Ảnh được xuất từ bản JPEG đã tải lên máy chủ. File RAW chưa xử lý được ở đây, nên ảnh chỉ có RAW
           sẽ không xuất được.
