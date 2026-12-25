@@ -13,6 +13,7 @@ import (
 	"math"
 
 	"github.com/hauph/camera/backend/internal/imaging/adjust"
+	"github.com/hauph/camera/backend/internal/imaging/geometry"
 	"github.com/hauph/camera/backend/internal/imaging/lut"
 	"github.com/hauph/camera/backend/internal/imaging/watermark"
 )
@@ -40,9 +41,13 @@ type RenderOptions struct {
 	Quality  int
 	// Watermark phải đã qua watermark.Clean. Rỗng là không đóng dấu.
 	Watermark string
+	// WatermarkLogo là logo studio đóng lên ảnh album; nil là không đóng.
+	WatermarkLogo *Logo
 	// Orientation dùng khi JPEG nguồn không tự ghi hướng: JPEG nhúng trong RAW thường
 	// để thẻ đó ở file RAW. 0 là không biết.
 	Orientation int
+	// Crop là vùng cắt và góc xoay thẳng. Zero value (W=H=0) được coi như không cắt.
+	Crop geometry.Crop
 }
 
 // Rendered là file JPEG kết quả.
@@ -85,28 +90,49 @@ func Render(ctx context.Context, src []byte, opt RenderOptions, lim Limits) (Ren
 
 	// Kích thước trước khi xoay. Cạnh dài không đổi khi xoay nên tính ở đây được.
 	b := img.Bounds()
-	w, h := fitLongEdge(b.Dx(), b.Dy(), opt.LongEdge)
-	place := newPlacer(cmp.Or(meta.orientation, opt.Orientation), w, h)
-	// RGBA chứ không phải NRGBA: jpeg.Encode chỉ có đường nhanh cho RGBA, và ảnh
-	// đục hoàn toàn nên hai dạng giống hệt nhau.
-	dst := image.NewRGBA(image.Rect(0, 0, place.w, place.h))
-
+	orientation := cmp.Or(meta.orientation, opt.Orientation)
 	grade := newGrader(opt)
-	row := make([]uint16, w*3)
-	rs := newResampler(img, w, h)
-	for y := 0; y < h; y++ {
-		if err := ctx.Err(); err != nil {
-			return Rendered{}, err
+	var dst *image.RGBA
+	if opt.Crop.IsNeutral() {
+		w, h := geometry.FitLongEdge(b.Dx(), b.Dy(), opt.LongEdge)
+		place := newPlacer(orientation, w, h)
+		// RGBA chứ không phải NRGBA: jpeg.Encode chỉ có đường nhanh cho RGBA, và ảnh
+		// đục hoàn toàn nên hai dạng giống hệt nhau.
+		dst = image.NewRGBA(image.Rect(0, 0, place.w, place.h))
+		row := make([]uint16, w*3)
+		rs := newResampler(img, w, h)
+		for y := 0; y < h; y++ {
+			if err := ctx.Err(); err != nil {
+				return Rendered{}, err
+			}
+			rs.row(y, row)
+			for x := 0; x < w; x++ {
+				r, g, bl := grade.at(row[x*3], row[x*3+1], row[x*3+2])
+				o := place.offset(x, y, dst.Stride)
+				dst.Pix[o], dst.Pix[o+1], dst.Pix[o+2], dst.Pix[o+3] = r, g, bl, 255
+			}
 		}
-		rs.row(y, row)
-		for x := 0; x < w; x++ {
-			r, g, bl := grade.at(row[x*3], row[x*3+1], row[x*3+2])
-			o := place.offset(x, y, dst.Stride)
-			dst.Pix[o], dst.Pix[o+1], dst.Pix[o+2], dst.Pix[o+3] = r, g, bl, 255
+	} else {
+		view := geometry.NewView(b.Dx(), b.Dy(), orientation, opt.LongEdge, opt.Crop)
+		dst = image.NewRGBA(image.Rect(0, 0, view.OutW, view.OutH))
+		if err := renderCropped(ctx, img, view, grade, dst); err != nil {
+			return Rendered{}, err
 		}
 	}
 
 	// Sau khi xoay: dấu phải nằm ở góc người xem thấy, không phải góc của cảm biến.
+	// Logo vẽ trước, chữ vẽ sau nên khi người dùng chọn góc phải dưới cho cả hai thì
+	// chữ nằm trên logo. Giải mã logo mỗi lần dựng chứ không giữ cache: một logo
+	// 2048 px đã giải mã là 16 MB, còn giải mã lại chỉ vài ms so với cả ảnh.
+	if opt.WatermarkLogo != nil {
+		logo, err := png.Decode(bytes.NewReader(opt.WatermarkLogo.PNG))
+		if err != nil {
+			return Rendered{}, Permanent("logo đóng dấu bị hỏng", err)
+		}
+		if err := watermark.DrawLogo(dst, logo, opt.WatermarkLogo.Position, opt.WatermarkLogo.Scale, opt.WatermarkLogo.Opacity); err != nil {
+			return Rendered{}, Permanent("không vẽ được logo đóng dấu", err)
+		}
+	}
 	if err := watermark.Draw(dst, opt.Watermark); err != nil {
 		return Rendered{}, err
 	}
@@ -123,18 +149,7 @@ func Render(ctx context.Context, src []byte, opt RenderOptions, lim Limits) (Ren
 		withICC = append(withICC, meta.icc...)
 		out = append(withICC, out[2:]...)
 	}
-	return Rendered{Data: out, Width: place.w, Height: place.h}, nil
-}
-
-// fitLongEdge không bao giờ phóng to: nội suy thêm pixel chỉ làm file nặng hơn.
-func fitLongEdge(w, h, longEdge int) (int, int) {
-	long := max(w, h)
-	if longEdge <= 0 || longEdge >= long {
-		return w, h
-	}
-	scale := float64(longEdge) / float64(long)
-	fit := func(v int) int { return max(1, int(math.Round(float64(v)*scale))) }
-	return fit(w), fit(h)
+	return Rendered{Data: out, Width: dst.Rect.Dx(), Height: dst.Rect.Dy()}, nil
 }
 
 // placer ánh xạ toạ độ ảnh gốc sang ảnh đã xoay đúng chiều theo EXIF.

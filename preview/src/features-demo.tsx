@@ -8,7 +8,10 @@ import { demoPresets, demoShots } from '@app/demo/fixtures';
 import { AdjustPanel } from '@app/features/adjust/AdjustPanel';
 import { copyLook, planPaste, type Look } from '@app/features/adjust/clipboard';
 import * as history from '@app/features/adjust/history';
-import { createFeaturesApi, type CullingReport, type FeatureRequest } from '@app/features/api';
+import {
+  createFeaturesApi, type CullingReport, type CreateShareOptions, type FeatureRequest, type ShareSummary,
+  type WatermarkLogoInfo,
+} from '@app/features/api';
 import { CompareView } from '@app/features/compare/CompareView';
 import { FilterBar } from '@app/features/cull/FilterBar';
 import { applyFilter, countByShow, DEFAULT_FILTER } from '@app/features/cull/filter';
@@ -49,15 +52,64 @@ const REPORT: CullingReport = {
   ],
 };
 
+/** Logo mẫu (PNG trong suốt, 160×80) chỉ để xem trước giao diện. */
+const DEMO_LOGO_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAKAAAABQCAYAAACeXX40AAACmUlEQVR4nOzdMXLbOhSF4YiTJaTPDlOnSYqkUa0dutce7JE89HAkggQh4J4D8v/KJ1OPGf2+IDQS/f1boR+/f72XHov9uZ4vp5Ljsg4iNpTIiXLxBwgPNSyFOKQeID7UstTSbIDEh9pSTT0FSHxoZa6tYe0HgJoeGxtSDwCtTFtLbkKACPcAmX6INjbHBIQUAUKKACFFgJA6sQGBEhMQUgQIKQKEVLcBvv35pz4FVGC/CSkJ7ef/v03OBfVZBlhzuhGjN6sAWy6rhOjJ5hqw9TUd14yeLAKMioMI/UiXYGUQrZbk3H8TlwSfZBPw1fhefQGZhh6K74wQKRXb3H8nrL5IJuCWZWrrpNtyDLHqhQeY86KXhFf6HESoFRpgbnw1EaE3i7dhRq12huw4fYUFuDZlWkey9vxMQQ2rCYjjsQgwaolkKfYTEmAvy1sv57kn8gkYPZWYgl7kAeLYCBBSBAgpAoRU8wCXdpaqDcHS/5edcKzmATq+2I6/FEfFEgwpAoQUAUKKACElDzB6I8Iu10tIgL3sLHs5zz2x+FbcbSpFvPhO08/lXNS/dPIlGMcWFqD6I/HqrwRgntUEbBWhy3KHZ6EBKr4iqfgqKPKFT8DcCF8NMfc5iE9LsgRvuXXG1hC3HEN8ehZvw6yZC+oWD9d2/ZNtQtS3V2P6eZBOwDGCyElGeF5sblIeESHx+bF5H1B9bxho2EzAKf5OyHFYBjjFX0raN/sAU6I+QYO2ug0Q+2CzCcExESCkhuv5clKfBI7p1h4TEFIECCkChBQBQuoeIBsRRBubYwJC6itApiCiTFsbUg8ALTw29rQEEyFamWtr9hqQCFFbqqnkJoQIUctSS1mR8ZEtlMgZYsVTjigxVbpifgQAAP//vNT9RQaOiC4AAAAASUVORK5CYII=';
+
 /** Máy chủ giả đứng sau đúng lớp API thật, để đường dẫn và kiểu dữ liệu được chạy qua. */
 function fakeServer(): FeatureRequest {
   const polls = new Map<string, number>();
-  const shares = [
+  let nextShare = 1;
+  let logo: WatermarkLogoInfo | null = {
+    width: 160, height: 80, byteSize: Math.floor((DEMO_LOGO_PNG.length * 3) / 4),
+    sha256: 'demo-logo', updatedAt: new Date().toISOString(), pngBase64: DEMO_LOGO_PNG,
+  };
+  const shares: ShareSummary[] = [
     { id: 'old', title: 'Bản nháp tuần trước', expiresAt: new Date(Date.now() - 864e5).toISOString() },
-    { id: 'live', title: 'Minh & Lan — chọn ảnh album', hasPassword: true, photoCount: 48, favouriteCount: 4, commentCount: 1, expiresAt: new Date(Date.now() + 5.5 * 864e5).toISOString() },
+    {
+      id: 'live', title: 'Minh & Lan — chọn ảnh album', hasPassword: true, photoCount: 48, favouriteCount: 4,
+      commentCount: 1, hasLogo: true,
+      watermarkLogo: { position: 'bottom-left', scale: 0.22, opacity: 0.85, sha256: 'demo-logo' },
+      expiresAt: new Date(Date.now() + 5.5 * 864e5).toISOString(),
+    },
   ];
-  const handle = async (method: string, path: string): Promise<unknown> => {
+  const notFound = () => {
+    throw Object.assign(new Error('không tìm thấy'), { name: 'ApiError', code: 'not_found', status: 404 });
+  };
+  const handle = async (method: string, path: string, body?: unknown): Promise<unknown> => {
     await wait(120);
+    if (path === '/v1/me/watermark-logo') {
+      if (method === 'GET') {
+        if (!logo) notFound();
+        return logo;
+      }
+      if (method === 'PUT') {
+        const pngBase64 = String((body as { pngBase64?: string } | undefined)?.pngBase64 ?? '');
+        // Đọc IHDR của PNG để số liệu xem trước khớp ảnh thật người dùng chọn.
+        let width = 0;
+        let height = 0;
+        try {
+          const raw = atob(pngBase64);
+          const dv = new DataView(Uint8Array.from(raw, c => c.charCodeAt(0)).buffer);
+          if (raw.length >= 24) {
+            width = dv.getUint32(16);
+            height = dv.getUint32(20);
+          }
+        } catch {
+          // base64 hỏng: máy chủ giả vẫn trả lỗi rỗng để UI hiện như ảnh không đọc được.
+        }
+        if (!width || !height) throw Object.assign(new Error('logo phải là ảnh PNG hợp lệ'), { name: 'ApiError', code: 'invalid_input', status: 400 });
+        logo = {
+          width, height, byteSize: Math.floor((pngBase64.length * 3) / 4),
+          sha256: `demo-${pngBase64.length}`, updatedAt: new Date().toISOString(), pngBase64,
+        };
+        return logo;
+      }
+      if (method === 'DELETE') {
+        logo = null;
+        return undefined;
+      }
+    }
     if (path.endsWith('/export')) return { jobIds: SHOTS.slice(0, 6).map((_, i) => `job-${i}`), count: 6, skipped: 5 };
     if (path.startsWith('/v1/jobs/')) {
       const id = path.slice('/v1/jobs/'.length);
@@ -78,7 +130,15 @@ function fakeServer(): FeatureRequest {
       return undefined;
     }
     if (method === 'POST') {
-      const share = { id: `s${shares.length}`, title: 'Link mới', expiresAt: new Date(Date.now() + 7.01 * 864e5).toISOString() };
+      const o = (body ?? {}) as CreateShareOptions;
+      const share: ShareSummary = {
+        id: `s${nextShare++}`, title: o.title || 'Link mới',
+        expiresAt: new Date(Date.now() + (o.expiresInDays ?? 7) * 864e5 + 1e3).toISOString(),
+        hasPassword: !!o.password, graded: o.graded, watermark: o.watermark, allowDownload: o.allowDownload,
+        photoCount: 12, favouriteCount: 0, commentCount: 0,
+        hasLogo: !!o.watermarkLogo,
+        watermarkLogo: o.watermarkLogo ? { ...o.watermarkLogo, sha256: logo?.sha256 ?? 'demo' } : undefined,
+      };
       shares.unshift(share);
       return { ...share, token: 'x', url: 'https://example.test/g/9mPq2vT7xK4cN8sW1zR5' };
     }
@@ -303,8 +363,18 @@ type Api = ReturnType<typeof createFeaturesApi>;
 
 function ShareDemo({ api }: { api: Api }) {
   const [shares, setShares] = useState<Awaited<ReturnType<Api['listShares']>>>([]);
+  const [logo, setLogo] = useState<WatermarkLogoInfo | null>(null);
+  const [logoLoaded, setLogoLoaded] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
   const reload = async () => setShares(await api.listShares('s1'));
-  useEffect(() => { void reload(); }, []);
+  useEffect(() => {
+    void reload();
+    api
+      .getWatermarkLogo()
+      .then(setLogo)
+      .catch(() => setLogoError('Không tải được logo.'))
+      .finally(() => setLogoLoaded(true));
+  }, [api]);
   return (
     <SharePanel
       shares={shares}
@@ -315,6 +385,18 @@ function ShareDemo({ api }: { api: Api }) {
       onLoadFeedback={api.getFeedback}
       shotOf={shotOf}
       onFlagPicks={() => {}}
+      logo={logo}
+      logoLoading={!logoLoaded}
+      logoError={logoError}
+      onUploadLogo={async pngBase64 => {
+        const info = await api.putWatermarkLogo(pngBase64);
+        setLogo(info);
+        return info;
+      }}
+      onRemoveLogo={async () => {
+        await api.deleteWatermarkLogo();
+        setLogo(null);
+      }}
     />
   );
 }

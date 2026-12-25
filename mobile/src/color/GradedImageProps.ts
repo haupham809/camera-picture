@@ -1,5 +1,6 @@
 import type { StyleProp, ViewStyle } from 'react-native';
 import type { Adjustments } from './adjust';
+import type { Crop } from './crop';
 
 /** Một preset màu, ở dạng mà cả hai nền tảng đều dùng được. */
 export interface PresetVisual {
@@ -35,6 +36,16 @@ export interface GradedImageProps {
   /** Phơi sáng, tương phản... áp TRƯỚC preset, kể cả khi không có preset nào.
    *  `amount` bên trong bị bỏ qua: cường độ LUT là prop `amount` ở trên. */
   adjustments?: Adjustments | null;
+  /** Cắt và xoay thẳng. Vắng mặt hoặc trung tính là hiện ảnh đầy đủ như cũ;
+   *  có thì hiện đúng vùng đã cắt (giữ tỉ lệ khung cắt) — cùng hình học với bản
+   *  xuất của server (xem color/crop.ts). */
+  crop?: Crop | null;
+  /** Chế độ đang kéo khung cắt: vẫn vẽ cả ảnh đầy đủ cover vào hộp, nhưng nội
+   *  dung xoay và tự phóng to ngay dưới khung cắt để thấy trước kết quả. */
+  cropFrame?: boolean;
+  /** Kích thước ảnh đã xoay đúng chiều (pixel), báo một lần khi ảnh nạp xong.
+   *  Khung cắt trên màn hình cần nó để đặt tay nắm đúng chỗ. */
+  onImageSize?: (width: number, height: number) => void;
   width: number;
   height: number;
   style?: StyleProp<ViewStyle>;

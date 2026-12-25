@@ -119,12 +119,20 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	if !decodeAuth(w, r, &req) {
 		return
 	}
-	token, user, err := s.auth.SignInWithPassword(r.Context(), req.Email, req.Password, s.clientIP(r))
+	res, err := s.auth.SignIn(r.Context(), req.Email, req.Password, s.clientIP(r))
 	if err != nil {
 		s.failAuth(w, err)
 		return
 	}
-	respond(w, http.StatusOK, authResponse{Token: token, User: toPayload(user)})
+	// Tài khoản bật TOTP: KHÔNG có token, chỉ có phiếu để đổi tiếp ở /signin/totp.
+	// Chỉ tài khoản đã đúng mật khẩu mới thấy phản hồi này.
+	if res.MFA != nil {
+		respond(w, http.StatusOK, mfaChallengeResponse{
+			MFARequired: true, Ticket: res.MFA.Ticket, Methods: res.MFA.Methods,
+		})
+		return
+	}
+	respond(w, http.StatusOK, authResponse{Token: res.Token, User: toPayload(res.User)})
 }
 
 func (s *Server) signInOIDC(w http.ResponseWriter, r *http.Request) {
@@ -270,6 +278,21 @@ func (s *Server) failAuth(w http.ResponseWriter, err error) {
 		errors.Is(err, auth.ErrTokenExpired),
 		errors.Is(err, auth.ErrNonceMismatch):
 		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "token không hợp lệ")
+	case errors.Is(err, auth.ErrTOTPNotConfigured):
+		s.notConfigured(w, "xác thực hai lớp")
+	case errors.Is(err, auth.ErrTOTPInvalidCode), errors.Is(err, auth.ErrChallengeInvalid):
+		// Cùng một câu cho mã sai, mã đã dùng, phiếu lạ hay phiếu hết hạn: phân
+		// biệt chúng cho kẻ tấn công biết phiếu nào từng hợp lệ.
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized,
+			"mã xác thực không đúng hoặc phiên đăng nhập đã hết hạn")
+	case errors.Is(err, auth.ErrWrongPassword):
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "mật khẩu hiện tại không đúng")
+	case errors.Is(err, auth.ErrTOTPEnabled):
+		fail(w, http.StatusConflict, protocol.ErrCodeConflict, "xác thực hai lớp đã được bật")
+	case errors.Is(err, auth.ErrTOTPNotEnabled):
+		fail(w, http.StatusConflict, protocol.ErrCodeConflict, "xác thực hai lớp chưa được bật")
+	case errors.Is(err, auth.ErrTOTPInput):
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
 	default:
 		s.log.Error("lỗi xác thực", "err", err)
 		fail(w, http.StatusInternalServerError, protocol.ErrCodeInternal, "lỗi máy chủ")

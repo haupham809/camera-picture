@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { CreateShareOptions, FeaturesApi, SessionExportOptions, ShareSummary } from '../features/api';
+import type {
+  CreateShareOptions, FeaturesApi, SessionExportOptions, ShareSummary, WatermarkLogoInfo,
+} from '../features/api';
 import type { CullAction } from '../features/cull/selection';
 import { SuggestionPanel } from '../features/cull/SuggestionPanel';
 import { ExportPanel, type DeviceActions, type SidecarActions } from '../features/export/ExportPanel';
@@ -110,6 +112,9 @@ export function ShareScreen({
 }) {
   const [shares, setShares] = useState<ShareSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [logo, setLogo] = useState<WatermarkLogoInfo | null>(null);
+  const [logoLoaded, setLogoLoaded] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
 
   // Lỗi tải lại KHÔNG được ném ra khỏi đây: link đã tạo xong rồi, báo "tạo link
   // hỏng" sẽ khiến người dùng tạo thêm một link nữa.
@@ -125,6 +130,27 @@ export function ShareScreen({
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, sessionId]);
+
+  // Lỗi tải logo không chặn việc tạo link không logo; chỉ ẩn phần logo và nói lý do.
+  useEffect(() => {
+    let alive = true;
+    setLogoLoaded(false);
+    setLogoError(null);
+    api
+      .getWatermarkLogo()
+      .then(l => {
+        if (alive) setLogo(l);
+      })
+      .catch(e => {
+        if (alive) setLogoError(errorText(e));
+      })
+      .finally(() => {
+        if (alive) setLogoLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api]);
 
   const byId = new Map(shots.map(x => [x.id, x]));
   return (
@@ -152,6 +178,18 @@ export function ShareScreen({
         onLoadFeedback={api.getFeedback}
         shotOf={id => byId.get(id)}
         onFlagPicks={onFlagPicks}
+        logo={logo}
+        logoLoading={!logoLoaded}
+        logoError={logoError}
+        onUploadLogo={async pngBase64 => {
+          const info = await api.putWatermarkLogo(pngBase64);
+          setLogo(info);
+          return info;
+        }}
+        onRemoveLogo={async () => {
+          await api.deleteWatermarkLogo();
+          setLogo(null);
+        }}
       />
     </Frame>
   );

@@ -6,7 +6,9 @@ import type { Observable } from './observable';
 import { createFeaturesApi } from '../features/api';
 import { BatchEditor } from './batchEditor';
 import { CullingWatcher } from './cullingReport';
+import { DeliveryProfileStore, IDLE_DELIVERY_PROFILE } from './deliveryProfile';
 import { EventFeed, pollDelayMs, type FeedState } from './eventFeed';
+import { EditHistoryStore, IDLE_EDIT_HISTORY } from './editHistory';
 import { ExportTracker } from './exportTracker';
 import { probeFeatures, type FeaturesOff } from './features';
 import { ORIGINAL_PRESET, PresetStore, type PresetsState } from './presets';
@@ -203,6 +205,29 @@ export function useSessionSync(client: ApiClient | null, sessionId: string | nul
   return { ...state, sync, putEdit, session, feed: feedState.status };
 }
 
+/**
+ * Lịch sử chỉnh sửa của ảnh đang mở. Tạo mới theo ảnh; tải ngay lần đầu để biết
+ * máy chủ có endpoint này không (404/501 thì ẩn nút Lịch sử).
+ */
+export function useEditHistory(
+  client: ApiClient | null,
+  imageId: string | null,
+  sync: SessionSync | null,
+) {
+  const store = useMemo(
+    () => (client && imageId && sync ? new EditHistoryStore(client, sync, imageId) : null),
+    [client, imageId, sync],
+  );
+  const state = useObservable(store, IDLE_EDIT_HISTORY);
+  useEffect(() => {
+    if (store) void store.load();
+  }, [store]);
+  const reload = useCallback(() => void store?.load(), [store]);
+  const restore = useCallback((entryId: string) => void store?.restore(entryId), [store]);
+  const dismissRestoreError = useCallback(() => store?.dismissRestoreError(), [store]);
+  return { ...state, reload, restore, dismissRestoreError };
+}
+
 const IDLE_LIST: SessionListState = {
   sessions: [],
   loading: false,
@@ -233,6 +258,20 @@ export function useSessions(client: ApiClient | null, visible: boolean) {
     ),
     remove: useCallback(async (id: string) => list?.remove(id), [list]),
   };
+}
+
+/**
+ * Hồ sơ giao ảnh được nhúng vào bản xuất. Tải một lần khi đăng nhập, giữ trong
+ * state: app và màn hình Cài đặt dùng chung một bản, lưu xong là bản xuất kế tiếp
+ * thấy ngay hồ sơ mới.
+ */
+export function useDeliveryProfile(client: ApiClient | null) {
+  const store = useMemo(() => (client ? new DeliveryProfileStore(client) : null), [client]);
+  const state = useObservable(store, IDLE_DELIVERY_PROFILE);
+  useEffect(() => {
+    void store?.reload();
+  }, [store]);
+  return { ...state, store };
 }
 
 const IDLE_PRESETS: PresetsState = {

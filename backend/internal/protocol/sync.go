@@ -170,6 +170,29 @@ type EditRecord struct {
 	UpdatedByDevice string `json:"updatedByDevice,omitempty"`
 }
 
+// EditHistoryEntry là một trạng thái chỉnh sửa ĐÃ TỪNG được lưu cho ảnh.
+//
+// Là ảnh chụp của trạng thái tại lúc ghi (revision riêng của lần ghi đó), không phải
+// con trỏ tới bản ghi hiện tại: bản ghi hiện tại đổi tiếp thì lịch sử không đổi theo.
+type EditHistoryEntry struct {
+	ID        string         `json:"id"`
+	ImageID   string         `json:"imageId"`
+	Revision  int64          `json:"revision"`
+	PresetID  string         `json:"presetId,omitempty"`
+	Overrides map[string]any `json:"overrides,omitempty"`
+	Rating    int            `json:"rating"`
+	Flagged   bool           `json:"flagged"`
+	Rejected  bool           `json:"rejected"`
+	// UpdatedByDevice là thiết bị đã ghi ra trạng thái này, để biết máy nào đã sửa.
+	UpdatedByDevice string    `json:"updatedByDevice,omitempty"`
+	RecordedAt      time.Time `json:"recordedAt"`
+}
+
+// EditHistoryResponse trả các phiên bản của ảnh, mới nhất trước.
+type EditHistoryResponse struct {
+	Entries []EditHistoryEntry `json:"entries"`
+}
+
 // PutEditRequest ghi chỉnh sửa cho một ảnh.
 type PutEditRequest struct {
 	PresetID  string         `json:"presetId,omitempty"`

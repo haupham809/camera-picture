@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClient, memoryTokenStore, toApiError, type LookRecord, type TokenStore } from './api/client';
-import type { OidcAdapter, PurchaseAdapter, User } from './account/types';
+import { isMfaChallenge, type OidcAdapter, type PurchaseAdapter, type User } from './account/types';
 import { createCaptureSource, type CaptureSource } from './capture';
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
@@ -22,6 +22,7 @@ import { TetherScreen } from './screens/TetherScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
 import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
+import type { TotpActions } from './screens/TotpSection';
 import { ClientReviewScreen } from './screens/ClientReviewScreen';
 import { providerState } from './state/authOptions';
 import { parseDriveCallback } from './state/driveLink';
@@ -39,6 +40,8 @@ import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import { buyStorage, restorePurchases } from './state/purchases';
 import {
   useAuthProviders,
+  useDeliveryProfile,
+  useEditHistory,
   useObservable,
   usePresets,
   useSessions,
@@ -195,12 +198,35 @@ function Shell({
   const active = user ? client : null;
   const sessionId = sessionIdOf(route);
 
+  const totpActions = useMemo<TotpActions | null>(
+    () =>
+      active
+        ? {
+            status: async () => {
+              try {
+                return await active.totpStatus();
+              } catch (e) {
+                // Máy chủ chưa có khoá mã hoá: ẩn phần xác thực hai lớp thay vì báo lỗi.
+                if (toApiError(e).isNotConfigured) return null;
+                throw e;
+              }
+            },
+            setup: password => active.totpSetup(password),
+            confirm: async code => (await active.totpConfirm(code)).backupCodes,
+            disable: req => active.totpDisable(req),
+            regenerate: async code => (await active.totpRegenerateBackupCodes(code)).backupCodes,
+          }
+        : null,
+    [active],
+  );
+
   const providers = useAuthProviders(
     route.name === 'signin' || route.name === 'storage' ? client : null,
   );
   const sessions = useSessions(active, route.name === 'sessions');
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
   const presets = usePresets(active);
+  const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId);
   const tools = useSessionTools(active, sync.session);
   const batch = useObservable(tools.batch, IDLE_BATCH);
@@ -210,8 +236,15 @@ function Shell({
   );
   useEffect(() => () => previewUrls?.dispose(), [previewUrls]);
   const deviceExporter = useMemo(
-    () => (active && previewUrls ? createDeviceExporter(active, previewUrls) : null),
-    [active, previewUrls],
+    () =>
+      active && previewUrls
+        ? createDeviceExporter(
+            active,
+            previewUrls,
+            () => delivery.store?.getSnapshot().profile ?? null,
+          )
+        : null,
+    [active, previewUrls, delivery.store],
   );
 
   const uploaded = useMemo(
@@ -366,6 +399,11 @@ function Shell({
 
   const imageId = 'imageId' in route ? route.imageId : null;
   const shot = imageId ? shots.find(x => x.id === imageId) : undefined;
+  const editHistory = useEditHistory(
+    active,
+    route.name === 'photo' ? imageId ?? null : null,
+    sync.session,
+  );
 
   // Chỉ kết luận "đã xoá" khi danh sách đã về; trước đó mọi preset đều trông như mất.
   const missing = (id: string) => presets.loaded && !presets.presets.some(p => p.id === id);
@@ -373,6 +411,7 @@ function Shell({
     ...DEFAULT_LOOK,
     ...x.adjustments,
     presetId: x.presetId ?? ORIGINAL_PRESET_ID,
+    crop: x.crop ?? DEFAULT_LOOK.crop,
   });
   const look = shot ? lookOf(shot) : DEFAULT_LOOK;
   const saveLook = (id: string, next: PhotoLook) => void sync.putEdit(id, photoLookPatch(next));
@@ -430,7 +469,7 @@ function Shell({
 
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
   const renderOf = (x: ShotView): DeviceRender => {
-    const { presetId, amount, ...rest } = lookOf(x);
+    const { presetId, amount, crop, ...rest } = lookOf(x);
     return {
       imageId: x.id,
       filename: x.filename,
@@ -439,6 +478,7 @@ function Shell({
       preset: presets.presets.find(p => p.id === presetId),
       amount,
       adjustments: { ...rest, amount },
+      crop,
     };
   };
 
@@ -489,10 +529,17 @@ function Shell({
             google={google}
             notice={signInNotice}
             onEmail={async (email, password, isSignUp) => {
-              const res = isSignUp
-                ? await client.signUp(email, password)
-                : await client.signIn(email, password);
+              if (isSignUp) {
+                enter((await client.signUp(email, password)).user);
+                return null;
+              }
+              const res = await client.signIn(email, password);
+              if (isMfaChallenge(res)) return { ticket: res.ticket, methods: res.methods };
               enter(res.user);
+              return null;
+            }}
+            onMfa={async (ticket, factor) => {
+              enter((await client.signInWithTOTP(ticket, factor)).user);
             }}
             onOidc={async provider => {
               const credential = await oidc?.signIn(provider);
@@ -632,6 +679,17 @@ function Shell({
             onSavePreset={presets.store ? (name, a) => presets.store!.createFrom(name, a) : undefined}
             onBack={back}
             onClientMode={() => setRoute({ ...route, name: 'client' })}
+            history={{
+              available: editHistory.available,
+              entries: editHistory.entries,
+              loading: editHistory.loading,
+              error: editHistory.error ? errorText(editHistory.error) : null,
+              restoringId: editHistory.restoringId,
+              restoreError: editHistory.restoreError ? errorText(editHistory.restoreError) : null,
+              onOpen: editHistory.reload,
+              onRetry: editHistory.reload,
+              onRestore: editHistory.restore,
+            }}
           />
         )}
 
@@ -642,6 +700,7 @@ function Shell({
             presetId={look.presetId}
             amount={look.amount}
             adjustments={look}
+            crop={look.crop}
             onExit={back}
           />
         )}
@@ -775,6 +834,8 @@ function Shell({
               finish: finishDrive,
               status: driveStatus,
             }}
+            totp={totpActions}
+            copyText={copyText}
             account={{
               email: user?.email,
               name: user?.name,
@@ -799,6 +860,17 @@ function Shell({
                 leave();
               },
             }}
+            delivery={
+              delivery.store && delivery.enabled
+                ? {
+                    profile: delivery.profile,
+                    loading: delivery.loading,
+                    error: delivery.error ? errorText(delivery.error) : null,
+                    onRetry: () => void delivery.store?.reload(),
+                    save: p => delivery.store!.save(p),
+                  }
+                : undefined
+            }
             onBack={back}
           />
         )}

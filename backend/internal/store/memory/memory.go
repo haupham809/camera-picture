@@ -38,6 +38,8 @@ type Store struct {
 	// byClient khoá theo (sessionID, clientID) — nền tảng của tính idempotent.
 	byClient map[string]string
 	edits    map[string]*protocol.EditRecord
+	// history giữ các trạng thái chỉnh sửa của từng ảnh, MỚI NHẤT trước.
+	history map[string][]protocol.EditHistoryEntry
 	// gc là hàng đợi object chờ xoá, đối ứng của bảng storage_gc.
 	gc map[gcKey]gcEntry
 
@@ -67,6 +69,7 @@ func New(idGen store.IDGen, clock store.Clock) *Store {
 		images:   map[string]*imageRow{},
 		byClient: map[string]string{},
 		edits:    map[string]*protocol.EditRecord{},
+		history:  map[string][]protocol.EditHistoryEntry{},
 		gc:       map[gcKey]gcEntry{},
 	}
 }
@@ -282,6 +285,7 @@ func (s *Store) DeleteSession(_ context.Context, sessionID string) error {
 		}
 		delete(s.byClient, clientKey(sessionID, row.rec.ClientID))
 		delete(s.edits, id)
+		delete(s.history, id)
 		delete(s.images, id)
 	}
 	delete(s.sessions, sessionID)
@@ -533,8 +537,84 @@ func (s *Store) PutEdit(_ context.Context, imageID string, in protocol.PutEditRe
 		UpdatedAt:       s.now(),
 		UpdatedByDevice: in.DeviceID,
 	}
+	// Trạng thái y hệt bản đang có (retry mù, khôi phục đúng bản hiện tại) không
+	// thành một phiên bản lịch sử mới: lịch sử là các trạng thái khác nhau, còn
+	// việc lệnh đã tới nơi thì thể hiện qua revision mới ở trên.
+	if prev, ok := s.edits[imageID]; !ok || !sameEditState(*prev, rec) {
+		entry := protocol.EditHistoryEntry{
+			ID:              s.newID(),
+			ImageID:         imageID,
+			Revision:        rec.Revision,
+			PresetID:        rec.PresetID,
+			Overrides:       cloneOverrides(rec.Overrides),
+			Rating:          rec.Rating,
+			Flagged:         rec.Flagged,
+			Rejected:        rec.Rejected,
+			UpdatedByDevice: rec.UpdatedByDevice,
+			RecordedAt:      rec.UpdatedAt,
+		}
+		list := append([]protocol.EditHistoryEntry{entry}, s.history[imageID]...)
+		if len(list) > store.EditHistoryKeep {
+			list = list[:store.EditHistoryKeep]
+		}
+		s.history[imageID] = list
+	}
+
 	s.edits[imageID] = &rec
 	return cloneEdit(rec), nil
+}
+
+func sameEditState(a, b protocol.EditRecord) bool {
+	return a.PresetID == b.PresetID && a.Rating == b.Rating &&
+		a.Flagged == b.Flagged && a.Rejected == b.Rejected &&
+		sameOverrides(a.Overrides, b.Overrides)
+}
+
+// sameOverrides so sánh theo JSON chuẩn hoá: số nguyên trong Go và số đọc lại từ jsonb
+// khác kiểu dù cùng giá trị.
+func sameOverrides(a, b map[string]any) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(canonicalJSON(a), canonicalJSON(b))
+}
+
+func cloneHistoryEntry(e protocol.EditHistoryEntry) protocol.EditHistoryEntry {
+	e.Overrides = cloneOverrides(e.Overrides)
+	return e
+}
+
+func (s *Store) EditHistory(_ context.Context, imageID string, limit int) ([]protocol.EditHistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.images[imageID]; !ok {
+		return nil, store.ErrNotFound
+	}
+	list := s.history[imageID]
+	if n := store.ClampEditHistoryLimit(limit); len(list) > n {
+		list = list[:n]
+	}
+	out := make([]protocol.EditHistoryEntry, 0, len(list))
+	for _, e := range list {
+		out = append(out, cloneHistoryEntry(e))
+	}
+	return out, nil
+}
+
+func (s *Store) GetEditHistoryEntry(_ context.Context, imageID, entryID string) (protocol.EditHistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.images[imageID]; !ok {
+		return protocol.EditHistoryEntry{}, store.ErrNotFound
+	}
+	for _, e := range s.history[imageID] {
+		if e.ID == entryID {
+			return cloneHistoryEntry(e), nil
+		}
+	}
+	return protocol.EditHistoryEntry{}, store.ErrNotFound
 }
 
 func (s *Store) ConfirmAsset(_ context.Context, imageID string, in store.AssetCommit) error {

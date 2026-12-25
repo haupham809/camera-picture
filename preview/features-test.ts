@@ -8,7 +8,11 @@
 
 import type { EditRecord } from '@app/api/client';
 import { NEUTRAL } from '@app/color/adjust';
+import { NEUTRAL_CROP, dragCrop } from '@app/color/crop';
+import { DeviceExporter } from '@app/export/deviceExport';
 import { copyLook, planPaste } from '@app/features/adjust/clipboard';
+import { effectiveLook, photoLookPatch, sameLook, type PhotoLook } from '@app/state/look';
+import { LookEditor } from '@app/state/lookEditor';
 import * as H from '@app/features/adjust/history';
 import { createFeaturesApi, type Job } from '@app/features/api';
 import { runBatch } from '@app/features/batch';
@@ -24,7 +28,11 @@ import { afterCull, nextId, position, previousId } from '@app/features/cull/navi
 import * as S from '@app/features/cull/selection';
 import { flagLabels, rejectable } from '@app/features/cull/suggestions';
 import { isTransient, pollJobs, summarize } from '@app/features/export/jobs';
-import { coverageProblem, downloadHint, expiryText, passwordProblem, rankPicks, shareState, shareTraits } from '@app/features/share/status';
+import {
+  coverageProblem, DEFAULT_LOGO, downloadHint, expiryText, LOGO_OPACITIES, LOGO_POSITIONS, LOGO_SIZES,
+  logoCreateOptions, logoDataUrl, logoPlacementHint, logoProblem, passwordProblem, rankPicks, shareHasLogo, shareState,
+  shareTraits,
+} from '@app/features/share/status';
 
 let passed = 0;
 let failed = 0;
@@ -116,6 +124,19 @@ console.log('\nChép và dán look');
     const patch = S.toPatch(q!);
     return [patch.presetId, 'exposure' in patch.overrides!, patch.overrides!.exposure ?? null];
   })(), ['', true, null]);
+}
+
+// Bộ HSL là 24 khoá phẳng nên chép/dán phải mang theo như bảy thanh kia.
+{
+  const source = edit('a', { presetId: '', overrides: { amount: 1, hslGreenHue: -0.5, hslMagentaLum: 0.3 } });
+  const look = copyLook(source);
+  eq('chép cả bộ HSL', [look.adjustments.hslGreenHue, look.adjustments.hslMagentaLum], [-0.5, 0.3]);
+  const [p] = planPaste(look, ['b'], editMap(edit('b', { overrides: { amount: 1 } })));
+  eq('dán ghi giá trị HSL', [p!.after.overrides!.hslGreenHue, p!.after.overrides!.hslMagentaLum], [-0.5, 0.3]);
+  eq('ảnh đã giống hệt kể cả HSL thì bỏ qua',
+    planPaste(look, ['c'], editMap(edit('c', { overrides: { amount: 1, hslGreenHue: -0.5, hslMagentaLum: 0.3 } }))).length, 0);
+  eq('chỉ khác HSL cũng là thay đổi',
+    planPaste(look, ['d'], editMap(edit('d', { overrides: { amount: 1, hslGreenHue: 0 } }))).length, 1);
 }
 
 // --- chọn nhiều và thao tác hàng loạt ---
@@ -330,6 +351,31 @@ console.log('\nChia sẻ');
   check('nói trước ảnh khách tải về có đóng dấu hay không',
     downloadHint(true, ' Hậu ').includes('có chữ đóng dấu') &&
       downloadHint(true, '  ').includes('không có chữ đóng dấu') && !downloadHint(false, '').includes('tải'));
+  check('gợi ý tải ảnh nói có logo',
+    downloadHint(true, '', true).includes('có logo') && downloadHint(true, 'Hậu', true).includes('logo cùng chữ') &&
+      downloadHint(true, '').includes('không có chữ'));
+  eq('link có logo để hiện Pill', [
+    shareHasLogo({}),
+    shareHasLogo({ hasLogo: true }),
+    shareHasLogo({ watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85, sha256: 'x' } }),
+  ], [false, true, true]);
+  check('thiếu logo mà bật thì báo trước',
+    logoProblem(true, false) !== null && logoProblem(true, true) === null && logoProblem(false, false) === null);
+  eq('chỉ gửi watermarkLogo khi bật và có logo', [
+    logoCreateOptions(false, true, DEFAULT_LOGO),
+    logoCreateOptions(true, false, DEFAULT_LOGO),
+    logoCreateOptions(true, true, { position: 'top-left', scale: 0.4, opacity: 1 }),
+  ], [undefined, undefined, { position: 'top-left', scale: 0.4, opacity: 1 }]);
+  check('lựa chọn logo nằm trong giới hạn máy chủ và chứa mặc định',
+    LOGO_SIZES.every(o => o.value >= 0.08 && o.value <= 0.5) &&
+      LOGO_OPACITIES.every(o => o.value >= 0.1 && o.value <= 1) &&
+      LOGO_POSITIONS.length === 5 &&
+      LOGO_SIZES.some(o => o.value === DEFAULT_LOGO.scale) &&
+      LOGO_OPACITIES.some(o => o.value === DEFAULT_LOGO.opacity) &&
+      LOGO_POSITIONS.some(o => o.value === DEFAULT_LOGO.position));
+  check('logo góc dưới phải thì nói trước chồng chữ',
+    logoPlacementHint('bottom-right').includes('chồng') && !logoPlacementHint('top-left').includes('chồng'));
+  check('ảnh xem trước là data URL PNG', logoDataUrl('AAA') === 'data:image/png;base64,AAA');
   check('album trống hoặc thiếu ảnh thì báo trước',
     !!coverageProblem({ visible: 0, matching: 5 })?.includes('trống') && !!coverageProblem({ visible: 2, matching: 5 })?.includes('2/5'));
   check('đủ ảnh hoặc chưa có ảnh nào khớp thì im lặng',
@@ -381,6 +427,123 @@ console.log('\nLời gọi API');
   eq('hỏi một việc', last()!.slice(0, 2), ['GET', '/v1/jobs/j']);
   await api.analyzeSession('s');
   eq('phân tích', last()!.slice(0, 2), ['POST', '/v1/sessions/s/culling/analyze']);
+
+  await api.createShare('s', { watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85 } });
+  eq('tạo link gửi watermarkLogo', last()![2], { watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85 } });
+
+  const logoCalls: [string, string, unknown][] = [];
+  let failure: unknown = null;
+  const logoApi = createFeaturesApi((async (m: string, p: string, b?: unknown) => {
+    logoCalls.push([m, p, b]);
+    if (failure) throw failure;
+    return { width: 10, height: 5, byteSize: 40, sha256: 'sha', updatedAt: '2026-08-23T00:00:00Z', pngBase64: 'QUJD' };
+  }) as never);
+  failure = { status: 404 };
+  eq('chưa có logo trả null', await logoApi.getWatermarkLogo(), null);
+  failure = { status: 500, code: 'internal' };
+  let threw = false;
+  try {
+    await logoApi.getWatermarkLogo();
+  } catch {
+    threw = true;
+  }
+  check('lỗi khác 404 khi đọc logo thì ném ra', threw);
+  failure = null;
+  eq('gửi logo base64', (await logoApi.putWatermarkLogo('QUJD')).width, 10);
+  eq('đúng đường dẫn và body gửi logo', logoCalls.at(-1), ['PUT', '/v1/me/watermark-logo', { pngBase64: 'QUJD' }]);
+  eq('đọc logo', (await logoApi.getWatermarkLogo())?.sha256, 'sha');
+  await logoApi.deleteWatermarkLogo();
+  eq('xoá logo', logoCalls.at(-1)!.slice(0, 2), ['DELETE', '/v1/me/watermark-logo']);
+}
+
+// --- cắt và xoay: nằm trong overrides nhưng KHÔNG phải màu ---
+console.log('\nCắt và xoay');
+{
+  const cropOnly = { x: 0.1, y: 0.2, w: 0.6, h: 0.7, angle: 4 };
+  const arrived = { presetId: 'buoi', overrides: { exposure: 0.5, amount: 0.9 } };
+  const eff = effectiveLook(edit('a', { overrides: { crop: cropOnly } }), arrived);
+  check(
+    'chỉ crop: màu vẫn theo buổi, crop theo ảnh',
+    eff.presetId === 'buoi' && eff.exposure === 0.5 && eff.crop.angle === 4 && eff.crop.w === 0.6,
+    JSON.stringify(eff),
+  );
+  const both = effectiveLook(edit('b', { presetId: 'x', overrides: { exposure: 1, crop: cropOnly } }), arrived);
+  check('có màu riêng thì giữ cả màu riêng lẫn crop', both.presetId === 'x' && both.exposure === 1 && both.crop.x === 0.1);
+
+  const p = photoLookPatch({ ...NEUTRAL, presetId: '', crop: cropOnly });
+  check('patch ghi crop vào overrides', JSON.stringify(p.overrides?.crop) === JSON.stringify(cropOnly));
+  const pn = photoLookPatch({ ...NEUTRAL, presetId: '', crop: { ...NEUTRAL_CROP } });
+  const wire = JSON.parse(JSON.stringify(pn.overrides ?? {})) as Record<string, unknown>;
+  check('crop trung tính không được gửi lên server', !('crop' in wire) && pn.overrides?.crop === undefined);
+
+  const srcEdit = edit('src', { presetId: 'x', overrides: { exposure: 0.5, crop: cropOnly } });
+  const copied = copyLook(srcEdit);
+  check('chép look không mang crop (chỉ màu)', !('crop' in copied.adjustments) && copied.adjustments.exposure === 0.5);
+  const target = edit('dst', { overrides: { crop: { x: 0, y: 0, w: 0.5, h: 0.5, angle: 0 } } });
+  const [plan] = planPaste(copied, ['dst'], editMap(target));
+  check(
+    'dán look giữ crop của ảnh đích',
+    JSON.stringify(plan!.after.overrides.crop) === JSON.stringify(target.overrides!.crop) &&
+      plan!.after.overrides.exposure === 0.5,
+    JSON.stringify(plan!.after.overrides),
+  );
+  check('sameLook bỏ qua crop', sameLook({ ...NEUTRAL, presetId: '', crop: cropOnly }, { ...NEUTRAL, presetId: '', crop: { ...NEUTRAL_CROP } }));
+
+  // Kéo tay nắm nhiều lần trong một cử chỉ là MỘT bước hoàn tác, thả tay mới lưu.
+  const initial: PhotoLook = { ...NEUTRAL, presetId: '', crop: { ...NEUTRAL_CROP } };
+  const saves: PhotoLook[] = [];
+  const ed = new LookEditor(initial, l => saves.push(l));
+  let cur = initial.crop;
+  for (const d of [0.05, 0.1, 0.15]) {
+    cur = dragCrop(initial.crop, 'nw', d, d);
+    ed.change({ crop: cur }, 'crop-nw');
+  }
+  check('đang kéo: chưa lưu gì, một bước hoàn tác', saves.length === 0 && ed.getSnapshot().past.length === 1, JSON.stringify(ed.getSnapshot()));
+  ed.commit();
+  check(
+    'thả tay: lưu một lần, crop đúng',
+    saves.length === 1 && saves[0]!.crop.x === 0.15 && saves[0]!.crop.w === 0.85 &&
+      JSON.stringify(photoLookPatch(saves[0]!).overrides?.crop) === JSON.stringify({ ...cur }),
+    JSON.stringify(saves),
+  );
+  ed.undo();
+  check('hoàn tác cũng lưu crop cũ', saves.length === 2 && JSON.stringify(saves[1]!.crop) === JSON.stringify(NEUTRAL_CROP));
+  ed.redo();
+  check('làm lại khôi phục crop', saves.length === 3 && saves[2]!.crop.w === 0.85 && saves[2]!.crop.x === 0.15);
+  // Máy khác gửi lại cùng crop nhưng object khác: không được làm rơi lịch sử.
+  const before = ed.getSnapshot();
+  ed.receive({ ...before.present, crop: { ...before.present.crop } });
+  check('crop bằng giá trị từ server không phá lịch sử', ed.getSnapshot() === before);
+
+  // Xuất trên máy phải chuyển crop xuống đường dựng ảnh.
+  const seen: unknown[] = [];
+  const files = {
+    writeJPEG: async () => 'file://x',
+    download: async () => 'file://y',
+    uploadFile: async () => ({ status: 200, body: '' }),
+    remove: async () => {},
+  };
+  const exporter = new DeviceExporter({
+    files,
+    client: {} as never,
+    resolveUri: async () => 'https://x/a.jpg',
+    render: async (_u, _l, _a, _adj, c) => {
+      seen.push(c);
+      return { base64: 'AA==', width: 10, height: 10, byteSize: 1 };
+    },
+    share: async () => {},
+  });
+  await exporter.save({
+    imageId: 'i',
+    filename: 'a.NEF',
+    uri: 'u',
+    presetId: '',
+    preset: undefined,
+    amount: 1,
+    adjustments: { ...NEUTRAL },
+    crop: cropOnly,
+  });
+  check('xuất trên máy dùng crop của ảnh', JSON.stringify(seen[0]) === JSON.stringify(cropOnly));
 }
 
 check('NEUTRAL không bị sửa bởi bất kỳ thao tác nào', NEUTRAL.amount === 1 && NEUTRAL.exposure === 0);

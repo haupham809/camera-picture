@@ -22,6 +22,7 @@ import (
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/auth/memrepo"
 	"github.com/hauph/camera/backend/internal/culling"
+	"github.com/hauph/camera/backend/internal/delivery"
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/ids"
@@ -120,6 +121,7 @@ func newDriveWorld(t *testing.T) *driveWorld {
 		StorageDeps{Registry: storage.NewRegistry(d.managed, drive), Drive: drive},
 		slog.New(slog.DiscardHandler))
 	d.files = srv.Files(d.managed)
+	srv.SetDeliveryProfiles(delivery.NewMemRepo())
 	d.export = srv.SetExport(export.NewMemRepo(time.Now), d.managed)
 	if err := srv.SetGallery(gallery.Deps{Repo: gallery.NewMemRepo(st), PublicBaseURL: "http://anh.test",
 		ImageOrigins: []string{"https://minio.test"}}, d.managed); err != nil {

@@ -48,7 +48,7 @@ mobile/src/capture/     Hợp đồng capture — ranh giới quan trọng nhấ
   index.ts              Xử lý trường hợp Android chưa có tether
 mobile/src/color/       Áp LUT và chỉnh màu trên GPU
   haldLut.ts            Shader SkSL + factory runtime effect
-  adjust.ts             Bảy tham số chỉnh tay, công thức ở docs/adjustments.md
+  adjust.ts             Bảy thanh chỉnh tay + bộ HSL 8 dải, công thức ở docs/adjustments.md
   LutImage.tsx          Component hiển thị ảnh đã áp LUT
 mobile/src/account/     Hợp đồng xác thực + lựa chọn lưu trữ
 mobile/src/ui/          Hệ thiết kế: màu, khoảng cách, thành phần dùng chung
@@ -108,9 +108,10 @@ nhìn thấy được. Quy ước layout và lý do từng dòng công thức:
 
 ## Chỉnh màu
 
-Bảng màu (LUT) là **look** dùng chung; bảy thanh trượt là **hiệu chỉnh riêng của từng
-tấm**: phơi sáng, tương phản, bão hoà, nhiệt độ, sắc, vùng sáng, vùng tối. Hiệu chỉnh
-chạy trước, LUT phủ lên sau. Công thức và đơn vị: [docs/adjustments.md](docs/adjustments.md).
+Bảng màu (LUT) là **look** dùng chung; bảy thanh trượt và bộ pha màu HSL (8 dải màu ×
+tông màu / độ đậm / độ sáng) là **hiệu chỉnh riêng của từng tấm**: phơi sáng, tương
+phản, bão hoà, nhiệt độ, sắc, vùng sáng, vùng tối. Hiệu chỉnh chạy trước, LUT phủ lên
+sau. Công thức và đơn vị: [docs/adjustments.md](docs/adjustments.md).
 
 Trên thiết bị tất cả nằm trong một shader Skia; mạng chỉ bị chạm khi **nhả tay**. Máy
 chủ có bản Go của cùng công thức (`internal/imaging/adjust`), và cả hai bị ép khớp
@@ -126,6 +127,15 @@ nhau bằng chung một bộ số `testdata/golden.json`.
 
 Xoá preset là xoá mềm: ảnh đã chỉnh còn trỏ tới nó. Id do máy chủ cấp, và preset của
 người khác trả **404 chứ không 403** — 403 xác nhận rằng id đó có thật.
+
+### Cắt và xoay thẳng
+
+Cắt/xoay cũng **không phá hoại**, lưu trong `overrides["crop"] = {x, y, w, h, angle}`
+(vùng cắt chuẩn hoá 0..1 trên ảnh đã xoay theo EXIF, góc ±45°, dương = xoay theo
+chiều kim đồng hồ). Đây là hình học chứ không phải màu: preset, thanh chỉnh và màu
+cho ảnh chụp tiếp giữ nguyên crop; chép/dán look chỉ chép màu, không chép crop. Hình
+học dùng chung giữa Go (`internal/imaging/geometry`) và thiết bị (`mobile/src/color/crop.ts`),
+ép khớp bằng bộ số vàng; hợp đồng đầy đủ ở [docs/crop.md](docs/crop.md).
 
 ### Màu cho ảnh chụp tiếp
 
@@ -145,7 +155,7 @@ chụp tiếp chính là tắt màu (DELETE) — mặc định vốn đã là m�
 
 | | Trên máy chủ | Lưu về máy |
 |---|---|---|
-| Kết xuất | Go, chạy nền, áp LUT + chỉnh màu + đóng dấu | GPU thiết bị, đúng shader đang hiển thị |
+| Kết xuất | Go, chạy nền, áp LUT + chỉnh màu + cắt/xoay + đóng dấu | GPU thiết bị, đúng shader đang hiển thị (kể cả cắt/xoay) |
 | Đi đâu | Kho `managed`, tầng `export` | Bảng chia sẻ của iOS |
 | Cần gì | Ảnh đã đồng bộ, có MinIO | Bản iOS có `ImageExport` |
 
@@ -154,6 +164,12 @@ không phải bản in. RAW vẫn nằm trên thẻ nhớ (ADR 0001) và giao di
 
 Lưu về máy đi qua **bảng chia sẻ** thay vì ghi thẳng vào thư viện ảnh, vì cách sau đòi
 quyền xem toàn bộ ảnh của người dùng.
+
+**Thông tin giao ảnh:** hồ sơ trong Cài đặt (tác giả, bản quyền, credit, email, website,
+điều khoản, giấy phép, mô tả ngắn) được nhúng vào mọi bản xuất JPEG — EXIF + XMP + IPTC-IIM,
+cả bản máy chủ kết xuất lẫn bản xuất ngay trên máy. Để trống thì file giữ nguyên như trước.
+Ảnh xem trước trong album cho khách **không** mang hồ sơ này, để email liên hệ của nhiếp ảnh
+gia không lộ cho người mở link. Tạo bản xuất trên máy ghi thêm XMP + IPTC (không ghi EXIF).
 
 **Làm tiếp trên máy tính:** bảng xuất của buổi chụp lấy được gói sidecar XMP mang sao, cờ
 và (tuỳ chọn, chỉ gần đúng) chỉnh màu. Ánh xạ và giới hạn: [docs/xmp-sidecar.md](docs/xmp-sidecar.md).
@@ -175,6 +191,8 @@ GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
 GET    /v1/sessions/{id}/events          lời nhắc SSE khi buổi chụp đổi (chỉ chủ, token trong header)
 GET    /v1/sessions/{id}/xmp             ZIP sidecar XMP và CSV cho Lightroom, Capture One
 PUT    /v1/images/{id}/edit              chỉnh sửa không phá huỷ
+GET    /v1/images/{id}/edits?limit=      lịch sử chỉnh sửa, mới nhất trước (giữ 50 bản/ảnh)
+POST   /v1/images/{id}/edits/{entryID}/restore  khôi phục một phiên bản (ghi thành revision mới)
 POST   /v1/images/{id}/assets/upload-url     xin chỗ tải lên, khoá do server đặt
 POST   /v1/images/{id}/assets/confirm    báo upload xong
 DELETE /v1/images/{id}                   xoá mềm
@@ -194,6 +212,12 @@ Hai quyết định đáng chú ý:
   chụp; app nhận nhắc thì kéo qua `changes`. Lời nhắc được phép mất hay trùng nên app vẫn
   hỏi định kỳ — giãn ra khi luồng đang mở, về 20 giây khi rớt — và quyền vẫn chỉ kiểm ở
   các endpoint dữ liệu.
+
+**Lịch sử chỉnh sửa ghi theo trạng thái và giữ 50 bản mỗi ảnh.** Mỗi `PUT edit` ghi trạng
+thái kết quả vào `image_edit_history` trong cùng giao dịch; gửi lại đúng trạng thái đang
+có thì chỉ tăng revision chứ không thêm bản trùng. Khôi phục đi lại đường `PUT edit` nên
+có revision mới, tới mọi máy qua `/changes`, và bản thân nó cũng nằm trong lịch sử để hoàn
+tác được. Xoá ảnh/buổi chụp thì lịch sử đi theo (FK cascade).
 
 **File không đi qua Go API.** Client xin chỗ bằng `assets/upload-url`, upload thẳng lên
 nơi lưu trữ, rồi gọi `assets/confirm`. Cho một NEF 60MB chảy qua handler sẽ giữ goroutine
@@ -217,9 +241,11 @@ khác. Riêng Google Drive là nơi người dùng tự mở ra xem, nên file �
 
 ```
 GET|POST /v1/presets   PUT|DELETE /v1/presets/{id}   GET /v1/presets/{id}/lut
+GET|PUT /v1/me/delivery-profile             hồ sơ giao ảnh nhúng vào bản xuất
 POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
 POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
 POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
+GET|PUT|DELETE /v1/me/watermark-logo       logo studio của tài khoản
 GET  /g/{token}                            trang khách xem, không cần tài khoản
 GET  /g/{token}/download[?favourites=1]    ZIP cả album hoặc ảnh khách đã thích
 GET  /g/{token}/photos/{id}/download       một ảnh
@@ -236,6 +262,13 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 - **Màu và chữ đóng dấu trong album** được dựng lúc khách xem, giữ trong RAM chứ không
   ghi ra kho. Dựng hỏng thì báo lỗi; không bao giờ lùi về ảnh chưa đóng dấu. Font chữ
   là Be Vietnam Pro, nhúng trong binary, giấy phép OFL.
+- **Logo studio** (PNG/JPEG ≤ 2 MB, tối đa 2048 px mỗi cạnh và 4 triệu pixel) được gửi
+  dạng `{"pngBase64": "..."}`, chuẩn hoá lại thành PNG 8-bit nên mất hết EXIF/ICC, lưu
+  theo tài khoản. Link tạo với `watermarkLogo` (`position`: 5 góc, `scale` 0.08–0.5 theo
+  cạnh ngắn, `opacity` 0.1–1; mặc định dưới trái, 0.22, 0.85) chụp logo hiện tại vào link;
+  đổi hay xoá logo sau đó không đổi link cũ. Chữ đóng dấu vẫn ở góc dưới phải nên nếu logo
+  cũng chọn dưới phải thì hai thứ chồng lên nhau (chữ vẽ đè lên logo). App iOS chọn logo
+  qua `ImageExport.pickImage` (PHPicker, thu về tối đa 1024 px).
 - **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
   ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
   ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.
@@ -249,7 +282,8 @@ khẩu**. Apple không phải tính năng tuỳ chọn — App Store guideline 4
 nó khi đã có Google.
 
 ```
-POST /v1/auth/signup   /signin   /oidc   /signout   /signout-everywhere
+POST /v1/auth/signup   /signin   /oidc   /signin/totp   /signout   /signout-everywhere
+GET  /v1/auth/totp      POST /v1/auth/totp/setup   /confirm   /disable   /backup-codes
 GET  /v1/me
 ```
 
@@ -270,6 +304,17 @@ theo cặp địa chỉ–tài khoản (cửa sổ 15 phút); đăng ký giới 
 ngưỡng trả `429` kèm `Retry-After` và mã `rate_limited`; hàng đợi băm mật khẩu đầy
 trả `503` kèm mã `busy`. Đứng sau reverse proxy phải đặt `CLIENT_IP_HEADER`, nếu
 không mọi người dùng bị tính chung một địa chỉ và khoá lẫn nhau.
+
+Tài khoản đăng nhập bằng mật khẩu có thể bật **xác thực hai lớp TOTP** (RFC 6238,
+SHA-1, 6 chữ số, bước 30 giây, lệch ±1 bước). Đăng nhập đúng mật khẩu của tài khoản
+đã bật trả `{mfaRequired, ticket, methods}` thay vì token; `POST /v1/auth/signin/totp`
+đổi ticket (dùng một lần, sống 5 phút, tối đa 5 lượt) cùng mã TOTP hoặc mã dự phòng
+lấy phiên. Bí mật TOTP được mã hoá AES-GCM gắn `userID + "totp"` bằng
+`STORAGE_SECRET_KEY` — thiếu khoá thì các endpoint `/v1/auth/totp*` trả `501
+not_configured`. Mốc bước đã dùng nằm trong Postgres nên mã không phát lại được kể
+cả sau restart; mỗi tài khoản có 10 mã dự phòng dùng một lần, chỉ lưu hash có salt
+gắn userID. Lượt thử mã tính chung bộ đếm với lượt thử mật khẩu. Apple/Google
+không bị ảnh hưởng: hai nhà cung cấp đó đã tự làm xác thực hai lớp ở phía họ.
 
 Người dùng chọn nơi lưu ảnh: `device`, `managed`, `google_drive`, `icloud`. Mỗi
 lựa chọn khai báo **khả năng** của nó, và UI rẽ nhánh theo khả năng chứ không
@@ -315,7 +360,7 @@ bản sao cùng lúc vẫn an toàn.
 | | |
 |---|---|
 | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` | Xác minh ID token, phân tách bằng dấu phẩy |
-| `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token |
+| `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |
@@ -473,7 +518,7 @@ cd preview && npx tsx capture-test.ts
 | Xuất ảnh, gợi ý chọn ảnh, album cho khách | ✅ Chạy trên server thật; chỉ đọc được JPEG, **không giải mã RAW** |
 | Giao diện mobile | ✅ Nối API thật, bấm được trên trình duyệt |
 | Luồng tether | ✅ Với máy ảnh giả; **chưa tether được với máy thật** |
-| Dự án Xcode | ⚠️ Có trong repo; chỉ mới được xác nhận build và mở trên simulator |
+| Dự án Xcode | ✅ Build và mở được trên simulator iOS 27.3 (Xcode 27.3), hiện màn hình đăng nhập; **chưa chạy trên máy thật** |
 | Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
 | Đăng nhập Apple/Google, IAP | ⚠️ Server xong; app cần thư viện native |
 | Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |

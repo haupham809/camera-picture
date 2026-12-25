@@ -36,11 +36,20 @@ export interface SessionSyncState {
   sessionLook: LookRecord | null;
 }
 
+/**
+ * Một lệnh ghi đang chờ gửi cho ảnh: sửa từng phần, hoặc khôi phục một phiên bản cũ.
+ *
+ * Khôi phục đi CHUNG hàng đợi với putEdit: một lệnh PUT đang bay không được về đích
+ * sau lệnh khôi phục rồi đè lên bản vừa khôi phục.
+ */
+type EditOp =
+  | { kind: 'patch'; patch: EditPatch; waiters: Array<(error: ApiError | null) => void> }
+  | { kind: 'restore'; entryId: string; waiters: Array<(error: ApiError | null) => void> };
+
 interface PendingEdit {
-  inflight: EditPatch | null;
-  queued: EditPatch | null;
-  /** Lời hứa cho những ai chờ phần `queued`. */
-  waiters: Array<(error: ApiError | null) => void>;
+  inflight: EditOp | null;
+  /** Chưa gửi, đúng thứ tự thao tác; các patch liền nhau được gộp lại. */
+  queue: EditOp[];
   /** Kết thúc khi không còn gì để gửi; mang lỗi cuối cùng, nếu có. */
   running: Promise<ApiError | null>;
 }
@@ -169,17 +178,43 @@ export class SessionSync extends Observable<SessionSyncState> {
    */
   putEdit(imageId: string, patch: EditPatch): Promise<ApiError | null> {
     const have = this.pending.get(imageId);
-    const p: PendingEdit = have ?? {
-      inflight: null,
-      queued: null,
-      waiters: [],
-      running: Promise.resolve(null),
-    };
-    p.queued = mergePatch(p.queued, patch);
+    const p: PendingEdit = have ?? { inflight: null, queue: [], running: Promise.resolve(null) };
+    const last = p.queue[p.queue.length - 1];
+    let target: EditOp;
+    if (last && last.kind === 'patch') {
+      last.patch = mergePatch(last.patch, patch);
+      target = last;
+    } else {
+      target = { kind: 'patch', patch, waiters: [] };
+      p.queue.push(target);
+    }
+    return this.enqueue(imageId, p, have, target);
+  }
+
+  /**
+   * Khôi phục một phiên bản cũ. Máy chủ ghi nó thành lần edit mới (revision mới), và
+   * bản ghi trả về đi qua `accept` như mọi bản ghi khác — nhờ vậy màn hình cập nhật
+   * theo đúng đường đồng bộ bình thường.
+   *
+   * Cũng trả về lỗi của riêng thao tác này (hoặc null) như `putEdit`, không ném.
+   */
+  restoreEdit(imageId: string, entryId: string): Promise<ApiError | null> {
+    const have = this.pending.get(imageId);
+    const p: PendingEdit = have ?? { inflight: null, queue: [], running: Promise.resolve(null) };
+    const op: EditOp = { kind: 'restore', entryId, waiters: [] };
+    p.queue.push(op);
+    return this.enqueue(imageId, p, have, op);
+  }
+
+  private enqueue(
+    imageId: string,
+    p: PendingEdit,
+    have: PendingEdit | undefined,
+    op: EditOp,
+  ): Promise<ApiError | null> {
     this.pending.set(imageId, p);
     this.publish({});
-
-    const done = new Promise<ApiError | null>(resolve => p.waiters.push(resolve));
+    const done = new Promise<ApiError | null>(resolve => op.waiters.push(resolve));
     if (!have) p.running = this.pump(imageId, p);
     return done;
   }
@@ -201,12 +236,10 @@ export class SessionSync extends Observable<SessionSyncState> {
 
   private async pump(imageId: string, p: PendingEdit): Promise<ApiError | null> {
     let last: ApiError | null = null;
-    while (p.queued) {
-      const patch = p.queued;
-      const waiters = p.waiters;
-      p.inflight = patch;
-      p.queued = null;
-      p.waiters = [];
+    while (p.queue.length > 0) {
+      const op = p.queue.shift()!;
+      const waiters = op.waiters;
+      p.inflight = op;
 
       let error: ApiError | null = null;
       try {
@@ -218,7 +251,11 @@ export class SessionSync extends Observable<SessionSyncState> {
             throw this.getSnapshot().error ?? new ApiError('network', 'chưa đồng bộ được');
           }
         }
-        this.accept(await this.send(imageId, patch));
+        if (op.kind === 'restore') {
+          this.accept(await this.client.restoreEdit(imageId, op.entryId));
+        } else {
+          this.accept(await this.send(imageId, op.patch));
+        }
         // KHÔNG đẩy con trỏ theo saved.revision: giữa con trỏ và số đó có thể có
         // thay đổi của máy khác mà ta chưa kéo, và nhảy qua là mất vĩnh viễn. Để
         // bản ghi này về lại ở lượt sync sau; `accept` khiến nó vô hại.
@@ -227,7 +264,7 @@ export class SessionSync extends Observable<SessionSyncState> {
       }
 
       p.inflight = null;
-      // Chỉ bỏ phần vừa hỏng; phần gõ sau đó (p.queued) vẫn còn và gửi tiếp.
+      // Chỉ bỏ phần vừa hỏng; phần gõ sau đó (p.queue) vẫn còn và gửi tiếp.
       // Ảnh KHÁC lưu thành công thì giữ nguyên lỗi: đang lướt chấm sao liên tục,
       // xoá ở đây là thông báo biến mất trước khi kịp đọc.
       if (error) this.publish({ editError: error, editErrorImageId: imageId });
@@ -263,8 +300,17 @@ export class SessionSync extends Observable<SessionSyncState> {
   private publish(patch: Partial<SessionSyncState>): void {
     const edits = new Map(this.confirmed);
     for (const [id, p] of this.pending) {
-      const patch = mergePatch(p.inflight, p.queued);
-      if (Object.keys(patch).length > 0) edits.set(id, applyPatch(id, edits.get(id), patch));
+      // Khôi phục không có bản xem trước lạc quan: nội dung trạng thái cũ chỉ máy
+      // chủ giữ, và bản trả về được nhận ngay khi xong. Patch xếp sau khôi phục
+      // vẫn hiện trên bản đang xác nhận cho tới lúc đó.
+      let cur = edits.get(id);
+      let touched = false;
+      for (const op of p.inflight ? [p.inflight, ...p.queue] : p.queue) {
+        if (op.kind !== 'patch') continue;
+        cur = applyPatch(id, cur, op.patch);
+        touched = true;
+      }
+      if (touched && cur) edits.set(id, cur);
     }
     this.set({ ...patch, edits });
   }

@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, useWindowDimensions } from 'react-native';
 import type { Adjustments } from '../color/adjust';
+import type { Crop } from '../color/crop';
 import { GradedImage } from '../color/GradedImage';
 import { spacing, typography } from '../ui/theme';
 import type { PresetView, ShotView } from './types';
@@ -22,6 +23,7 @@ export function ClientReviewScreen({
   presetId,
   amount = 1,
   adjustments,
+  crop,
   onExit,
 }: {
   shot: ShotView;
@@ -30,6 +32,8 @@ export function ClientReviewScreen({
   /** Khách phải thấy ĐÚNG cường độ nhiếp ảnh gia vừa chỉnh, không phải 100%. */
   amount?: number;
   adjustments?: Adjustments;
+  /** Khách thấy đúng khung đã cắt và góc đã xoay. */
+  crop?: Crop | null;
   onExit: () => void;
 }) {
   const { width, height } = useWindowDimensions();
@@ -42,6 +46,7 @@ export function ClientReviewScreen({
         preset={preset}
         amount={amount}
         adjustments={adjustments}
+        crop={crop}
         width={width}
         height={Math.min(height * 0.82, width * 0.75)}
         showApproximationBadge={false}

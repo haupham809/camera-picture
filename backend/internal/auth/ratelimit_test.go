@@ -79,6 +79,14 @@ func (r *stubRepo) ClientKnown(_ context.Context, key []byte, since time.Time) (
 	return r.clients[string(key)].After(since), nil
 }
 
+// Không ghi vào calls: các test thứ tự lời gọi ở đây chỉ quan tâm đường mật khẩu,
+// và tài khoản trong stub chưa bật TOTP.
+func (r *stubRepo) TOTPConfigured() bool { return false }
+
+func (r *stubRepo) TOTP(context.Context, string) (TOTPRecord, error) {
+	return TOTPRecord{}, ErrTOTPNotFound
+}
+
 type limitEnv struct {
 	*Service
 	t        *testing.T

@@ -11,12 +11,14 @@ import (
 
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/secrets"
 )
 
 // AuthRepo là bản Postgres của auth.Repo.
 type AuthRepo struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
+	pool   *pgxpool.Pool
+	now    func() time.Time
+	cipher *secrets.Cipher
 }
 
 func NewAuthRepo(pool *pgxpool.Pool, now func() time.Time) *AuthRepo {
@@ -24,6 +26,13 @@ func NewAuthRepo(pool *pgxpool.Pool, now func() time.Time) *AuthRepo {
 		now = time.Now
 	}
 	return &AuthRepo{pool: pool, now: now}
+}
+
+// WithCipher gắn khoá mã hoá bí mật TOTP. Không gọi thì các thao tác ghi/đọc bí
+// mật TOTP trả auth.ErrTOTPNotConfigured thay vì lưu dạng thô.
+func (r *AuthRepo) WithCipher(c *secrets.Cipher) *AuthRepo {
+	r.cipher = c
+	return r
 }
 
 func (r *AuthRepo) UserByIdentity(ctx context.Context, p auth.Provider, subject string) (auth.User, error) {
@@ -246,6 +255,269 @@ func (r *AuthRepo) ClientKnown(ctx context.Context, key []byte, since time.Time)
 // PurgeKnownClients dọn dấu vết cũ hơn before.
 func (r *AuthRepo) PurgeKnownClients(ctx context.Context, before time.Time) (int64, error) {
 	tag, err := r.pool.Exec(ctx, `DELETE FROM auth_known_clients WHERE last_seen < $1`, before)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// --- TOTP ---
+
+func (r *AuthRepo) TOTPConfigured() bool { return r.cipher != nil }
+
+func (r *AuthRepo) TOTP(ctx context.Context, userID string) (auth.TOTPRecord, error) {
+	var enc []byte
+	var confirmedAt *time.Time
+	var lastStep int64
+	err := r.pool.QueryRow(ctx, `
+		SELECT secret_enc, confirmed_at, last_used_step FROM auth_totp WHERE user_id = $1`, userID).
+		Scan(&enc, &confirmedAt, &lastStep)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.TOTPRecord{}, auth.ErrTOTPNotFound
+	}
+	if err != nil {
+		if isInvalidUUID(err) {
+			return auth.TOTPRecord{}, auth.ErrTOTPNotFound
+		}
+		return auth.TOTPRecord{}, fmt.Errorf("đọc TOTP: %w", err)
+	}
+	// Có bản ghi mà không có khoá: từ chối chứ không bỏ qua lớp thứ hai.
+	if r.cipher == nil {
+		return auth.TOTPRecord{}, auth.ErrTOTPNotConfigured
+	}
+	plain, err := r.cipher.Decrypt(enc, secrets.TOTPContext(userID))
+	if err != nil {
+		return auth.TOTPRecord{}, fmt.Errorf("giải mã bí mật TOTP: %w", err)
+	}
+	rec := auth.TOTPRecord{Secret: string(plain), Confirmed: confirmedAt != nil, LastUsedStep: lastStep}
+	if rec.Confirmed {
+		if err := r.pool.QueryRow(ctx, `
+			SELECT count(*) FROM auth_totp_backup_codes WHERE user_id = $1 AND used_at IS NULL`, userID).
+			Scan(&rec.BackupCodesRemaining); err != nil {
+			return auth.TOTPRecord{}, fmt.Errorf("đếm mã dự phòng: %w", err)
+		}
+	}
+	return rec, nil
+}
+
+func (r *AuthRepo) SavePendingTOTP(ctx context.Context, userID, secret string, at time.Time) error {
+	if r.cipher == nil {
+		return auth.ErrTOTPNotConfigured
+	}
+	enc, err := r.cipher.Encrypt([]byte(secret), secrets.TOTPContext(userID))
+	if err != nil {
+		return fmt.Errorf("mã hoá bí mật TOTP: %w", err)
+	}
+	// Mệnh đề WHERE khiến bản ghi đang bảo vệ không bị đè: 0 dòng là tín hiệu
+	// duy nhất cho biết TOTP đã bật (hai request setup song song cũng vậy).
+	tag, err := r.pool.Exec(ctx, `
+		INSERT INTO auth_totp (user_id, secret_enc, confirmed_at, last_used_step, created_at, updated_at)
+		VALUES ($1, $2, NULL, 0, $3, $3)
+		ON CONFLICT (user_id) DO UPDATE SET
+			secret_enc = EXCLUDED.secret_enc,
+			last_used_step = 0,
+			updated_at = EXCLUDED.updated_at
+		WHERE auth_totp.confirmed_at IS NULL`,
+		userID, enc, at)
+	if err != nil {
+		return fmt.Errorf("lưu bí mật TOTP: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return auth.ErrTOTPEnabled
+	}
+	return nil
+}
+
+func (r *AuthRepo) ConfirmTOTP(ctx context.Context, userID string, step int64, at time.Time, codes []auth.BackupCodeHash) error {
+	if r.cipher == nil {
+		return auth.ErrTOTPNotConfigured
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("bắt đầu giao dịch xác nhận TOTP: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE auth_totp SET confirmed_at = $2, last_used_step = $3, updated_at = $2
+		WHERE user_id = $1 AND confirmed_at IS NULL AND last_used_step < $3`,
+		userID, at, step)
+	if err != nil {
+		return fmt.Errorf("xác nhận TOTP: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_totp WHERE user_id = $1)`, userID).
+			Scan(&exists); err != nil {
+			return fmt.Errorf("kiểm tra TOTP: %w", err)
+		}
+		if !exists {
+			return auth.ErrTOTPNotFound
+		}
+		return auth.ErrTOTPReplay
+	}
+	for _, c := range codes {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO auth_totp_backup_codes (user_id, salt, hash, created_at)
+			VALUES ($1, $2, $3, $4)`, userID, c.Salt, c.Hash, at); err != nil {
+			return fmt.Errorf("lưu mã dự phòng: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("lưu xác nhận TOTP: %w", err)
+	}
+	return nil
+}
+
+func (r *AuthRepo) AdvanceTOTPStep(ctx context.Context, userID string, step int64, at time.Time) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE auth_totp SET last_used_step = $2, updated_at = $3
+		WHERE user_id = $1 AND confirmed_at IS NOT NULL AND last_used_step < $2`,
+		userID, step, at)
+	if err != nil {
+		return false, fmt.Errorf("cập nhật bước TOTP: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (r *AuthRepo) ReplaceBackupCodes(ctx context.Context, userID string, codes []auth.BackupCodeHash, at time.Time) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("bắt đầu giao dịch mã dự phòng: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_totp_backup_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("xoá mã dự phòng cũ: %w", err)
+	}
+	for _, c := range codes {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO auth_totp_backup_codes (user_id, salt, hash, created_at)
+			VALUES ($1, $2, $3, $4)`, userID, c.Salt, c.Hash, at); err != nil {
+			return fmt.Errorf("lưu mã dự phòng: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("lưu mã dự phòng: %w", err)
+	}
+	return nil
+}
+
+func (r *AuthRepo) BackupCodes(ctx context.Context, userID string) ([]auth.BackupCode, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, salt, hash FROM auth_totp_backup_codes
+		WHERE user_id = $1 AND used_at IS NULL ORDER BY id`, userID)
+	if err != nil {
+		if isInvalidUUID(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("đọc mã dự phòng: %w", err)
+	}
+	defer rows.Close()
+
+	var out []auth.BackupCode
+	for rows.Next() {
+		var c auth.BackupCode
+		if err := rows.Scan(&c.ID, &c.Salt, &c.Hash); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (r *AuthRepo) ConsumeBackupCode(ctx context.Context, userID string, id int64, at time.Time) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE auth_totp_backup_codes SET used_at = $3
+		WHERE id = $1 AND user_id = $2 AND used_at IS NULL`, id, userID, at)
+	if err != nil {
+		return false, fmt.Errorf("dùng mã dự phòng: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (r *AuthRepo) DeleteTOTP(ctx context.Context, userID string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("bắt đầu giao dịch xoá TOTP: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Phiếu đang chờ cũng mất hiệu lực: tắt TOTP xong thì một phiếu bị chặn trước
+	// đó không được sống thêm.
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_totp_challenges WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("xoá phiếu xác thực: %w", err)
+	}
+	// Mã dự phòng đi theo khoá ngoại ON DELETE CASCADE.
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_totp WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("xoá TOTP: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("xoá TOTP: %w", err)
+	}
+	return nil
+}
+
+func (r *AuthRepo) CreateSignInChallenge(ctx context.Context, userID string, ticketHash []byte, expiresAt, createdAt time.Time) error {
+	// Dọn phiếu cũ/hết hạn của chính người này để bảng không phình.
+	_, _ = r.pool.Exec(ctx, `
+		DELETE FROM auth_totp_challenges
+		WHERE user_id = $1 AND (expires_at <= $2 OR consumed_at IS NOT NULL)`, userID, createdAt)
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO auth_totp_challenges (ticket_hash, user_id, expires_at, attempts, created_at)
+		VALUES ($1, $2, $3, 0, $4)`, ticketHash, userID, expiresAt, createdAt)
+	if err != nil {
+		return fmt.Errorf("tạo phiếu xác thực: %w", err)
+	}
+	return nil
+}
+
+func (r *AuthRepo) SignInChallenge(ctx context.Context, ticketHash []byte) (auth.SignInChallenge, error) {
+	var ch auth.SignInChallenge
+	err := r.pool.QueryRow(ctx, `
+		SELECT user_id, expires_at, attempts, created_at
+		FROM auth_totp_challenges WHERE ticket_hash = $1`, ticketHash).
+		Scan(&ch.UserID, &ch.ExpiresAt, &ch.Attempts, &ch.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.SignInChallenge{}, auth.ErrChallengeInvalid
+	}
+	if err != nil {
+		return auth.SignInChallenge{}, fmt.Errorf("đọc phiếu xác thực: %w", err)
+	}
+	return ch, nil
+}
+
+func (r *AuthRepo) ClaimSignInChallenge(ctx context.Context, ticketHash []byte, now time.Time) (auth.SignInChallenge, error) {
+	var ch auth.SignInChallenge
+	err := r.pool.QueryRow(ctx, `
+		UPDATE auth_totp_challenges SET attempts = attempts + 1
+		WHERE ticket_hash = $1 AND consumed_at IS NULL AND expires_at > $2 AND attempts < $3
+		RETURNING user_id, expires_at, attempts, created_at`,
+		ticketHash, now, auth.MaxChallengeAttempts).
+		Scan(&ch.UserID, &ch.ExpiresAt, &ch.Attempts, &ch.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.SignInChallenge{}, auth.ErrChallengeInvalid
+	}
+	if err != nil {
+		return auth.SignInChallenge{}, fmt.Errorf("giữ lượt thử phiếu xác thực: %w", err)
+	}
+	return ch, nil
+}
+
+func (r *AuthRepo) ConsumeSignInChallenge(ctx context.Context, ticketHash []byte, at time.Time) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE auth_totp_challenges SET consumed_at = $2
+		WHERE ticket_hash = $1 AND consumed_at IS NULL`, ticketHash, at)
+	if err != nil {
+		return false, fmt.Errorf("dùng phiếu xác thực: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// PurgeTOTPChallenges dọn phiếu xác thực hết hạn hoặc đã dùng.
+func (r *AuthRepo) PurgeTOTPChallenges(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := r.pool.Exec(ctx, `
+		DELETE FROM auth_totp_challenges WHERE expires_at < $1 OR consumed_at < $1`, before)
 	if err != nil {
 		return 0, err
 	}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   LayoutChangeEvent,
   Pressable,
@@ -9,12 +9,16 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { GradedImage } from '../color/GradedImage';
+import { NEUTRAL_CROP, type Crop } from '../color/crop';
 import { AdjustPanel } from '../features/adjust/AdjustPanel';
+import { CropOverlay } from '../features/crop/CropOverlay';
+import { CropPanel } from '../features/crop/CropPanel';
 import { copyLook, type Look as CopiedLook } from '../features/adjust/clipboard';
 import { UseForNewShots, type SetNewShotsLook } from '../features/adjust/NewShotsLook';
 import { canRedo, canUndo } from '../features/adjust/history';
 import { CompareView } from '../features/compare/CompareView';
 import type { CullAction } from '../features/cull/selection';
+import { EditHistorySheet, type PhotoHistory } from '../features/history/EditHistorySheet';
 import { ChipGroup, IconButton } from '../features/widgets';
 import { NEUTRAL, type Adjustments } from '../color/adjust';
 import type { PhotoLook } from '../state/look';
@@ -73,6 +77,7 @@ export function PhotoScreen({
   onExport,
   onBack,
   onClientMode,
+  history = null,
 }: {
   shot: ShotView;
   presets: PresetView[];
@@ -105,10 +110,29 @@ export function PhotoScreen({
   onExport?: () => void;
   onBack: () => void;
   onClientMode: () => void;
+  /** Lịch sử chỉnh sửa trên máy chủ. Vắng hoặc `available: false` thì không hiện nút. */
+  history?: PhotoHistory | null;
 }) {
   const { height: windowHeight } = useWindowDimensions();
   const [tab, setTab] = useState<Tab | null>('preset');
   const [compareMode, setCompareMode] = useState<'split' | 'hold'>('split');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [cropMode, setCropMode] = useState(false);
+  // Kích thước ảnh đã xoay đúng chiều, do GradedImage báo khi nạp xong; khung
+  // cắt chuẩn hoá theo ảnh nên tay nắm cần nó để nằm đúng chỗ.
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const cropEntry = useRef<Crop | null>(null);
+  const onImageSize = useCallback((w: number, h: number) => {
+    setNat(prev => (prev && prev.w === w && prev.h === h ? prev : { w, h }));
+  }, []);
+  // Sang ảnh khác thì đóng bảng lịch sử và thoát chế độ cắt: trạng thái đang mở
+  // là của ảnh trước.
+  useEffect(() => {
+    setHistoryOpen(false);
+    setNat(null);
+    setCropMode(false);
+    cropEntry.current = null;
+  }, [shot.id]);
 
   // Giữ một bộ chỉnh cho mỗi ảnh: sang ảnh kế rồi quay lại vẫn hoàn tác được.
   const editors = useRef(new Map<string, LookEditor>());
@@ -122,7 +146,34 @@ export function PhotoScreen({
   }
   const edit = useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getSnapshot);
   const current = edit.present;
-  const { presetId: _preset, ...adjustments } = current;
+  const { presetId: _preset, crop, ...adjustments } = current;
+
+  const enterCrop = () => {
+    editor.commit();
+    cropEntry.current = crop;
+    setCropMode(true);
+  };
+  const applyCrop = () => {
+    editor.commit();
+    cropEntry.current = null;
+    setCropMode(false);
+  };
+  // Huỷ là trả khung về đúng lúc bắt đầu sửa; nó cũng là một bước hoàn tác được.
+  const cancelCrop = () => {
+    const entry = cropEntry.current;
+    if (entry) {
+      editor.change({ crop: entry }, null);
+      editor.commit();
+    }
+    cropEntry.current = null;
+    setCropMode(false);
+  };
+  const resetCrop = () => {
+    editor.change({ crop: { ...NEUTRAL_CROP } }, null);
+    editor.commit();
+  };
+  const changeCrop = (next: Crop, gesture: string | null) => editor.change({ crop: next }, gesture);
+  const commitCrop = () => editor.commit();
 
   // Layout effect chứ không phải effect thường: phải nhận bản mới trước khi người
   // dùng kịp thao tác tiếp, nếu không bản cũ về muộn sẽ kéo lùi thay đổi của họ.
@@ -155,7 +206,15 @@ export function PhotoScreen({
 
   const frame = { uri: shot.uri, width: imgBox.width, height: imgBox.height };
   const graded = (
-    <GradedImage {...frame} preset={preset} amount={current.amount} adjustments={adjustments} />
+    <GradedImage
+      {...frame}
+      preset={preset}
+      amount={current.amount}
+      adjustments={adjustments}
+      crop={crop}
+      cropFrame={cropMode}
+      onImageSize={onImageSize}
+    />
   );
 
   return (
@@ -173,6 +232,30 @@ export function PhotoScreen({
           </Text>
           {exif ? <Text style={s.exif} numberOfLines={1}>{exif}</Text> : null}
         </View>
+        {history?.available ? (
+          <Pressable
+            onPress={() => {
+              const next = !historyOpen;
+              setHistoryOpen(next);
+              if (next) history.onOpen();
+            }}
+            style={s.historyBtn}
+            role="button"
+            aria-expanded={historyOpen}
+            aria-label="Lịch sử chỉnh sửa"
+          >
+            <Text style={[s.historyText, historyOpen && s.historyTextOn]}>Lịch sử</Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          onPress={() => (cropMode ? applyCrop() : enterCrop())}
+          style={[s.iconBtn, cropMode && s.iconBtnOn]}
+          accessibilityRole="button"
+          accessibilityLabel={cropMode ? 'Xong cắt và xoay' : 'Cắt và xoay'}
+          aria-pressed={cropMode}
+        >
+          <Text style={[s.icon, cropMode && s.iconOn]}>✂</Text>
+        </Pressable>
         {onExport ? (
           <Pressable onPress={onExport} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Xuất ảnh này">
             <Text style={s.icon}>⤓</Text>
@@ -184,7 +267,7 @@ export function PhotoScreen({
       </View>
 
       <View style={s.imgBox} onLayout={onImgLayout}>
-        {imgBox.width === 0 ? null : tab === 'compare' ? (
+        {imgBox.width === 0 ? null : !cropMode && tab === 'compare' ? (
           <CompareView
             // Đổi ảnh thì vạch về giữa: vạch để lệch hẳn một bên của ảnh trước trông
             // như ảnh này chưa hề được chỉnh.
@@ -192,14 +275,24 @@ export function PhotoScreen({
             mode={compareMode}
             width={imgBox.width}
             height={imgBox.height}
-            before={<GradedImage {...frame} showApproximationBadge={false} />}
+            before={<GradedImage {...frame} crop={crop} showApproximationBadge={false} />}
             after={graded}
           />
         ) : (
           graded
         )}
 
-        {tab !== 'compare' && onPrevious ? (
+        {cropMode && nat && imgBox.width > 0 ? (
+          <CropOverlay
+            crop={crop}
+            nat={nat}
+            box={{ width: imgBox.width, height: imgBox.height }}
+            onChange={changeCrop}
+            onCommit={commitCrop}
+          />
+        ) : null}
+
+        {!cropMode && tab !== 'compare' && onPrevious ? (
           <Pressable
             onPress={onPrevious}
             style={[s.step, { left: 0 }]}
@@ -209,7 +302,7 @@ export function PhotoScreen({
             <Text style={s.stepText}>‹</Text>
           </Pressable>
         ) : null}
-        {tab !== 'compare' && onNext ? (
+        {!cropMode && tab !== 'compare' && onNext ? (
           <Pressable
             onPress={onNext}
             style={[s.step, { right: 0 }]}
@@ -221,8 +314,9 @@ export function PhotoScreen({
         ) : null}
 
         {/* Nhãn trạng thái nằm ĐÈ lên ảnh thay vì chiếm một hàng riêng: mỗi hàng
-            chrome là một phần chiều cao lấy đi của ảnh. */}
-        <View style={s.badges} pointerEvents="none">
+            chrome là một phần chiều cao lấy đi của ảnh. Trong chế độ cắt thì ẩn
+            để khung cắt không bị che. */}
+        <View style={[s.badges, cropMode && s.hidden]} pointerEvents="none">
         {/* Trạng thái lưu trữ hiện ngay trên ảnh. "RAW trên thẻ" là trạng thái
             BÌNH THƯỜNG với phần lớn ảnh — nói rõ để người dùng không tưởng là
             đồng bộ hỏng. Xem docs/adr/0001-capture-strategy.md. */}
@@ -245,6 +339,20 @@ export function PhotoScreen({
           </View>
         ) : null}
 
+        {cropMode ? (
+          <View style={s.cropPanel}>
+            <CropPanel
+              value={crop}
+              nat={nat}
+              onChange={changeCrop}
+              onCommit={commitCrop}
+              onReset={resetCrop}
+              onCancel={cancelCrop}
+              onApply={applyCrop}
+            />
+          </View>
+        ) : (
+        <>
         <View style={s.tabs}>
           {TABS.map(x => {
             const open = x.value === tab;
@@ -299,6 +407,7 @@ export function PhotoScreen({
                           preset={basic ? preset : p}
                           amount={basic ? current.amount : 1}
                           adjustments={basic ? { ...NEUTRAL, ...basicAdjustments(basic) } : adjustments}
+                          crop={crop}
                           width={62}
                           height={62}
                           showApproximationBadge={false}
@@ -428,7 +537,23 @@ export function PhotoScreen({
             </Pressable>
           </View>
         </View>
+        </>
+        )}
       </View>
+
+      {historyOpen && history?.available ? (
+        <EditHistorySheet
+          entries={history.entries}
+          presets={presets}
+          loading={history.loading}
+          error={history.error ?? null}
+          restoringId={history.restoringId ?? null}
+          restoreError={history.restoreError ?? null}
+          onRestore={history.onRestore}
+          onRetry={history.onRetry}
+          onClose={() => setHistoryOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -437,6 +562,19 @@ const s = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: colors.canvas, overflow: 'hidden' },
   header: { flexDirection: 'row', alignItems: 'center', paddingTop: spacing.lg, paddingBottom: spacing.md },
   iconBtn: { width: HIT_SIZE, height: HIT_SIZE, alignItems: 'center', justifyContent: 'center' },
+  historyBtn: {
+    minHeight: HIT_SIZE,
+    paddingHorizontal: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+  },
+  historyText: { ...typography.label },
+  historyTextOn: { color: colors.text },
+  iconBtnOn: { backgroundColor: colors.accent + '22' },
+  iconOn: { color: colors.accent },
+  hidden: { display: 'none' },
+  cropPanel: { paddingBottom: spacing.sm },
   back: { fontSize: 30, color: colors.textMuted, lineHeight: 32 },
   icon: { fontSize: 18, color: colors.textMuted },
   headerMain: { flex: 1 },

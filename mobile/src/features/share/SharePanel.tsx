@@ -1,12 +1,19 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, EmptyState, Field, Input, Notice, Pill, SectionLabel } from '../../ui/components';
+import { formatBytes } from '../../ui/format';
 import { colors, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
-import type { CreatedShare, CreateShareOptions, ShareFeedback, ShareSummary } from '../api';
+import { UserError } from '../../state/messages';
+import type {
+  CreatedShare, CreateShareOptions, ShareFeedback, ShareSummary, WatermarkLogoInfo, WatermarkLogoOptions,
+} from '../api';
 import { ChipGroup, ErrorText, PanelHeader, Thumb, ToggleRow, WatermarkField } from '../widgets';
+import { logoPicker } from './logoPicker';
 import {
-  coverageProblem, downloadHint, expiryText, MIN_PASSWORD, passwordProblem, rankPicks, shareState, shareTraits,
+  coverageProblem, DEFAULT_LOGO, downloadHint, expiryText, LOGO_OPACITIES, LOGO_POSITIONS, LOGO_SIZES,
+  logoCreateOptions, logoDataUrl, logoPlacementHint, logoProblem, MIN_PASSWORD, passwordProblem, rankPicks,
+  shareHasLogo, shareState, shareTraits,
 } from './status';
 
 const EXPIRY = [
@@ -41,6 +48,11 @@ export function SharePanel({
   onLoadFeedback,
   shotOf,
   onFlagPicks,
+  logo,
+  logoLoading,
+  logoError,
+  onUploadLogo,
+  onRemoveLogo,
   now = Date.now(),
 }: {
   shares: ShareSummary[];
@@ -58,6 +70,12 @@ export function SharePanel({
   shotOf: (imageId: string) => { uri: string; filename: string } | undefined;
   /** Gắn cờ các ảnh khách chọn. */
   onFlagPicks?: (imageIds: string[]) => void;
+  /** Logo studio đang lưu trên máy chủ; `null` là chưa tải lên. */
+  logo?: WatermarkLogoInfo | null;
+  logoLoading?: boolean;
+  logoError?: string | null;
+  onUploadLogo?: (pngBase64: string) => Promise<WatermarkLogoInfo>;
+  onRemoveLogo?: () => Promise<void>;
   now?: number;
 }) {
   const [title, setTitle] = useState(defaultTitle);
@@ -69,12 +87,16 @@ export function SharePanel({
   // Bật sẵn: gửi khách bản chưa chỉnh là ngoại lệ, không phải mặc định.
   const [graded, setGraded] = useState(true);
   const [watermark, setWatermark] = useState('');
+  const [logoOn, setLogoOn] = useState(false);
+  const [logoChoice, setLogoChoice] = useState<WatermarkLogoOptions>(DEFAULT_LOGO);
   const [allowDownload, setAllowDownload] = useState(false);
   const [created, setCreated] = useState<{ url: string; id: string; locked: boolean } | null>(null);
 
   const create = useAction();
   const badPassword = passwordProblem(password);
   const gap = coverageProblem(visibleFor?.({ minRating, flaggedOnly }));
+  const hasLogo = !!logo;
+  const logoGap = logoProblem(logoOn, hasLogo);
   const submit = async () => {
     const res = await onCreate({
       title: title.trim() || undefined,
@@ -85,6 +107,7 @@ export function SharePanel({
       showFilenames: showFilenames || undefined,
       graded,
       watermark: watermark.trim() || undefined,
+      watermarkLogo: logoCreateOptions(logoOn, hasLogo, logoChoice),
       allowDownload: allowDownload || undefined,
     });
     setCreated({ url: res.url, id: res.id, locked: password !== '' });
@@ -127,9 +150,22 @@ export function SharePanel({
           onChange={setGraded}
         />
         <WatermarkField value={watermark} onChange={setWatermark} />
+        <LogoField
+          logo={logo ?? null}
+          loading={!!logoLoading}
+          loadError={logoError ?? null}
+          enabled={logoOn && hasLogo}
+          onEnabledChange={setLogoOn}
+          choice={logoChoice}
+          onChoiceChange={setLogoChoice}
+          onUpload={onUploadLogo}
+          onUploaded={() => setLogoOn(true)}
+          onRemove={onRemoveLogo}
+          onRemoved={() => setLogoOn(false)}
+        />
         <ToggleRow
           label="Cho khách tải ảnh"
-          hint={downloadHint(allowDownload, watermark)}
+          hint={downloadHint(allowDownload, watermark, logoOn && hasLogo)}
           value={allowDownload}
           onChange={setAllowDownload}
         />
@@ -147,9 +183,10 @@ export function SharePanel({
           />
         </Field>
         {gap ? <Notice>{gap}</Notice> : null}
+        {logoGap ? <Notice>{logoGap}</Notice> : null}
         {badPassword ? <ErrorText>{badPassword}</ErrorText> : null}
         {create.error ? <ErrorText>{create.error}</ErrorText> : null}
-        <Button label="Tạo link" loading={create.busy} disabled={badPassword !== null}
+        <Button label="Tạo link" loading={create.busy} disabled={badPassword !== null || logoGap !== null}
           onPress={() => void create.run(submit)} />
       </Card>
 
@@ -196,6 +233,156 @@ export function SharePanel({
         ))}
       </View>
     </ScrollView>
+  );
+}
+
+/**
+ * Logo studio: xem/tải/xoá logo, rồi chọn vị trí, cỡ và độ rõ khi đóng lên ảnh.
+ *
+ * Logo nằm trên tài khoản chứ không riêng link nào; lúc tạo link nó được chụp vào
+ * link nên đổi logo sau này không làm khách thấy khác ở link đã gửi.
+ */
+function LogoField({
+  logo,
+  loading,
+  loadError,
+  enabled,
+  onEnabledChange,
+  choice,
+  onChoiceChange,
+  onUpload,
+  onUploaded,
+  onRemove,
+  onRemoved,
+}: {
+  logo: WatermarkLogoInfo | null;
+  loading: boolean;
+  loadError: string | null;
+  enabled: boolean;
+  onEnabledChange: (v: boolean) => void;
+  choice: WatermarkLogoOptions;
+  onChoiceChange: (v: WatermarkLogoOptions) => void;
+  onUpload?: (pngBase64: string) => Promise<WatermarkLogoInfo>;
+  onUploaded: () => void;
+  onRemove?: () => Promise<void>;
+  onRemoved: () => void;
+}) {
+  const upload = useAction();
+  const remove = useAction();
+  // Chọn ảnh hỏng/lớn quá cỡ là lỗi của người dùng, không phải lỗi máy chủ: giữ nguyên câu.
+  const pickAndUpload = () =>
+    upload.run(async () => {
+      let picked: { pngBase64: string } | null;
+      try {
+        picked = logoPicker ? await logoPicker() : null;
+      } catch (e) {
+        throw new UserError(e instanceof Error ? e.message : 'Không chọn được logo.');
+      }
+      if (!picked || !onUpload) return;
+      await onUpload(picked.pngBase64);
+      onUploaded();
+    });
+
+  return (
+    <>
+      <Field label="Logo studio (không bắt buộc)">
+        {loading ? <Text style={s.caption}>Đang tải logo…</Text> : null}
+        {!loading && loadError ? <ErrorText>{loadError}</ErrorText> : null}
+        {!loading && !loadError && logo ? (
+          <View style={s.logoRow}>
+            <Image
+              source={{ uri: logoDataUrl(logo.pngBase64) }}
+              style={s.logoPreview}
+              resizeMode="contain"
+              accessibilityLabel="Logo studio hiện tại"
+            />
+            <View style={s.logoMeta}>
+              <Text style={s.caption}>{`${logo.width}×${logo.height} px · ${formatBytes(logo.byteSize)}`}</Text>
+              <View style={s.logoButtons}>
+                {logoPicker ? (
+                  <Button
+                    label="Đổi logo"
+                    variant="secondary"
+                    loading={upload.busy}
+                    onPress={() => void pickAndUpload()}
+                  />
+                ) : null}
+                {onRemove ? (
+                  <Button
+                    label="Xoá logo"
+                    variant="danger"
+                    loading={remove.busy}
+                    onPress={() =>
+                      void remove.run(async () => {
+                        await onRemove();
+                        onRemoved();
+                      })
+                    }
+                  />
+                ) : null}
+              </View>
+            </View>
+          </View>
+        ) : null}
+        {!loading && !loadError && !logo ? (
+          <View style={s.logoEmpty}>
+            {logoPicker && onUpload ? (
+              <Button label="Chọn logo" variant="secondary" loading={upload.busy} onPress={() => void pickAndUpload()} />
+            ) : (
+              <Text style={s.caption}>
+                Bản này chưa chọn được ảnh từ thư viện. Trên iOS, logo chọn qua module ảnh của ứng dụng.
+              </Text>
+            )}
+            <Text style={s.caption}>PNG hoặc JPEG, tối đa 2 MB. Máy chủ chuẩn hoá lại ảnh trước khi lưu.</Text>
+          </View>
+        ) : null}
+        {upload.error ? <ErrorText>{upload.error}</ErrorText> : null}
+        {remove.error ? <ErrorText>{remove.error}</ErrorText> : null}
+      </Field>
+
+      <ToggleRow
+        label="Đóng logo lên ảnh"
+        hint={
+          !logo
+            ? 'Tải logo lên trước, rồi bật để đóng lên mọi ảnh khách xem.'
+            : enabled
+              ? 'Logo được chụp vào link lúc tạo. Chữ đóng dấu vẫn ở góc dưới bên phải.'
+              : 'Logo hiện không đóng lên ảnh của link mới.'
+        }
+        value={enabled}
+        onChange={onEnabledChange}
+        disabled={!logo}
+      />
+      {logo && enabled ? (
+        <>
+          <Field label="Vị trí logo" hint={logoPlacementHint(choice.position)}>
+            <ChipGroup
+              label="Vị trí logo"
+              options={LOGO_POSITIONS}
+              value={choice.position}
+              onChange={position => onChoiceChange({ ...choice, position })}
+              scroll
+            />
+          </Field>
+          <Field label="Cỡ logo">
+            <ChipGroup
+              label="Cỡ logo"
+              options={LOGO_SIZES}
+              value={choice.scale}
+              onChange={scale => onChoiceChange({ ...choice, scale })}
+            />
+          </Field>
+          <Field label="Độ rõ logo">
+            <ChipGroup
+              label="Độ rõ logo"
+              options={LOGO_OPACITIES}
+              value={choice.opacity}
+              onChange={opacity => onChoiceChange({ ...choice, opacity })}
+            />
+          </Field>
+        </>
+      ) : null}
+    </>
   );
 }
 
@@ -250,6 +437,7 @@ function ShareCard({
         <Text style={[s.name, s.grow]} numberOfLines={1}>
           {share.title || 'Không có tiêu đề'}
         </Text>
+        {shareHasLogo(share) ? <Pill label="Logo" tone="accent" /> : null}
         {share.hasPassword ? <Pill label="Có mật khẩu" /> : null}
         <Pill label={expiryText(share, now)} tone={active ? 'success' : 'neutral'} dot={active} />
       </View>
@@ -393,4 +581,12 @@ const s = StyleSheet.create({
   pickImg: { width: 64, height: 64, borderRadius: radius.sm, overflow: 'hidden' },
   comment: { borderLeftWidth: 2, borderLeftColor: colors.border, paddingLeft: spacing.md, gap: 2 },
   commentText: { ...typography.body, fontSize: 14, lineHeight: 20 },
+  logoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  logoPreview: {
+    width: 72, height: 56, borderRadius: radius.sm,
+    backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.border,
+  },
+  logoMeta: { flex: 1, gap: spacing.sm },
+  logoButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  logoEmpty: { alignItems: 'flex-start', gap: spacing.sm },
 });

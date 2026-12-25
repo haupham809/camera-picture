@@ -271,3 +271,38 @@ func TestLinkOIDCToSignedInUser(t *testing.T) {
 		t.Errorf("sai nonce: %v", err)
 	}
 }
+
+// TestOIDCSignInIgnoresTOTP: TOTP chỉ gác đường mật khẩu. Apple/Google đã tự làm
+// xác thực hai lớp ở phía họ, nên bắt thêm mã TOTP ở đây chỉ khoá người dùng ra
+// ngoài mà không chặn được kẻ đã chiếm tài khoản Apple/Google.
+func TestOIDCSignInIgnoresTOTP(t *testing.T) {
+	ctx := context.Background()
+	e := newLinkEnv(t)
+	const email = "nguoi-dung@example.com"
+
+	_, user, err := e.svc.SignInWithOIDC(ctx, auth.ProviderGoogle,
+		e.mint(t, "google-totp", email, true), linkNonce, "")
+	if err != nil {
+		t.Fatalf("đăng nhập Google lần đầu: %v", err)
+	}
+	setup, err := e.svc.SetupTOTP(ctx, user.ID, "", "192.0.2.1")
+	if err != nil {
+		t.Fatalf("SetupTOTP: %v", err)
+	}
+	code, err := auth.TOTPCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.ConfirmTOTP(ctx, user.ID, code, "192.0.2.1"); err != nil {
+		t.Fatalf("ConfirmTOTP: %v", err)
+	}
+
+	token, again, err := e.svc.SignInWithOIDC(ctx, auth.ProviderGoogle,
+		e.mint(t, "google-totp", email, true), linkNonce, "")
+	if err != nil || token == "" || again.ID != user.ID {
+		t.Fatalf("đăng nhập Google sau khi bật TOTP: token=%q user=%q err=%v", token, again.ID, err)
+	}
+	if _, err := e.svc.Authenticate(ctx, token); err != nil {
+		t.Fatalf("token OIDC không dùng được: %v", err)
+	}
+}

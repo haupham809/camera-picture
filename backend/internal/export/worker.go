@@ -20,9 +20,11 @@ type Config struct {
 	Objects Objects
 	// LUTs là nil thì ảnh có preset sẽ xuất HỎNG chứ không lặng lẽ bỏ LUT: bản giao
 	// khách sai màu tệ hơn một thông báo lỗi.
-	LUTs  LUTs
-	Store StoreAsset
-	Log   *slog.Logger
+	LUTs LUTs
+	// Delivery là nil thì bản xuất không nhúng thông tin giao ảnh (như trước).
+	Delivery DeliveryProfiles
+	Store    StoreAsset
+	Log      *slog.Logger
 
 	// Workers giới hạn số ảnh kết xuất cùng lúc. Mỗi ảnh 45MP giữ khoảng 250–400MB
 	// khi xuất nguyên cỡ, nên đây là giới hạn BỘ NHỚ trước khi là giới hạn CPU.
@@ -291,5 +293,5 @@ func (w *Worker) renderBest(ctx context.Context, job Job, im Image) (Rendered, p
 }
 
 func (c Config) renderer() Renderer {
-	return Renderer{Objects: c.Objects, LUTs: c.LUTs, Limits: c.Limits}
+	return Renderer{Objects: c.Objects, LUTs: c.LUTs, Limits: c.Limits, Delivery: c.Delivery}
 }

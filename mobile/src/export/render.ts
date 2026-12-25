@@ -1,5 +1,13 @@
 import { FilterMode, ImageFormat, MipmapMode, Skia, TileMode, type SkImage } from '@shopify/react-native-skia';
 import type { Adjustments } from '../color/adjust';
+import {
+  cleanCrop,
+  isNeutralCrop,
+  makeCropView,
+  orientedToOutput,
+  skiaMatrix,
+  type Crop,
+} from '../color/crop';
 import { decodeInlineImage, makeGradedShader, makeLutShader } from '../color/haldLut';
 import type { RenderedImage } from './deviceExport';
 
@@ -12,23 +20,32 @@ async function load(uri: string): Promise<SkImage | null> {
 /**
  * Dựng JPEG đã áp màu trên GPU của máy, bằng ĐÚNG shader mà màn hình đang dùng.
  *
- * Kích thước bằng ảnh nguồn, tức JPEG xem trước nhúng trong RAW: đủ gửi khách xem,
- * không phải bản in. Vì vậy chuỗi base64 qua cầu JavaScript chỉ cỡ 1-2MB; đừng dùng
- * đường này cho ảnh cỡ đầy đủ.
+ * Kích thước bằng ảnh nguồn (hoặc vùng đã cắt), tức JPEG xem trước nhúng trong
+ * RAW: đủ gửi khách xem, không phải bản in. Vì vậy chuỗi base64 qua cầu JavaScript
+ * chỉ cỡ 1-2MB; đừng dùng đường này cho ảnh cỡ đầy đủ.
+ *
+ * Cắt/xoay: SkImage đã ở chiều đúng theo EXIF khi giải mã. Canvas nhận ma trận
+ * ảnh-nguồn -> đầu-ra (cùng công thức với color/crop.ts và server), còn shader
+ * chạy trên toạ độ pixel nguồn nên màu và LUT không đổi.
  */
 export async function renderGraded(
   uri: string,
   lutUri: string | null,
   amount: number,
   adjustments: Adjustments,
+  crop?: Crop | null,
 ): Promise<RenderedImage> {
   const image = await load(uri);
   if (!image) throw new Error('không đọc được ảnh nguồn');
   const lut = lutUri ? await load(lutUri) : null;
   if (lutUri && !lut) throw new Error('không đọc được màu của preset');
 
-  const width = image.width();
-  const height = image.height();
+  const natW = image.width();
+  const natH = image.height();
+  const cropped = !!crop && !isNeutralCrop(crop);
+  const view = cropped ? makeCropView(cleanCrop(crop), natW, natH, 1) : null;
+  const width = view ? view.outW : natW;
+  const height = view ? view.outH : natH;
   const surface = Skia.Surface.MakeOffscreen(width, height);
   if (!surface) throw new Error('không đủ bộ nhớ đồ hoạ');
 
@@ -36,7 +53,13 @@ export async function renderGraded(
   const paint = Skia.Paint();
   // Shader luôn đòi hai ảnh con; không có LUT thì truyền lại ảnh nguồn với cường độ 0.
   paint.setShader(makeGradedShader(source, lut ? makeLutShader(lut) : source, lut ? amount : 0, adjustments));
-  surface.getCanvas().drawPaint(paint);
+  const canvas = surface.getCanvas();
+  if (view) {
+    canvas.save();
+    canvas.concat([...skiaMatrix(orientedToOutput(view))]);
+  }
+  canvas.drawPaint(paint);
+  if (view) canvas.restore();
   surface.flush();
 
   const base64 = surface.makeImageSnapshot().encodeToBase64(ImageFormat.JPEG, QUALITY);

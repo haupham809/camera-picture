@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"image/png"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
@@ -149,6 +151,18 @@ func TestGalleryRender(t *testing.T) {
 		t.Errorf("preset đã xoá: phải còn phần chỉnh màu, độ sáng %v", m)
 	}
 
+	// Chỉ cắt: vẫn phải tính là "đã chỉnh" và ra đúng kích thước đã cắt.
+	edit(protocol.PutEditRequest{Overrides: map[string]any{"crop": map[string]any{
+		"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5, "angle": 0.0,
+	}}})
+	cut := must(req)
+	if cut == nil {
+		t.Fatal("ảnh chỉ cắt bị album coi là chưa chỉnh")
+	}
+	if im, err := jpeg.Decode(bytes.NewReader(cut)); err != nil || im.Bounds().Dx() != 150 || im.Bounds().Dy() != 100 {
+		t.Errorf("album không cắt đúng: %v %v", err, im.Bounds())
+	}
+
 	// Ảnh chụp khi buổi có màu sẵn: khách thấy màu đó dù chưa ai mở tấm ảnh ra chỉnh.
 	if _, err := st.SetSessionLook(ctx, sess.ID, &protocol.Look{Overrides: map[string]any{"exposure": 1.0}}); err != nil {
 		t.Fatal(err)
@@ -257,5 +271,175 @@ func TestGalleryRenderCache(t *testing.T) {
 	}
 	if b, err := g.once(ctx, "loi", sized(5)); err != nil || len(b) != 5 {
 		t.Errorf("sau lỗi phải thử lại được: %v", err)
+	}
+}
+
+func solidLogo(t *testing.T, w, h int, c color.NRGBA) watermark.LogoImage {
+	t.Helper()
+	im := nrgbaLogoForTest(w, h, c)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, im); err != nil {
+		t.Fatal(err)
+	}
+	logo, err := watermark.NormalizeLogo(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return logo
+}
+
+func nrgbaLogoForTest(w, h int, c color.NRGBA) *image.NRGBA {
+	im := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(im, im.Rect, image.NewUniform(c), image.Point{}, draw.Src)
+	return im
+}
+
+func pixel(jpegData []byte, x, y int) (r, g, b uint8) {
+	im, err := jpeg.Decode(bytes.NewReader(jpegData))
+	if err != nil {
+		return 0, 0, 0
+	}
+	c := color.RGBAModel.Convert(im.At(x, y)).(color.RGBA)
+	return c.R, c.G, c.B
+}
+
+// Album đóng cả chữ lẫn logo; đổi logo hoặc tham số phải ra ảnh mới, cùng logo
+// thì lấy từ cache và không đọc lại PNG từ cơ sở dữ liệu.
+func TestGalleryRenderLogo(t *testing.T) {
+	ctx := context.Background()
+	st := memory.New(ids.New, time.Now)
+	sess, _ := st.CreateSession(ctx, "chu", "Cưới", "", time.Now())
+	res, err := st.BatchUpsertImages(ctx, sess.ID, []protocol.ImageInput{{ClientID: "a", Filename: "a.NEF", Format: "NEF", IsRaw: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.IDs["a"]
+	if err := st.ConfirmAsset(ctx, id, store.AssetCommit{Tier: protocol.TierPreview, Provider: storage.ProviderManaged,
+		StorageKey: "k", ByteSize: 1, QuotaBytes: -1}); err != nil {
+		t.Fatal(err)
+	}
+	src := image.NewRGBA(image.Rect(0, 0, 300, 200))
+	draw.Draw(src, src.Rect, image.NewUniform(color.Gray{100}), image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	red, blue := solidLogo(t, 60, 30, color.NRGBA{255, 0, 0, 255}), solidLogo(t, 60, 30, color.NRGBA{0, 0, 255, 255})
+	snaps := map[string]gallery.ShareLogo{
+		"s1": {PNG: red.PNG, SHA256: red.SHA256, Position: watermark.PosBottomLeft, Scale: 0.5, Opacity: 0.85},
+		"s2": {PNG: blue.PNG, SHA256: blue.SHA256, Position: watermark.PosBottomLeft, Scale: 0.5, Opacity: 0.85},
+		"s3": {PNG: red.PNG, SHA256: red.SHA256},
+	}
+	var loads atomic.Int32
+	g := newGalleryRenderer(st, managedRef, &fakeFiles{data: buf.Bytes()}, noLUTs{})
+	g.logo = func(_ context.Context, shareID string) (gallery.ShareLogo, error) {
+		loads.Add(1)
+		snap, ok := snaps[shareID]
+		if !ok {
+			return gallery.ShareLogo{}, gallery.ErrNotFound
+		}
+		return snap, nil
+	}
+	base := gallery.RenderRequest{
+		OwnerID: "chu", ImageID: id, Tier: protocol.TierPreview, Watermark: "© Ảnh Việt", ShareID: "s1",
+		Logo: &gallery.ShareLogo{Position: watermark.PosBottomLeft, Scale: 0.5, Opacity: 0.85, SHA256: red.SHA256},
+	}
+	render := func(r gallery.RenderRequest) []byte {
+		t.Helper()
+		b, err := g.render(ctx, r)
+		if err != nil {
+			t.Fatalf("render: %v", err)
+		}
+		if len(b) == 0 {
+			t.Fatal("không có ảnh dựng")
+		}
+		return b
+	}
+
+	first := render(base)
+	// Logo 100×50 ở góc trái dưới (lề 6, cạnh ngắn 200, scale 0.5); chữ ở góc phải dưới.
+	r, gr, b := pixel(first, 56, 169)
+	if r < 180 || gr > 60 || b > 60 {
+		t.Errorf("logo đỏ ở góc trái dưới: %d,%d,%d", r, gr, b)
+	}
+	withText, _ := jpeg.Decode(bytes.NewReader(first))
+	textSeen := false
+	for x := 150; x < 300 && !textSeen; x++ {
+		for y := 180; y < 200; y++ {
+			if r, _, _, _ := withText.At(x, y).RGBA(); r>>8 > 170 {
+				textSeen = true
+			}
+		}
+	}
+	if !textSeen {
+		t.Error("chữ đóng dấu không còn ở góc phải dưới")
+	}
+	if r, gr, b := pixel(first, 150, 40); gr < 90 || gr > 110 || r < 90 || r > 110 {
+		t.Errorf("nền bị đổi: %d,%d,%d", r, gr, b)
+	}
+	render(base)
+	if n := loads.Load(); n != 1 {
+		t.Errorf("đọc logo %d lần, lần hai phải lấy ảnh trong cache", n)
+	}
+
+	// Đổi ảnh logo (SHA khác) → khoá cache đổi, ảnh mới có logo xanh.
+	blueReq := base
+	blueReq.ShareID = "s2"
+	blueReq.Logo = &gallery.ShareLogo{Position: watermark.PosBottomLeft, Scale: 0.5, Opacity: 0.85, SHA256: blue.SHA256}
+	second := render(blueReq)
+	if r, gr, b := pixel(second, 56, 169); b < 180 || r > 60 || gr > 60 {
+		t.Errorf("logo xanh ở góc trái dưới: %d,%d,%d", r, gr, b)
+	}
+	if bytes.Equal(first, second) || loads.Load() != 2 {
+		t.Errorf("đổi logo không dựng lại: loads=%d", loads.Load())
+	}
+
+	// Đổi vị trí (cùng ảnh) → góc phải trên, góc trái dưới trở lại nền xám.
+	top := base
+	top.Logo = &gallery.ShareLogo{Position: watermark.PosTopRight, Scale: 0.5, Opacity: 0.85, SHA256: red.SHA256}
+	third := render(top)
+	if r, gr, b := pixel(third, 240, 30); r < 180 || gr > 60 || b > 60 {
+		t.Errorf("logo đỏ ở góc phải trên: %d,%d,%d", r, gr, b)
+	}
+	if r, gr, b := pixel(third, 56, 169); r < 90 || r > 110 || gr < 90 || gr > 110 || b < 90 || b > 110 {
+		t.Errorf("góc trái dưới còn logo cũ: %d,%d,%d", r, gr, b)
+	}
+	if loads.Load() != 3 {
+		t.Errorf("đổi vị trí không dựng lại: loads=%d", loads.Load())
+	}
+
+	// Đổi độ rõ → ảnh khác (đỏ nhạt hơn).
+	faint := base
+	faint.Logo = &gallery.ShareLogo{Position: watermark.PosBottomLeft, Scale: 0.5, Opacity: 0.2, SHA256: red.SHA256}
+	fourth := render(faint)
+	r1, _, _ := pixel(first, 56, 169)
+	r2, _, _ := pixel(fourth, 56, 169)
+	if r2 >= r1-30 || bytes.Equal(fourth, first) || loads.Load() != 4 {
+		t.Errorf("đổi độ rõ: đỏ %d vs %d, loads=%d", r2, r1, loads.Load())
+	}
+
+	// Thiếu ảnh logo, ảnh rỗng, hay lệch SHA: lỗi, không bao giờ trả ảnh không logo.
+	missing := base
+	missing.ShareID = "khong-co"
+	missing.Logo = &gallery.ShareLogo{Position: watermark.PosBottomLeft, Scale: 0.5, Opacity: 0.85, SHA256: []byte{1, 2, 3}}
+	if b, err := g.render(ctx, missing); err == nil || b != nil {
+		t.Errorf("thiếu logo: %d byte, %v", len(b), err)
+	}
+	empty := base
+	empty.ShareID = "s3"
+	empty.Logo = &gallery.ShareLogo{Position: watermark.PosBottomLeft, Scale: 0.5, Opacity: 0.85}
+	if b, err := g.render(ctx, empty); err == nil || b != nil {
+		t.Errorf("logo lệch SHA: %d byte, %v", len(b), err)
+	}
+	// Ảnh logo rỗng dù SHA khớp cũng là lỗi.
+	snaps["s4"] = gallery.ShareLogo{PNG: nil, SHA256: []byte{9, 9, 9}}
+	noPNG := base
+	noPNG.ShareID = "s4"
+	noPNG.Logo = &gallery.ShareLogo{Position: watermark.PosBottomLeft, Scale: 0.5, Opacity: 0.85, SHA256: []byte{9, 9, 9}}
+	if b, err := g.render(ctx, noPNG); err == nil || b != nil {
+		t.Errorf("logo rỗng: %d byte, %v", len(b), err)
+	}
+	if b, err := g.render(ctx, base); err != nil || b == nil {
+		t.Errorf("cache bị hỏng sau lỗi: %v", err)
 	}
 }

@@ -15,6 +15,7 @@
  */
 
 import { ApiClient, pullAllChanges, toApiError, type ImageInput } from '@app/api/client';
+import { isMfaChallenge } from '@app/account/types';
 import type { XhrLike } from '@app/api/eventStream';
 import { NEUTRAL } from '@app/color/adjust';
 import { createFeaturesApi } from '@app/features/api';
@@ -25,6 +26,7 @@ import { effectiveLook, photoLookPatch, toSessionLook } from '@app/state/look';
 import { PresetStore } from '@app/state/presets';
 import { EventFeed, type HintKind } from '@app/state/eventFeed';
 import { SessionSync } from '@app/state/sessionSync';
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as http from 'node:http';
 import * as https from 'node:https';
@@ -371,16 +373,71 @@ async function featureTests(c: ApiClient) {
   await expectError('chữ đóng dấu quá dài bị từ chối',
     () => api.createShare(session.ID, { watermark: 'x'.repeat(61) }), 'invalid_input');
 
+  // Logo studio: lưu theo tài khoản, chụp vào link lúc tạo.
+  console.log('\nLogo studio');
+  const RED_LOGO = 'iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAU0lEQVR4nOzPAQ2AMBDAQELQ8f5FIWYutqS7U9B+/8xzk/d0wG6G6wzXGa4zXGe4znCd4TrDdYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuWwEAAP//qe8BawBUhs0AAAAASUVORK5CYII=';
+  const DEMO_LOGO = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABQCAYAAACeXX40AAACmUlEQVR4nOzdMXLbOhSF4YiTJaTPDlOnSYqkUa0dutce7JE89HAkggQh4J4D8v/KJ1OPGf2+IDQS/f1boR+/f72XHov9uZ4vp5Ljsg4iNpTIiXLxBwgPNSyFOKQeID7UstTSbIDEh9pSTT0FSHxoZa6tYe0HgJoeGxtSDwCtTFtLbkKACPcAmX6INjbHBIQUAUKKACFFgJA6sQGBEhMQUgQIKQKEVLcBvv35pz4FVGC/CSkJ7ef/v03OBfVZBlhzuhGjN6sAWy6rhOjJ5hqw9TUd14yeLAKMioMI/UiXYGUQrZbk3H8TlwSfZBPw1fhefQGZhh6K74wQKRXb3H8nrL5IJuCWZWrrpNtyDLHqhQeY86KXhFf6HESoFRpgbnw1EaE3i7dhRq12huw4fYUFuDZlWkey9vxMQQ2rCYjjsQgwaolkKfYTEmAvy1sv57kn8gkYPZWYgl7kAeLYCBBSBAgpAoRU8wCXdpaqDcHS/5edcKzmATq+2I6/FEfFEgwpAoQUAUKKACElDzB6I8Iu10tIgL3sLHs5zz2x+FbcbSpFvPhO08/lXNS/dPIlGMcWFqD6I/HqrwRgntUEbBWhy3KHZ6EBKr4iqfgqKPKFT8DcCF8NMfc5iE9LsgRvuXXG1hC3HEN8ehZvw6yZC+oWD9d2/ZNtQtS3V2P6eZBOwDGCyElGeF5sblIeESHx+bF5H1B9bxho2EzAKf5OyHFYBjjFX0raN/sAU6I+QYO2ug0Q+2CzCcExESCkhuv5clKfBI7p1h4TEFIECCkChBQBQuoeIBsRRBubYwJC6itApiCiTFsbUg8ALTw29rQEEyFamWtr9hqQCFFbqqnkJoQIUctSS1mR8ZEtlMgZYsVTjigxVbpifgQAAP//vNT9RQaOiC4AAAAASUVORK5CYII=';
+  check('chưa có logo thì tài khoản chưa thấy logo', (await api.getWatermarkLogo()) === null);
+  await expectError('chưa có logo mà đòi đóng logo bị từ chối',
+    () => api.createShare(session.ID, { watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85 } }), 'invalid_input');
+  const redLogo = await api.putWatermarkLogo(RED_LOGO);
+  check('tải logo lên: máy chủ chuẩn hoá và trả kích thước',
+    redLogo.width === 80 && redLogo.height === 40 && redLogo.byteSize > 0 && redLogo.sha256.length === 64,
+    JSON.stringify({ w: redLogo.width, h: redLogo.height, size: redLogo.byteSize }));
+  const fetchedLogo = await api.getWatermarkLogo();
+  check('đọc lại đúng logo đã tải', fetchedLogo?.sha256 === redLogo.sha256 && fetchedLogo.pngBase64 === redLogo.pngBase64);
+  await expectError('tỉ lệ logo ngoài khoảng bị từ chối',
+    () => api.createShare(session.ID, { watermarkLogo: { position: 'center', scale: 0.9, opacity: 0.5 } }), 'invalid_input');
+  await expectError('vị trí logo lạ bị từ chối',
+    () => api.createShare(session.ID, { watermarkLogo: { position: 'bottom' as never, scale: 0.2, opacity: 0.5 } }), 'invalid_input');
+  const withLogo = await api.createShare(session.ID, {
+    graded: true, watermark: '© Studio Thử',
+    watermarkLogo: { position: 'bottom-left', scale: 0.4, opacity: 1 },
+  });
+  const boldRow = (await api.listShares(session.ID)).find(x => x.id === withLogo.id);
+  check('link có logo ghi rõ vị trí, cỡ và SHA trong danh sách',
+    boldRow?.hasLogo === true && boldRow.watermarkLogo?.position === 'bottom-left' &&
+      boldRow.watermarkLogo.scale === 0.4 && boldRow.watermarkLogo.opacity === 1 && boldRow.watermarkLogo.sha256 === redLogo.sha256,
+    JSON.stringify(boldRow));
+  const logoPhoto = await photo(withLogo.token, id(0));
+  check('album có logo trả ảnh đã đóng logo, khác bản không logo',
+    logoPhoto.status === 200 && !!jpegSize(logoPhoto.bytes) && !logoPhoto.bytes.equals(darker.bytes),
+    `HTTP ${logoPhoto.status}, ${logoPhoto.bytes.length} byte`);
+
+  // Đổi logo tài khoản: link cũ giữ logo đã chụp, link mới dùng logo mới.
+  const demoLogo = await api.putWatermarkLogo(DEMO_LOGO);
+  const newerLogo = await api.createShare(session.ID, {
+    graded: true, watermarkLogo: { position: 'top-right', scale: 0.3, opacity: 0.7 },
+  });
+  const [oldAgain, newPhoto] = [await photo(withLogo.token, id(0)), await photo(newerLogo.token, id(0))];
+  check('đổi logo không làm đổi ảnh của link cũ', oldAgain.status === 200 && oldAgain.bytes.equals(logoPhoto.bytes));
+  check('link mới dùng logo mới', newPhoto.status === 200 && !newPhoto.bytes.equals(logoPhoto.bytes) &&
+    demoLogo.sha256 !== redLogo.sha256);
+  const newerRow = (await api.listShares(session.ID)).find(x => x.id === newerLogo.id);
+  check('link mới ghi SHA logo mới', newerRow?.watermarkLogo?.sha256 === demoLogo.sha256 && newerRow.watermarkLogo.position === 'top-right');
+  await api.deleteWatermarkLogo();
+  check('xoá logo xong tài khoản không còn logo', (await api.getWatermarkLogo()) === null);
+  await expectError('xoá logo rồi tạo link đóng logo bị từ chối',
+    () => api.createShare(session.ID, { watermarkLogo: { position: 'center', scale: 0.22, opacity: 0.85 } }), 'invalid_input');
+  const afterDelete = await photo(withLogo.token, id(0));
+  check('xoá logo tài khoản không làm mất logo của link cũ', afterDelete.status === 200 && afterDelete.bytes.equals(logoPhoto.bytes));
+
   // Tải về: phải bật riêng từng link, và ZIP chứa đúng ảnh khách đang xem.
   const zipOf = (token: string, q = '') => fetch(`${BASE}/g/${token}/download${q}`, { headers: { Cookie: cookie } });
   check('link không bật tải ảnh thì bị từ chối', (await zipOf(share.token)).status === 403);
-  const takeaway = await api.createShare(session.ID, { graded: true, watermark: '© Studio Thử', allowDownload: true });
+  // Tái tải logo để link tải về có cả chữ lẫn logo.
+  await api.putWatermarkLogo(RED_LOGO);
+  const takeaway = await api.createShare(session.ID, {
+    graded: true, watermark: '© Studio Thử',
+    watermarkLogo: { position: 'bottom-left', scale: 0.4, opacity: 1 }, allowDownload: true,
+  });
   const zip = await zipOf(takeaway.token);
   const zipBytes = Buffer.from(await zip.arrayBuffer());
   const shown = await photo(takeaway.token, id(0));
-  check('ZIP chứa đúng ảnh đã chỉnh màu và đóng dấu',
+  check('ZIP chứa đúng ảnh đã chỉnh màu, đóng dấu và logo',
     zip.headers.get('content-type') === 'application/zip' && zipBytes.includes('PK\x05\x06', 0, 'latin1') &&
-      zipBytes.includes(shown.bytes) && !zipBytes.includes(original.bytes), `HTTP ${zip.status}, ${zipBytes.length} byte`);
+      zipBytes.includes(shown.bytes) && !zipBytes.includes(original.bytes) && !shown.bytes.equals(darker.bytes),
+    `HTTP ${zip.status}, ${zipBytes.length} byte`);
   const one = await fetch(`${BASE}/g/${takeaway.token}/photos/${id(0)}/download`);
   check('tải một ảnh ra đúng ảnh đang xem', Buffer.from(await one.arrayBuffer()).equals(shown.bytes) &&
     (one.headers.get('content-disposition') ?? '').startsWith('attachment'));
@@ -396,6 +453,127 @@ async function featureTests(c: ApiClient) {
   check('xoá buổi chụp thì link của khách cũng chết', (await photo(styled.token, id(0))).status === 404);
   await expectError('buổi đã xoá không còn đồng bộ được', () => c.changes(session.ID, 0), 'not_found');
   check('xoá buổi chụp trả lại dung lượng', (await c.storageUsage()).usedBytes < usedBefore, `${usedBefore}`);
+}
+
+// --- TOTP (RFC 6238) tính phía client để kiểm thử với server thật ---
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function base32Decode(s: string): Buffer {
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of s.toUpperCase().replace(/=+$/, '')) {
+    const idx = BASE32.indexOf(ch);
+    if (idx < 0) throw new Error(`ký tự base32 lạ: ${ch}`);
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((value >>> bits) & 0xff);
+    }
+  }
+  return Buffer.from(out);
+}
+
+function totpCode(secret: string, atMs: number): string {
+  const counter = Math.floor(atMs / 1000 / 30);
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(counter));
+  const mac = createHmac('sha1', base32Decode(secret)).update(msg).digest();
+  const off = mac[mac.length - 1]! & 0x0f;
+  const bin =
+    ((mac[off]! & 0x7f) << 24) | (mac[off + 1]! << 16) | (mac[off + 2]! << 8) | mac[off + 3]!;
+  return String(bin % 1_000_000).padStart(6, '0');
+}
+
+async function totpTests() {
+  console.log('\nXác thực hai lớp (TOTP)');
+  const password = 'mat-khau-du-dai-12';
+  const email = uniqueEmail();
+  const c = newClient();
+  await c.signUp(email, password, 'Người Dùng');
+
+  const before = await c.totpStatus();
+  check('TOTP ban đầu tắt', !before.enabled && before.backupCodesRemaining === 0);
+  await expectError('bật TOTP cần đúng mật khẩu hiện tại', () => c.totpSetup('sai-mat-khau-dai'), 'unauthorized');
+  const setup = await c.totpSetup(password);
+  check(
+    'setup trả bí mật base32 và liên kết otpauth',
+    setup.secret.length === 32 &&
+      !setup.secret.includes('=') &&
+      setup.otpauthUri.startsWith('otpauth://totp/hfoto:') &&
+      setup.otpauthUri.includes(`secret=${setup.secret}`),
+    setup.otpauthUri,
+  );
+  const pending = await c.totpStatus();
+  check('sau setup ở trạng thái chờ xác nhận', pending.pending === true && !pending.enabled);
+
+  // Xác nhận bằng mã bước hiện tại (S). Bước S+1 được server chấp nhận nhờ cửa
+  // sổ lệch ±1, nên đăng nhập ngay sau đó bằng mã S+1 mà không phải đợi 30 giây.
+  const confirmCode = totpCode(setup.secret, Date.now());
+  const confirmed = await c.totpConfirm(confirmCode);
+  check('xác nhận trả 10 mã dự phòng một lần', confirmed.backupCodes.length === 10);
+  check(
+    'mã dự phòng định dạng 4-4-4-4',
+    confirmed.backupCodes.every(x => /^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/.test(x)),
+  );
+  const enabled = await c.totpStatus();
+  check('TOTP đã bật, còn 10 mã dự phòng', enabled.enabled && !enabled.pending && enabled.backupCodesRemaining === 10);
+
+  // Sai mật khẩu vẫn là 401 không nhắc gì tới TOTP.
+  await expectError('sai mật khẩu với tài khoản bật TOTP vẫn 401', () => newClient().signIn(email, 'sai-mat-khau-dai'), 'unauthorized');
+
+  // Đúng mật khẩu: mfaRequired, ticket, KHÔNG token.
+  const fresh = newClient();
+  const first = await fresh.signIn(email, password);
+  check('đăng nhập đúng mật khẩu trả mfaRequired', isMfaChallenge(first) && first.mfaRequired && first.ticket.length > 20 && first.methods.includes('totp') && first.methods.includes('backup_code'));
+  check('chưa có token khi còn thiếu mã', fresh.tokens.get() === null && !('token' in first));
+
+  // Mã sai bị từ chối, không được kích hoạt onUnauthorized (không có phiên).
+  const ticket = isMfaChallenge(first) ? first.ticket : '';
+  const now = Date.now();
+  let bad = '000000';
+  while ([-1, 0, 1].some(d => totpCode(setup.secret, now + d * 30_000) === bad)) bad = String(Number(bad) + 1).padStart(6, '0');
+  await expectError('mã TOTP sai bị từ chối', () => fresh.signInWithTOTP(ticket, { code: bad }), 'unauthorized');
+  check('mã sai không lưu token', fresh.tokens.get() === null);
+  await expectError('phiếu lạ bị từ chối chung một lỗi', () => fresh.signInWithTOTP('phieu-khong-ton-tai', { code: bad }), 'unauthorized');
+
+  // Mã đúng (bước S+1) trên cùng phiếu (còn lượt thử) → token dùng được.
+  const goodCode = totpCode(setup.secret, Date.now() + 30_000);
+  const signed = await fresh.signInWithTOTP(ticket, { code: goodCode });
+  check('mã TOTP đúng trả token', !!signed.token && fresh.tokens.get() === signed.token);
+  const me = await fresh.me();
+  check('token TOTP dùng được trên /v1/me', me.email === email.toLowerCase() && me.id === signed.user.id);
+
+  // Phát lại cùng mã ở phiếu mới → 401.
+  const again = newClient();
+  const second = await again.signIn(email, password);
+  const ticket2 = isMfaChallenge(second) ? second.ticket : '';
+  await expectError('phát lại mã đã dùng bị từ chối', () => again.signInWithTOTP(ticket2, { code: goodCode }), 'unauthorized');
+  // Phiếu đã dùng của lần thành công không dùng lại được.
+  await expectError('phiếu đã dùng không dùng lại được', () => fresh.signInWithTOTP(ticket, { code: goodCode }), 'unauthorized');
+
+  // Mã dự phòng dùng đúng một lần.
+  const bk = newClient();
+  const third = await bk.signIn(email, password);
+  const ticket3 = isMfaChallenge(third) ? third.ticket : '';
+  const viaBackup = await bk.signInWithTOTP(ticket3, { backupCode: confirmed.backupCodes[0]! });
+  check('mã dự phòng đăng nhập được', !!viaBackup.token && (await bk.me()).id === signed.user.id);
+  const bk2 = newClient();
+  const fourth = await bk2.signIn(email, password);
+  const ticket4 = isMfaChallenge(fourth) ? fourth.ticket : '';
+  await expectError('mã dự phòng chỉ dùng một lần', () => bk2.signInWithTOTP(ticket4, { backupCode: confirmed.backupCodes[0]! }), 'unauthorized');
+  const afterBackup = await c.totpStatus();
+  check('số mã dự phòng giảm còn 9', afterBackup.backupCodesRemaining === 9);
+
+  // Tắt TOTP bằng mật khẩu → đăng nhập mật khẩu thường lại trả token ngay.
+  await expectError('tắt TOTP sai mật khẩu bị từ chối', () => c.totpDisable({ password: 'sai-mat-khau-dai' }), 'unauthorized');
+  await c.totpDisable({ password });
+  const after = await c.totpStatus();
+  check('sau khi tắt TOTP tắt hẳn', !after.enabled && !after.pending && after.backupCodesRemaining === 0);
+  const normal = await newClient().signIn(email, password);
+  check('đăng nhập mật khẩu thường trở lại bình thường', !isMfaChallenge(normal) && !!normal.token);
 }
 
 async function main() {
@@ -451,6 +629,9 @@ async function main() {
       'not_configured',
     );
   }
+
+  // --- xác thực hai lớp ---
+  await totpTests();
 
   // --- buổi chụp và đồng bộ ---
   console.log('\nBuổi chụp và đồng bộ');
@@ -686,6 +867,35 @@ async function main() {
     'unauthorized',
   );
 
+  // --- hồ sơ giao ảnh ---
+  console.log('\nHồ sơ giao ảnh');
+  const emptyProfile = await c.deliveryProfile();
+  check('chưa đặt thì trả hồ sơ rỗng', !emptyProfile.creator && !emptyProfile.email && !emptyProfile.licenseUrl);
+  const profile = {
+    creator: 'Nguyễn Văn Ảnh',
+    copyright: '© 2026 Studio Ảnh Việt',
+    credit: 'Ảnh: Studio Ảnh Việt',
+    email: 'anh@studio.vn',
+    website: 'https://studio.vn',
+    usageTerms: 'Chỉ dùng cho mục đích cá nhân',
+    licenseUrl: 'https://creativecommons.org/licenses/by-nc/4.0/',
+    caption: 'Ảnh cưới Đà Lạt',
+  };
+  const savedProfile = await c.putDeliveryProfile({ ...profile, creator: '  Nguyễn Văn Ảnh  ' });
+  check(
+    'lưu hồ sơ: server cắt khoảng trắng hai đầu',
+    savedProfile.creator === profile.creator && savedProfile.copyright === profile.copyright && savedProfile.licenseUrl === profile.licenseUrl,
+    savedProfile,
+  );
+  const readBack = await c.deliveryProfile();
+  check('đọc lại đúng hồ sơ vừa lưu', JSON.stringify(readBack) === JSON.stringify(profile), readBack);
+  await expectError('email sai bị từ chối', () => c.putDeliveryProfile({ ...profile, email: 'khong-phai-email' }), 'invalid_input');
+  check('hồ sơ cũ còn nguyên sau lần lưu hỏng', (await c.deliveryProfile()).email === profile.email);
+  const stranger = newClient();
+  await stranger.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  check('người khác không thấy hồ sơ của tôi', (await stranger.deliveryProfile()).email === '');
+  await c.putDeliveryProfile(profile);
+
   // --- quản lý buổi chụp ---
   console.log('\nTìm và đổi tên buổi chụp');
   const wedding = await c.createSession('Cưới Đức & Hạnh', 'Nguyễn Đức');
@@ -700,6 +910,89 @@ async function main() {
   await expectError('không xoá buổi của người khác', () => attacker.deleteSession(wedding.ID), 'not_found');
   await c.deleteSession(wedding.ID);
   check('xoá xong không còn trong danh sách', (await find('duc hanh')).length === 0);
+
+  // --- lịch sử chỉnh sửa ---
+  console.log('\nLịch sử chỉnh sửa');
+  {
+    const histImg = batch1.ids['S1_00005']!;
+    const firstEdit = await c.putEdit(histImg, {
+      rating: 3, flagged: false, rejected: false, deviceId: 'itest-a', overrides: { exposure: 0.4 },
+    });
+    const secondEdit = await c.putEdit(histImg, {
+      rating: 5, flagged: true, rejected: false, deviceId: 'itest-b', overrides: { exposure: -0.5 },
+    });
+    const before = await c.editHistory(histImg);
+    check(
+      'lịch sử trả về mới nhất trước',
+      before.length === 2 && before[0]?.revision === secondEdit.revision && before[1]?.revision === firstEdit.revision,
+      JSON.stringify(before),
+    );
+    check(
+      'phiên bản giữ đúng trạng thái và thiết bị',
+      before[1]?.rating === 3 && before[1]?.overrides?.exposure === 0.4 &&
+        before[1]?.updatedByDevice === 'itest-a' && !!before[1]?.recordedAt,
+      JSON.stringify(before[1]),
+    );
+    const limited = await c.editHistory(histImg, 1);
+    check('limit cắt bớt nhưng vẫn mới nhất trước', limited.length === 1 && limited[0]?.revision === secondEdit.revision);
+
+    // Gửi lại y hệt: revision mới nhưng không thêm phiên bản trùng.
+    const replay = await c.putEdit(histImg, {
+      rating: 5, flagged: true, rejected: false, deviceId: 'itest-b', overrides: { exposure: -0.5 },
+    });
+    check('gửi lại y hệt vẫn có revision mới', replay.revision > secondEdit.revision);
+    check('… nhưng không thêm phiên bản trùng', (await c.editHistory(histImg)).length === 2);
+
+    // Khôi phục trạng thái đầu: revision mới, hiện trong delta, tự thành phiên bản mới.
+    const cursor = (await pullAllChanges(c, session.ID, 0)).revision;
+    const restored = await c.restoreEdit(histImg, before[1]!.id);
+    check(
+      'khôi phục ghi thành revision mới với trạng thái cũ',
+      restored.revision > replay.revision && restored.rating === 3 && restored.overrides?.exposure === 0.4,
+      JSON.stringify(restored),
+    );
+    const delta = await pullAllChanges(c, session.ID, cursor);
+    check(
+      'bản khôi phục xuất hiện trong delta',
+      delta.edits.some(e => e.imageId === histImg && e.revision === restored.revision && e.rating === 3),
+      JSON.stringify(delta.edits),
+    );
+    const after = await c.editHistory(histImg);
+    check(
+      'bản khôi phục đứng đầu lịch sử, bản cũ còn nguyên',
+      after.length === 3 && after[0]?.revision === restored.revision && after[0]?.rating === 3 &&
+        after[2]?.id === before[1]?.id,
+      JSON.stringify(after),
+    );
+    const syncAfter = new SessionSync(c, session.ID);
+    await syncAfter.sync();
+    check('SessionSync nhận trạng thái vừa khôi phục', syncAfter.getSnapshot().edits.get(histImg)?.rating === 3);
+
+    // Preset đã xoá mềm vẫn khôi phục được.
+    const oldPreset = await c.createBasicPreset('Lịch sử', { exposure: 0.3 });
+    await c.putEdit(histImg, {
+      rating: 4, flagged: false, rejected: false, presetId: oldPreset.id, overrides: { exposure: 0.3 },
+    });
+    await c.putEdit(histImg, { rating: 1, flagged: false, rejected: false, presetId: '', overrides: {} });
+    const withPreset = (await c.editHistory(histImg)).find(e => e.presetId === oldPreset.id);
+    await c.deletePreset(oldPreset.id);
+    const fromPreset = await c.restoreEdit(histImg, withPreset!.id);
+    check(
+      'khôi phục bản có preset đã xoá mềm',
+      fromPreset.presetId === oldPreset.id && fromPreset.rating === 4,
+      JSON.stringify(fromPreset),
+    );
+
+    // Người khác không đọc hay khôi phục được lịch sử ảnh này.
+    await expectError('không đọc được lịch sử ảnh người khác', () => attacker.editHistory(histImg), 'not_found');
+    await expectError(
+      'không khôi phục được ảnh người khác',
+      () => attacker.restoreEdit(histImg, before[0]!.id),
+      'not_found',
+    );
+    await expectError('phiên bản không tồn tại trả not_found', () => c.restoreEdit(histImg, 'khong-co'), 'not_found');
+    check('lịch sử không bị đụng bởi lời gọi lạ', (await c.editHistory(histImg))[0]?.revision === fromPreset.revision);
+  }
 
   // --- lưu trữ ---
   console.log('\nLưu trữ');

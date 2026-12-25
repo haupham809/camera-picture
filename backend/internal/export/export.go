@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/imaging/jpegmeta"
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -66,6 +68,19 @@ type Payload struct {
 	Quality  int `json:"quality"`
 	// Watermark đã được kiểm tra lúc nhận việc.
 	Watermark string `json:"watermark,omitempty"`
+	// WatermarkLogo là logo đóng dấu album. Nằm ngoài JSON của việc xuất: tính năng
+	// chỉ dùng cho album, và ảnh logo có thể tới vài MB — không chỗ nào cần nhét nó
+	// vào payload lưu trong hàng đợi.
+	WatermarkLogo *Logo `json:"-"`
+}
+
+// Logo là logo đã chuẩn hoá (PNG) kèm vị trí đóng lên ảnh album.
+type Logo struct {
+	PNG      []byte
+	SHA256   []byte
+	Position watermark.Position
+	Scale    float64
+	Opacity  float64
 }
 
 // Result là nội dung cột jobs.result khi xong.
@@ -152,6 +167,15 @@ type Objects interface {
 // thật nhưng không có LUT (chỉ gồm thanh chỉnh, đã chép sẵn vào overrides của ảnh).
 type LUTs interface {
 	HaldPNG(ctx context.Context, userID, presetID string) ([]byte, error)
+}
+
+// DeliveryProfiles đọc hồ sơ giao ảnh của nhiếp ảnh gia để nhúng vào bản xuất.
+//
+// Đọc LÚC KẾT XUẤT chứ không chụp vào Payload lúc xếp hàng: người dùng sửa hồ sơ
+// rồi bấm xuất lại thì việc đã xếp hàng từ trước cũng phải nhận hồ sơ mới nhất.
+// nil kèm lỗi nil nghĩa là người dùng chưa đặt gì (hoặc đã xoá hết).
+type DeliveryProfiles interface {
+	DeliveryProfile(ctx context.Context, userID string) (*jpegmeta.Metadata, error)
 }
 
 // Stored mô tả file vừa ghi, để tầng ngoài lưu thành asset.
