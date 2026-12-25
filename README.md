@@ -84,6 +84,7 @@ backend/
   internal/store/storetest/  Bộ test tuân thủ dùng chung
   migrations/           Lược đồ Postgres (nhúng vào binary)
 docs/adr/               Architecture decision records
+docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration nào
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 ```
