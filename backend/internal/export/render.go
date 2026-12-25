@@ -2,6 +2,7 @@ package export
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -39,6 +40,9 @@ type RenderOptions struct {
 	Quality  int
 	// Watermark phải đã qua watermark.Clean. Rỗng là không đóng dấu.
 	Watermark string
+	// Orientation dùng khi JPEG nguồn không tự ghi hướng: JPEG nhúng trong RAW thường
+	// để thẻ đó ở file RAW. 0 là không biết.
+	Orientation int
 }
 
 // Rendered là file JPEG kết quả.
@@ -82,7 +86,7 @@ func Render(ctx context.Context, src []byte, opt RenderOptions, lim Limits) (Ren
 	// Kích thước trước khi xoay. Cạnh dài không đổi khi xoay nên tính ở đây được.
 	b := img.Bounds()
 	w, h := fitLongEdge(b.Dx(), b.Dy(), opt.LongEdge)
-	place := newPlacer(meta.orientation, w, h)
+	place := newPlacer(cmp.Or(meta.orientation, opt.Orientation), w, h)
 	// RGBA chứ không phải NRGBA: jpeg.Encode chỉ có đường nhanh cho RGBA, và ảnh
 	// đục hoàn toàn nên hai dạng giống hệt nhau.
 	dst := image.NewRGBA(image.Rect(0, 0, place.w, place.h))

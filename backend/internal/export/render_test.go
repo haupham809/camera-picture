@@ -124,7 +124,7 @@ func TestOrientation(t *testing.T) {
 					t.Errorf("orientation %d, longEdge %d, góc %d: %v cần %v", o, longEdge, i, img.At(x, y), c)
 				}
 			}
-			if scanJPEG(out.Data).orientation != 1 {
+			if scanJPEG(out.Data).orientation != 0 {
 				t.Error("bản xuất đã xoay sẵn, không được mang thẻ orientation")
 			}
 		}
@@ -306,7 +306,7 @@ func FuzzScanJPEG(f *testing.F) {
 	f.Add(insertSegments([]byte{0xFF, 0xD8, 0xFF, 0xD9}, exifSegment(binary.LittleEndian, 6)))
 	f.Add([]byte("\xff\xd8\xff\xe1\x00\x10Exif\x00\x00II*\x00\xff\xff\xff\xff"))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if o := scanJPEG(b).orientation; o < 1 || o > 8 {
+		if o := scanJPEG(b).orientation; o < 0 || o > 8 {
 			t.Fatalf("orientation = %d", o)
 		}
 	})

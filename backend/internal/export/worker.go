@@ -230,12 +230,7 @@ func (w *Worker) render(ctx context.Context, job Job) (json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("đọc ảnh: %w", err)
 	}
-	tier, key, ok := im.Source()
-	if !ok {
-		return nil, Permanent(im.noSourceMessage(), nil)
-	}
-
-	out, err := w.cfg.renderer().Render(ctx, job.UserID, key, job.Payload)
+	out, tier, err := w.renderBest(ctx, job, im)
 	if err != nil {
 		return nil, err
 	}
@@ -259,6 +254,40 @@ func (w *Worker) render(ctx context.Context, job Job) (json.RawMessage, error) {
 	return json.Marshal(Result{
 		Tier: protocol.TierExport, Width: out.Width, Height: out.Height, ByteSize: size, SourceTier: tier,
 	})
+}
+
+// renderBest dựng từ nguồn nhiều pixel nhất, và trả nguồn đã dùng.
+func (w *Worker) renderBest(ctx context.Context, job Job, im Image) (Rendered, protocol.AssetTier, error) {
+	r := w.cfg.renderer()
+	tier, key, hasJPEG := im.Source()
+
+	if raw := im.rawOriginal(); raw != "" {
+		var beat int64
+		if hasJPEG {
+			var err error
+			if beat, err = r.pixels(ctx, job.UserID, key); err != nil {
+				return Rendered{}, "", err
+			}
+		}
+		out, err := r.renderEmbedded(ctx, job.UserID, raw, im.Format, beat, job.Payload)
+		var perm *permanentError
+		switch {
+		case err == nil:
+			return out, SourceEmbedded, nil
+		case errors.Is(err, errNotLarger):
+		case hasJPEG && errors.As(err, &perm):
+			// File RAW lạ hay hỏng không được làm mất bản xuất mà preview vẫn dựng được.
+			w.cfg.Log.Warn("export: không dùng được JPEG nhúng, lùi về "+string(tier),
+				"job", job.ID, "image", im.ID, "err", err)
+		default:
+			return Rendered{}, "", err
+		}
+	}
+	if !hasJPEG {
+		return Rendered{}, "", Permanent(im.noSourceMessage(), nil)
+	}
+	out, err := r.Render(ctx, job.UserID, key, job.Payload)
+	return out, tier, err
 }
 
 func (c Config) renderer() Renderer {

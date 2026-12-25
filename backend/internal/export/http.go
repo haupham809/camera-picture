@@ -124,7 +124,7 @@ func (h *Handler) exportImage(w http.ResponseWriter, r *http.Request, userID, id
 	}
 	// Báo ngay thay vì nhận việc rồi để nó hỏng: phần lớn ảnh chỉ nằm trên thẻ nhớ,
 	// nên đây là trường hợp thường gặp chứ không phải ngoại lệ.
-	if _, _, ok := im.Source(); !ok {
+	if !im.exportable() {
 		fail(w, http.StatusConflict, protocol.ErrCodeConflict, im.noSourceMessage())
 		return
 	}
@@ -164,7 +164,7 @@ func (h *Handler) exportSession(w http.ResponseWriter, r *http.Request, userID, 
 		if im.Rejected || im.Rating < req.MinRating || (req.FlaggedOnly && !im.Flagged) {
 			continue
 		}
-		if _, _, ok := im.Source(); !ok {
+		if !im.exportable() {
 			skipped++
 			continue
 		}
