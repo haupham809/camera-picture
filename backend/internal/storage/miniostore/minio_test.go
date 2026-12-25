@@ -295,6 +295,22 @@ func TestServerSideOpenPut(t *testing.T) {
 		t.Errorf("nội dung = %q", got)
 	}
 
+	// Kết xuất dựa vào việc đọc được từng khoảng để không kéo cả file RAW về.
+	ranged, ok := r.(interface {
+		io.ReaderAt
+		io.Seeker
+	})
+	if !ok {
+		t.Fatal("file mở ra phải đọc được từng khoảng")
+	}
+	if n, err := ranged.Seek(0, io.SeekEnd); n != 8 || err != nil {
+		t.Errorf("kích thước = %d, %v", n, err)
+	}
+	mid := make([]byte, 3)
+	if _, err := ranged.ReadAt(mid, 4); err != nil || string(mid) != "dun" {
+		t.Errorf("đọc giữa file = %q, %v", mid, err)
+	}
+
 	if _, err := s.Open(ctx, "u1", "users/u1/khong-co.jpg"); !errors.Is(err, storage.ErrObjectNotFound) {
 		t.Errorf("file không tồn tại: %v, muốn ErrObjectNotFound", err)
 	}

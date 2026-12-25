@@ -6,7 +6,7 @@ import (
 )
 
 type jpegMeta struct {
-	// orientation theo EXIF, 1..8. Mặc định 1.
+	// orientation theo EXIF, 1..8. 0 nếu file không ghi.
 	orientation int
 	progressive bool
 	// icc là các đoạn APP2 nguyên vẹn (cả marker), để chép sang file xuất.
@@ -20,7 +20,7 @@ type jpegMeta struct {
 // không (tốn bộ nhớ gấp nhiều lần khi giải mã). File hỏng thì trả những gì đọc
 // được; image/jpeg sẽ là bên báo lỗi.
 func scanJPEG(data []byte) jpegMeta {
-	m := jpegMeta{orientation: 1}
+	var m jpegMeta
 	iccOK := false
 	i := 2
 	for i+4 <= len(data) && data[i] == 0xFF {

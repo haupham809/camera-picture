@@ -153,6 +153,32 @@ func TestGalleryRender(t *testing.T) {
 	}
 }
 
+// Khách không bao giờ được nhận gì dựng từ file gốc, kể cả khi bản xuất dùng được nó.
+func TestGalleryNeverTouchesOriginal(t *testing.T) {
+	ctx := context.Background()
+	st := memory.New(ids.New, time.Now)
+	sess, _ := st.CreateSession(ctx, "chu", "Cưới", "", time.Now())
+	res, err := st.BatchUpsertImages(ctx, sess.ID, []protocol.ImageInput{{ClientID: "a", Filename: "a.NEF", Format: "NEF", IsRaw: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ConfirmAsset(ctx, res.IDs["a"], store.AssetCommit{Tier: protocol.TierOriginal,
+		Provider: storage.ProviderManaged, StorageKey: "k", ByteSize: 1, QuotaBytes: -1}); err != nil {
+		t.Fatal(err)
+	}
+	files := &fakeFiles{}
+	g := newGalleryRenderer(st, files, noLUTs{})
+	for _, tier := range []protocol.AssetTier{protocol.TierThumb, protocol.TierPreview} {
+		_, err := g.render(ctx, gallery.RenderRequest{OwnerID: "chu", ImageID: res.IDs["a"], Tier: tier, Watermark: "x"})
+		if !errors.Is(err, gallery.ErrUnavailable) {
+			t.Errorf("%s: %v, muốn ErrUnavailable", tier, err)
+		}
+	}
+	if files.opens.Load() != 0 {
+		t.Error("album đã mở file gốc")
+	}
+}
+
 func TestGalleryRenderCache(t *testing.T) {
 	g := newGalleryRenderer(nil, nil, nil)
 	g.maxBytes = 100

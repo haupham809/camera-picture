@@ -35,6 +35,10 @@ type world struct {
 	user  string
 	sess  string
 	calls atomic.Int32
+
+	ranged     bool
+	rangeBytes atomic.Int64
+	failed     atomic.Bool
 }
 
 func newWorld() *world {
@@ -79,7 +83,22 @@ func (w *world) Open(ctx context.Context, _, key string) (io.ReadCloser, error) 
 	if !ok {
 		return nil, ErrNotFound
 	}
+	if w.ranged {
+		return &rangedFile{Reader: bytes.NewReader(b), w: w}, nil
+	}
 	return io.NopCloser(bytes.NewReader(b)), nil
+}
+
+// rangedFile giống object của MinIO: đọc được từng khoảng.
+type rangedFile struct {
+	*bytes.Reader
+	w *world
+}
+
+func (f *rangedFile) Close() error { return nil }
+func (f *rangedFile) ReadAt(p []byte, off int64) (int, error) {
+	f.w.rangeBytes.Add(int64(len(p)))
+	return f.Reader.ReadAt(p, off)
 }
 
 func (w *world) Put(_ context.Context, userID, key, _ string, data []byte) (string, error) {
