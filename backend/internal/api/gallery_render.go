@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/look"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
@@ -21,8 +24,11 @@ const (
 	// Mỗi preview ~2MP mất khoảng vài trăm mili giây CPU. Khách cuộn nhanh qua lưới
 	// ảnh không được phép chiếm hết máy chủ của cả việc đồng bộ và xuất ảnh.
 	galleryRenderers = 2
-	galleryTimeout   = 30 * time.Second
-	galleryQuality   = 85
+	// Mỗi lượt giữ một file trong RAM, nên đây cũng là trần bộ nhớ.
+	galleryFetchers = 6
+	galleryMaxFile  = 20 << 20
+	galleryTimeout  = 30 * time.Second
+	galleryQuality  = 85
 )
 
 // galleryRenderer dựng ảnh cho album lúc khách xem, và giữ kết quả trong bộ nhớ.
@@ -32,8 +38,11 @@ const (
 // xong là khách thấy bản mới, không cần báo huỷ.
 type galleryRenderer struct {
 	store    store.Store
+	files    export.Objects
+	ref      refFunc
 	draw     func(ctx context.Context, userID, key string, p export.Payload) (export.Rendered, error)
-	slots    chan struct{}
+	slots    chan struct{} // dựng ảnh: tốn CPU
+	fetches  chan struct{} // chỉ đọc file: chờ mạng
 	maxBytes int
 
 	mu      sync.Mutex
@@ -55,14 +64,15 @@ type flight struct {
 	err  error
 }
 
-func newGalleryRenderer(st store.Store, objects export.Objects, luts export.LUTs) *galleryRenderer {
+func newGalleryRenderer(st store.Store, ref refFunc, objects export.Objects, luts export.LUTs) *galleryRenderer {
 	r := export.Renderer{Objects: objects, LUTs: luts, Limits: export.Limits{
 		// Chặt hơn lúc xuất nhiều: đây là đường công khai, và thumb hay preview hợp lệ
 		// không bao giờ tới cỡ này.
-		MaxBytes: 20 << 20, MaxPixels: 16_000_000, MaxProgressivePixels: 16_000_000,
+		MaxBytes: galleryMaxFile, MaxPixels: 16_000_000, MaxProgressivePixels: 16_000_000,
 	}}
 	return &galleryRenderer{
-		store: st, draw: r.Render, slots: make(chan struct{}, galleryRenderers),
+		store: st, files: objects, ref: ref, draw: r.Render,
+		slots: make(chan struct{}, galleryRenderers), fetches: make(chan struct{}, galleryFetchers),
 		maxBytes: galleryCacheBytes,
 		order:    list.New(), entries: map[string]*list.Element{}, flying: map[string]*flight{},
 	}
@@ -89,9 +99,9 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 	if !p.Changes() {
 		return nil, nil
 	}
-	src := exportImage("", im, protocol.EditRecord{}).Assets[req.Tier]
+	src := exportImage("", im, protocol.EditRecord{}, g.ref).Assets[req.Tier]
 	if src == "" || im.Deleted {
-		// Trên Drive hoặc vừa bị gỡ. KHÔNG lùi về ảnh gốc: có thể là ảnh phải đóng dấu.
+		// Ở nơi server không đọc được, hoặc vừa bị gỡ. KHÔNG lùi về ảnh gốc: có thể là ảnh phải đóng dấu.
 		return nil, gallery.ErrUnavailable
 	}
 
@@ -110,14 +120,64 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 			q.PresetID = ""
 			out, err = g.draw(ctx, req.OwnerID, src, q)
 		}
-		if errors.Is(err, export.ErrNotFound) {
-			return nil, gallery.ErrUnavailable
-		}
-		return out.Data, err
+		return out.Data, galleryErr(err)
 	})
 }
 
+// fetch là gallery.Deps.Fetch: đọc hộ khách file ở nơi không cấp được URL mở thẳng.
+//
+// Ngoại lệ DUY NHẤT của luật "file không đi qua API" (ADR 0002), nên phải giữ nhỏ:
+// gallery chỉ xin thumb và preview, mỗi file có trần, và kết quả nằm lại trong cache.
+func (g *galleryRenderer) fetch(ctx context.Context, ownerID, imageID string, tier protocol.AssetTier) ([]byte, error) {
+	im, err := g.store.GetImage(ctx, imageID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, gallery.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	src := exportImage("", im, protocol.EditRecord{}, g.ref).Assets[tier]
+	if src == "" || im.Deleted {
+		return nil, gallery.ErrUnavailable
+	}
+	key := fmt.Sprintf("%s|%s|%d|goc", src, tier, im.Revision)
+	return g.onceIn(ctx, g.fetches, key, func(ctx context.Context) ([]byte, error) {
+		rc, err := g.files.Open(ctx, ownerID, src)
+		if err != nil {
+			return nil, galleryErr(err)
+		}
+		defer rc.Close()
+		data, err := io.ReadAll(io.LimitReader(rc, galleryMaxFile+1))
+		if err != nil {
+			return nil, fmt.Errorf("đọc ảnh album: %w", err)
+		}
+		if len(data) > galleryMaxFile {
+			return nil, fmt.Errorf("ảnh album vượt %d byte", galleryMaxFile)
+		}
+		// Trang này cùng origin với cookie của khách: chỉ JPEG mới được đi qua.
+		if !bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}) {
+			return nil, gallery.ErrUnavailable
+		}
+		return data, nil
+	})
+}
+
+func galleryErr(err error) error {
+	switch {
+	case errors.Is(err, storage.ErrNotLinked):
+		return gallery.ErrStorageOffline
+	case errors.Is(err, export.ErrNotFound), errors.Is(err, storage.ErrObjectNotFound),
+		errors.Is(err, storage.ErrProviderNotFound):
+		return gallery.ErrUnavailable
+	}
+	return err
+}
+
 func (g *galleryRenderer) once(ctx context.Context, key string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+	return g.onceIn(ctx, g.slots, key, fn)
+}
+
+func (g *galleryRenderer) onceIn(ctx context.Context, slots chan struct{}, key string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
 	g.mu.Lock()
 	if e, ok := g.entries[key]; ok {
 		g.order.MoveToFront(e)
@@ -130,7 +190,7 @@ func (g *galleryRenderer) once(ctx context.Context, key string, fn func(context.
 		g.flying[key] = f
 		// Tách khỏi ctx của người gọi: người đầu tiên đóng tab không được làm hỏng ảnh
 		// của những người đang chờ cùng tấm đó.
-		go g.run(context.WithoutCancel(ctx), key, f, fn)
+		go g.run(context.WithoutCancel(ctx), slots, key, f, fn)
 	}
 	g.mu.Unlock()
 
@@ -142,7 +202,7 @@ func (g *galleryRenderer) once(ctx context.Context, key string, fn func(context.
 	}
 }
 
-func (g *galleryRenderer) run(ctx context.Context, key string, f *flight, fn func(context.Context) ([]byte, error)) {
+func (g *galleryRenderer) run(ctx context.Context, slots chan struct{}, key string, f *flight, fn func(context.Context) ([]byte, error)) {
 	defer func() {
 		// Bộ giải mã chạy trên file do người dùng gửi; panic ở goroutine này sẽ kéo sập
 		// cả server vì net/http không bắt giúp được.
@@ -158,8 +218,8 @@ func (g *galleryRenderer) run(ctx context.Context, key string, f *flight, fn fun
 		close(f.done)
 	}()
 
-	g.slots <- struct{}{}
-	defer func() { <-g.slots }()
+	slots <- struct{}{}
+	defer func() { <-slots }()
 	ctx, cancel := context.WithTimeout(ctx, galleryTimeout)
 	defer cancel()
 	f.data, f.err = fn(ctx)

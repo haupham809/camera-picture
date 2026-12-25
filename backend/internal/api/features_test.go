@@ -73,7 +73,7 @@ func TestExportLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	l := exportLookup{mem}
+	l := exportLookup{mem, managedRef}
 	all, err := l.SessionImages(ctx, "chu", sess.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestExportLookup(t *testing.T) {
 		t.Errorf("mất chỉnh sửa: %+v", im)
 	}
 	if len(im.Assets) != 1 || im.Assets[protocol.TierPreview] != "k-preview" {
-		t.Errorf("assets = %v, chỉ được có file trên hạ tầng của ta", im.Assets)
+		t.Errorf("assets = %v, chỉ được có file server đọc được", im.Assets)
 	}
 
 	for name, call := range map[string]func() error{

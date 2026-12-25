@@ -32,8 +32,9 @@ import {
   photoLookPatch,
   type PhotoLook,
 } from './state/look';
-import { errorText } from './state/messages';
+import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
+import { previewFiles } from './platform/previewFiles';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import { buyStorage, restorePurchases } from './state/purchases';
 import {
@@ -198,12 +199,16 @@ function Shell({
     route.name === 'signin' || route.name === 'storage' ? client : null,
   );
   const sessions = useSessions(active, route.name === 'sessions');
-  const storage = useStorage(route.name === 'storage' ? active : null);
+  const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
   const presets = usePresets(active);
   const sync = useSessionSync(active, sessionId);
   const tools = useSessionTools(active, sync.session);
   const batch = useObservable(tools.batch, IDLE_BATCH);
-  const previewUrls = useMemo(() => (active ? new PreviewUrls(active) : null), [active]);
+  const previewUrls = useMemo(
+    () => (active ? new PreviewUrls(active, Date.now, previewFiles) : null),
+    [active],
+  );
+  useEffect(() => () => previewUrls?.dispose(), [previewUrls]);
   const deviceExporter = useMemo(
     () => (active && previewUrls ? createDeviceExporter(active, previewUrls) : null),
     [active, previewUrls],
@@ -213,15 +218,19 @@ function Shell({
     () => new Set(sync.images.filter(i => i.assets?.preview).map(i => i.clientId)),
     [sync.images],
   );
-  const onServer = useMemo(
-    () =>
-      new Set(
-        sync.images
-          .filter(i => [i.assets?.preview, i.assets?.thumb].some(a => a?.provider === 'managed'))
-          .map(i => i.id),
-      ),
-    [sync.images],
-  );
+  const onServer = useMemo(() => {
+    // Chưa biết nơi nào đọc được (đang hỏi, hoặc hỏi hỏng) thì đừng doạ là khách không
+    // thấy ảnh nào.
+    const unknown = storage.options.length === 0;
+    const readable = new Set<string>(
+      storage.options.filter(o => o.capabilities.includes('serverSideRender')).map(o => o.provider),
+    );
+    return new Set(
+      sync.images
+        .filter(i => [i.assets?.preview, i.assets?.thumb].some(a => a?.provider && (unknown || readable.has(a.provider))))
+        .map(i => i.id),
+    );
+  }, [sync.images, storage.options]);
   const tether = useTether(source, active, sessionId, {
     alreadyUploaded: id => uploaded.has(id),
   });
@@ -412,6 +421,13 @@ function Shell({
     } else await tools.exporter.startSession(sessionId, opts);
   };
 
+  const saveSidecars = async (title: string, adjustments: boolean) => {
+    if (!deviceExporter || !sync.session || !sessionId) return;
+    const pending = await sync.session.flush();
+    if (pending) throw pending;
+    await deviceExporter.saveSidecars(sessionId, title, adjustments);
+  };
+
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
   const renderOf = (x: ShotView): DeviceRender => {
     const { presetId, amount, ...rest } = lookOf(x);
@@ -548,6 +564,7 @@ function Shell({
                 onImport: () => setRoute({ ...route, name: 'import' }),
                 onShare: () => setRoute({ ...route, name: 'share' }),
                 off: tools.off,
+                sidecars: !!deviceExporter,
               }}
               onOpenShot={opened => {
                 // Ảnh vừa chụp mà máy chủ chưa nhận thì chưa có id để lưu chỉnh sửa.
@@ -680,7 +697,15 @@ function Shell({
               if (!job.imageId) return;
               client
                 .downloadUrl(job.imageId, 'export')
-                .then(t => openUrl(t.url))
+                .then(t => {
+                  // Trình duyệt không gửi kèm header được, mở ra chỉ thấy lỗi của Google.
+                  if (t.headers && Object.keys(t.headers).length > 0) {
+                    throw new UserError(
+                      'Bản xuất đã nằm trong nơi lưu trữ của bạn, ở thư mục "da-chinh" của buổi chụp.',
+                    );
+                  }
+                  return openUrl(t.url);
+                })
                 .catch(e => setOpenError(errorText(e)));
             }}
             onSaveResult={
@@ -697,6 +722,14 @@ function Shell({
                 ? {
                     save: () => deviceExporter.save(renderOf(shot)),
                     upload: () => deviceExporter.upload(renderOf(shot)),
+                  }
+                : undefined
+            }
+            sidecars={
+              deviceExporter
+                ? {
+                    count: shots.filter(x => sync.edits.has(x.id)).length,
+                    save: adjustments => saveSidecars(route.title, adjustments),
                   }
                 : undefined
             }

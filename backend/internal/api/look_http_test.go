@@ -84,7 +84,7 @@ func TestExportUsesSessionLook(t *testing.T) {
 		}
 	}
 
-	l := exportLookup{st}
+	l := exportLookup{st, nil}
 	all, err := l.SessionImages(ctx, "chu", sess.ID)
 	if err != nil {
 		t.Fatal(err)

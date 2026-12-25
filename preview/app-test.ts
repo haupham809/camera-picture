@@ -659,7 +659,7 @@ async function deviceExportTests() {
     imageId: 'a', filename: 'DSC_1.NEF', uri: 'asset://a/preview', presetId: 'p1',
     preset: { id: 'p1', name: 'Ấm', lutUri: 'data:lut' }, amount: 0.6, adjustments: { ...NEUTRAL, exposure: 1 },
   };
-  const setup = (over: { provider?: 'device' | 'managed' | 'google_drive'; status?: number; share?: () => Promise<unknown> } = {}) => {
+  const setup = (over: { provider?: 'device' | 'managed' | 'google_drive'; status?: number; share?: () => Promise<unknown>; downloadFails?: boolean } = {}) => {
     const log: string[] = [];
     const provider = over.provider ?? 'managed';
     const confirmed: Array<{ storageKey: string; tier: string; width?: number }> = [];
@@ -667,7 +667,11 @@ async function deviceExportTests() {
     const deps: DeviceExportDeps = {
       files: {
         writeJPEG: async (_b, name) => (log.push(`ghi ${name}`), `file:///x/${name}`),
-        download: async (url, _h, name) => (log.push(`tải ${url}`), `file:///x/${name}`),
+        download: async (url, headers, name) => {
+          log.push(`tải ${url}${headers.Authorization ? ' có token' : ''}`);
+          if (over.downloadFails) throw new Error('HTTP 500');
+          return `file:///x/${name}`;
+        },
         uploadFile: async (_u, _url, _m, headers) => {
           uploads.push(headers);
           return { status: over.status ?? 200, body: '{"id":"drive-1"}' };
@@ -681,6 +685,7 @@ async function deviceExportTests() {
         }),
         confirmAsset: async (_id, x) => void confirmed.push(x),
         storageOptions: async () => ({ options: [], selected: provider }),
+        sessionXmpSource: (id, adjustments) => ({ url: `https://api/${id}/${adjustments}`, headers: { Authorization: 'Bearer t' } }),
       },
       resolveUri: async uri => (uri ? 'https://kho/preview.jpg' : null),
       render: async (uri, lut, amount, a) => {
@@ -737,6 +742,15 @@ async function deviceExportTests() {
     check('file máy chủ đã xuất: tải về, chia sẻ, dọn', log.join('|') ===
       'tải https://kho/a.jpg|chia sẻ file:///x/DSC_1.jpg|xoá file:///x/DSC_1.jpg', log);
   }
+  {
+    const { it, log } = setup();
+    await it.saveSidecars('s1', 'Minh & Lan', true);
+    check('gói XMP: tải kèm token, chia sẻ, dọn', log.join('|') ===
+      'tải https://api/s1/true có token|chia sẻ file:///x/Minh & Lan XMP.zip|xoá file:///x/Minh & Lan XMP.zip', log);
+    const broken = setup({ downloadFails: true });
+    const text = await textOf(broken.it.saveSidecars('s1', '', false));
+    check('gói XMP hỏng thì báo lý do và không mở bảng chia sẻ', text.includes('XMP') && text.includes('500') && broken.log.length === 1, text);
+  }
 }
 
 async function previewTests() {
@@ -777,7 +791,50 @@ async function previewTests() {
   await urls.resolve(other);
   check('lỗi không bị hỏi dồn', calls.length === 3, calls.length);
   mode = 'headers';
-  check('URL đòi header riêng thì coi như không xem được', (await urls.resolve(previewUriFor(image('d', 1, { assets }), none))) === null);
+  const uriOf = (id: string) => `asset://${id}/preview?k=1`;
+  check('URL đòi header riêng mà bản build không tải được thành file thì coi như không xem được',
+    (await urls.resolve(uriOf('d'))) === null && !urls.needsRelink(uriOf('d')));
+
+  const got: Array<{ url: string; auth?: string; name: string }> = [];
+  const removed: string[] = [];
+  let failWith = '';
+  let hold: Promise<void> = Promise.resolve();
+  const files = {
+    download: async (url: string, headers: Record<string, string>, name: string) => {
+      got.push({ url, auth: headers.Authorization, name });
+      await hold;
+      if (failWith) throw new Error(failWith);
+      return `file:///${name}`;
+    },
+    remove: async (u: string) => void removed.push(u),
+  };
+  const drive = new PreviewUrls(client, () => now, files);
+  const f1 = await drive.resolve(uriOf('d1'));
+  check('header được chuyển cho phía native, ô ảnh nhận file', !!f1?.startsWith('file:///') && got[0]?.auth === 'x', got);
+  await drive.resolve(uriOf('d1'));
+  check('file còn hạn thì không tải lại', got.length === 1);
+  now = 599_000;
+  const f2 = await drive.resolve(uriOf('d1'));
+  check('hết hạn thì tải file mới và xoá file cũ', f2 !== f1 && removed.join() === f1, removed);
+  now = 0;
+  for (let i = 0; i < 85; i++) await drive.resolve(uriOf(`n${i}`));
+  check('chỉ giữ 80 file, bỏ cái cũ nhất trước', got.length - removed.length === 80 && removed.includes(f2!), removed.length);
+  check('file đã xoá thì không đưa ra nữa', drive.peek(uriOf('d1')) === undefined && !!drive.peek(uriOf('n84')));
+
+  let open = () => {};
+  hold = new Promise(r => (open = r));
+  const late = drive.resolve(uriOf('tre'));
+  await settle();
+  drive.dispose();
+  open();
+  check('đổi tài khoản: xoá hết, kể cả lượt đang tải dở', (await late) === null && removed.length === got.length, [removed.length, got.length]);
+
+  failWith = 'HTTP 401';
+  check('Google từ chối token thì báo cần liên kết lại', (await drive.resolve(uriOf('e1'))) === null && drive.needsRelink(uriOf('e1')));
+  failWith = 'HTTP 404';
+  check('file mất thật thì KHÔNG bảo liên kết lại', (await drive.resolve(uriOf('e2'))) === null && !drive.needsRelink(uriOf('e2')));
+  const gone = new PreviewUrls(fakeClient(() => fail(409, 'not_linked')).client, () => now, files);
+  check('máy chủ báo mất liên kết cũng vậy', (await gone.resolve(uriOf('g'))) === null && gone.needsRelink(uriOf('g')));
 
   let most = 0;
   let inflight = 0;
@@ -1107,6 +1164,8 @@ async function restTests() {
   check('link_required có hướng dẫn riêng', errorText(err('link_required'), 'oidc').includes('liên kết'));
   check('401 lúc đăng nhập khác 401 giữa chừng', errorText(err('unauthorized'), 'signin') !== errorText(err('unauthorized')));
   check('thông báo của server không lọt ra ngoài', !errorText(err('internal')).includes('RAW'));
+  check('bị giới hạn lượt thử có câu riêng', errorText(err('rate_limited')).includes('quá nhiều lần'));
+  check('máy chủ bận có câu riêng', errorText(err('busy')).includes('bận'));
 
   const cb = parseDriveCallback(' https://a.b/cb?state=s%2B1&code=4%2FabC&scope=x#frag ');
   check('đọc được code và state', cb?.kind === 'ok' && cb.code === '4/abC' && cb.state === 's+1', cb);

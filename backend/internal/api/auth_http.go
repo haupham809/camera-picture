@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/hauph/camera/backend/internal/auth"
@@ -89,12 +91,22 @@ func toPayload(u auth.User) userPayload {
 	return userPayload{ID: u.ID, Email: u.Email, EmailVerified: u.EmailVerified, Name: u.Name}
 }
 
+// maxAuthBodyBytes: các endpoint này nhận request của người CHƯA đăng nhập, nên trần 8MB
+// của phần còn lại là quá rộng. ID token của Apple và Google chỉ khoảng 1-2KB.
+const maxAuthBodyBytes = 16 << 10
+
+func decodeAuth(w http.ResponseWriter, r *http.Request, dst any) bool {
+	// Phản hồi chứa token phiên; không để proxy hay URLCache của iOS giữ lại.
+	w.Header().Set("Cache-Control", "no-store")
+	return decodeMax(w, r, dst, maxAuthBodyBytes)
+}
+
 func (s *Server) signUp(w http.ResponseWriter, r *http.Request) {
 	var req signUpRequest
-	if !decode(w, r, &req) {
+	if !decodeAuth(w, r, &req) {
 		return
 	}
-	token, user, err := s.auth.SignUpWithPassword(r.Context(), req.Email, req.Password, req.Name)
+	token, user, err := s.auth.SignUpWithPassword(r.Context(), req.Email, req.Password, req.Name, s.clientIP(r))
 	if err != nil {
 		s.failAuth(w, err)
 		return
@@ -104,10 +116,10 @@ func (s *Server) signUp(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	var req signInRequest
-	if !decode(w, r, &req) {
+	if !decodeAuth(w, r, &req) {
 		return
 	}
-	token, user, err := s.auth.SignInWithPassword(r.Context(), req.Email, req.Password)
+	token, user, err := s.auth.SignInWithPassword(r.Context(), req.Email, req.Password, s.clientIP(r))
 	if err != nil {
 		s.failAuth(w, err)
 		return
@@ -117,7 +129,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) signInOIDC(w http.ResponseWriter, r *http.Request) {
 	var req oidcRequest
-	if !decode(w, r, &req) {
+	if !decodeAuth(w, r, &req) {
 		return
 	}
 
@@ -173,7 +185,7 @@ func (s *Server) linkOIDC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req linkRequest
-	if !decode(w, r, &req) {
+	if !decodeAuth(w, r, &req) {
 		return
 	}
 	p, ok := oidcProvider(w, req.Provider, req.IDToken, req.Nonce)
@@ -225,7 +237,17 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 // phân biệt "email chưa đăng ký" với "sai mật khẩu" biến form đăng nhập thành
 // công cụ dò xem ai đã dùng dịch vụ.
 func (s *Server) failAuth(w http.ResponseWriter, err error) {
+	var limited auth.RateLimitError
 	switch {
+	case errors.As(err, &limited):
+		// Làm tròn LÊN: đợi đúng số giây này rồi thử lại thì phải được.
+		secs := int(math.Ceil(limited.RetryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, secs)))
+		fail(w, http.StatusTooManyRequests, protocol.ErrCodeRateLimited,
+			"thử quá nhiều lần, hãy đợi ít phút rồi thử lại")
+	case errors.Is(err, auth.ErrBusy):
+		w.Header().Set("Retry-After", "5")
+		fail(w, http.StatusServiceUnavailable, protocol.ErrCodeBusy, "máy chủ đang bận, hãy thử lại sau vài giây")
 	case errors.Is(err, auth.ErrWrongCredentials):
 		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "email hoặc mật khẩu không đúng")
 	case errors.Is(err, auth.ErrEmailTaken):

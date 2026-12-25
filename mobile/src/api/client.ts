@@ -479,6 +479,20 @@ export class ApiClient {
     );
   }
 
+  /**
+   * Địa chỉ gói sidecar XMP của buổi chụp, để phía native tự tải thành file.
+   *
+   * Trả cả token vì ZIP là dữ liệu nhị phân: `request` chỉ đọc JSON, và React Native
+   * không ghi được file từ ArrayBuffer.
+   */
+  sessionXmpSource(sessionId: string, adjustments: boolean): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/xmp?adjustments=${adjustments}`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
   putEdit(imageId: string, edit: PutEditRequest): Promise<EditRecord> {
     return this.request<EditRecord>('PUT', `/v1/images/${encodeURIComponent(imageId)}/edit`, edit);
   }
