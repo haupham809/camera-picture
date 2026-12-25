@@ -27,7 +27,7 @@ export const PASTE_ALL: PasteParts = { preset: true, adjustments: true };
 /**
  * Sao chép look ĐANG HIỂN THỊ của ảnh nguồn.
  *
- * Ảnh chưa chọn màu riêng thì dùng màu chung của buổi chụp (xem state/look.ts), nên
+ * Ảnh chưa chọn màu riêng thì dùng màu của buổi chụp lúc nó tới (xem state/look.ts), nên
  * bên gọi phải truyền preset và cường độ đang hiệu lực chứ không phải bản ghi trống
  * — nếu không, thứ dán ra khác thứ người dùng vừa nhìn thấy.
  */
@@ -55,9 +55,9 @@ export function planPaste(
     // Giữ khoá lạ của ảnh đích: có thể do bản app mới hơn ghi.
     if (parts.adjustments) after.overrides = { ...before.overrides, ...look.adjustments };
 
-    // Bản ghi chưa có `amount` nghĩa là "theo màu chung của buổi chụp", KHÁC với
+    // Bản ghi chưa có `amount` nghĩa là "theo màu của buổi chụp", KHÁC với
     // "đã chọn Gốc" dù mọi giá trị đọc ra như nhau. Bỏ qua ở đây là ảnh đích giữ
-    // nguyên màu chung thay vì nhận look vừa dán.
+    // nguyên màu cũ thay vì nhận look vừa dán.
     const explicit = typeof before.overrides?.amount === 'number' || !parts.adjustments;
     const sameColor =
       explicit && shallowEqual(sanitize(before.overrides), sanitize(after.overrides));

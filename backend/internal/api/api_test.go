@@ -345,6 +345,8 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"DELETE", "/v1/images/bat-ky", nil},
 		{"PATCH", "/v1/sessions/bat-ky", map[string]any{"name": "x"}},
 		{"DELETE", "/v1/sessions/bat-ky", nil},
+		{"PUT", "/v1/sessions/bat-ky/look", map[string]any{"presetId": "x"}},
+		{"DELETE", "/v1/sessions/bat-ky/look", nil},
 		{"GET", "/v1/me", nil},
 		{"POST", "/v1/auth/signout-everywhere", nil},
 		{"GET", "/v1/storage/options", nil},

@@ -97,6 +97,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/sessions", s.requireAuth(s.listSessions))
 	mux.HandleFunc("POST /v1/sessions", s.requireAuth(s.createSession))
 	mux.HandleFunc("PATCH /v1/sessions/{sessionID}", s.requireAuth(s.renameSession))
+	mux.HandleFunc("PUT /v1/sessions/{sessionID}/look", s.requireAuth(s.putSessionLook))
+	mux.HandleFunc("DELETE /v1/sessions/{sessionID}/look", s.requireAuth(s.clearSessionLook))
 	mux.HandleFunc("DELETE /v1/sessions/{sessionID}", s.requireAuth(s.deleteSession))
 	mux.HandleFunc("POST /v1/sessions/{sessionID}/images/batch", s.requireAuth(s.batchImages))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))

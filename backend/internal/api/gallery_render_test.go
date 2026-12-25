@@ -149,6 +149,28 @@ func TestGalleryRender(t *testing.T) {
 		t.Errorf("preset đã xoá: phải còn phần chỉnh màu, độ sáng %v", m)
 	}
 
+	// Ảnh chụp khi buổi có màu sẵn: khách thấy màu đó dù chưa ai mở tấm ảnh ra chỉnh.
+	if _, err := st.SetSessionLook(ctx, sess.ID, &protocol.Look{Overrides: map[string]any{"exposure": 1.0}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = st.BatchUpsertImages(ctx, sess.ID, []protocol.ImageInput{{ClientID: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := id
+	id = res.IDs["b"]
+	put(storage.ProviderManaged)
+	fresh := req
+	fresh.ImageID = id
+	if m := meanGray(t, must(fresh)); m < 120 {
+		t.Errorf("album bỏ qua màu của buổi chụp: %v", m)
+	}
+	edit(protocol.PutEditRequest{Overrides: map[string]any{"amount": 1.0}})
+	if b := must(fresh); b != nil {
+		t.Error("ảnh chủ ý để màu gốc vẫn bị phủ màu của buổi chụp")
+	}
+	id = old
+
 	put(storage.ProviderICloud)
 	if _, err := g.render(ctx, only); !errors.Is(err, gallery.ErrUnavailable) {
 		t.Errorf("file trên iCloud: %v, muốn ErrUnavailable", err)

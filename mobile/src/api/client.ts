@@ -32,6 +32,14 @@ export interface Session {
   ClientName: string;
   StartedAt: string;
   Revision: number;
+  /** Màu cho ảnh chụp tiếp; null là không đặt. */
+  Look?: LookRecord | null;
+}
+
+/** Màu dùng chung: cùng khoá và đơn vị với `EditRecord`. */
+export interface LookRecord {
+  presetId?: string;
+  overrides?: Record<string, unknown>;
 }
 
 /** Buổi chụp trong danh sách, kèm số ảnh CHƯA XOÁ do server đếm. */
@@ -98,6 +106,9 @@ export interface ImageRecord {
   assets?: Partial<Record<AssetTier, AssetRecord>>;
   cameraId?: string;
   exif?: Record<string, unknown>;
+  /** Màu của buổi chụp lúc ảnh này tới server; hết tác dụng khi ảnh được chỉnh màu
+   *  riêng. Đọc qua `effectiveLook`. */
+  look?: LookRecord;
   revision: number;
   deleted: boolean;
   updatedAt: string;
@@ -127,6 +138,8 @@ export interface ChangesResponse {
   edits: EditRecord[];
   revision: number;
   hasMore: boolean;
+  /** Màu ĐANG đặt cho ảnh chụp tiếp, có ở mọi trang. */
+  sessionLook?: LookRecord | null;
 }
 
 export interface PutEditRequest {
@@ -418,6 +431,16 @@ export class ApiClient {
   /** Thay CẢ HAI trường: `clientName` rỗng nghĩa là xoá tên khách. */
   renameSession(id: string, name: string, clientName: string): Promise<Session> {
     return this.request<Session>('PATCH', `/v1/sessions/${encodeURIComponent(id)}`, { name, clientName });
+  }
+
+  /** Đặt màu cho ảnh chụp tiếp. Ảnh đã có trong buổi không đổi màu. */
+  async setSessionLook(id: string, look: LookRecord): Promise<LookRecord | null> {
+    const saved = await this.request<Session>('PUT', `/v1/sessions/${encodeURIComponent(id)}/look`, look);
+    return saved.Look ?? null;
+  }
+
+  clearSessionLook(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/sessions/${encodeURIComponent(id)}/look`);
   }
 
   /** Xoá hẳn, cùng mọi ảnh, chỉnh sửa và link chia sẻ. Không có đường hoàn tác. */
@@ -759,7 +782,13 @@ export async function pullAllChanges(
   sessionId: string,
   since: number,
   opts: { limit?: number; maxRounds?: number } = {},
-): Promise<{ images: ImageRecord[]; edits: EditRecord[]; revision: number; rounds: number }> {
+): Promise<{
+  images: ImageRecord[];
+  edits: EditRecord[];
+  revision: number;
+  rounds: number;
+  sessionLook: LookRecord | null;
+}> {
   const limit = opts.limit ?? 200;
   const maxRounds = opts.maxRounds ?? 500;
 
@@ -767,6 +796,7 @@ export async function pullAllChanges(
   const edits: EditRecord[] = [];
   let cursor = since;
   let rounds = 0;
+  let sessionLook: LookRecord | null = null;
 
   for (;;) {
     rounds++;
@@ -780,6 +810,7 @@ export async function pullAllChanges(
     const page = await client.changes(sessionId, cursor, limit);
     images.push(...page.images);
     edits.push(...page.edits);
+    sessionLook = page.sessionLook ?? null;
 
     if (page.revision <= cursor && (page.images.length > 0 || page.edits.length > 0)) {
       throw new ApiError('internal', 'con trỏ đồng bộ không tiến nhưng vẫn có bản ghi');
@@ -789,5 +820,5 @@ export async function pullAllChanges(
     if (!page.hasMore) break;
   }
 
-  return { images, edits, revision: cursor, rounds };
+  return { images, edits, revision: cursor, rounds, sessionLook };
 }

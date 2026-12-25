@@ -6,7 +6,7 @@ import { createDemoCaptureSource } from '@app/capture/demoCaptureSource';
 import { PresetsScreen } from '@app/screens/PresetsScreen';
 import type { ShotView } from '@app/screens/types';
 import { applyCull, toRequest } from '@app/features/cull/selection';
-import type { PhotoLook } from '@app/state/look';
+import { fromRecord, type PhotoLook } from '@app/state/look';
 import { toBasic } from '@app/state/presets';
 import { idleSnapshot } from '@app/state/tetherController';
 import type { Tether } from '@app/state/useTether';
@@ -80,6 +80,7 @@ export function Harness() {
   const [shots] = useState(() => demoShots(12));
   const [shot, setShot] = useState<ShotView>(shots[0]!);
   const [look, setLook] = useState<PhotoLook>({ ...NEUTRAL, presetId: 'warm', amount: 0.85 });
+  const [newShots, setNewShots] = useState<PhotoLook | null>({ ...NEUTRAL, presetId: 'film', amount: 0.7, exposure: 0.3 });
   const [presets, setPresets] = useState(demoPresets);
   const { presetId } = look;
   const [storage, setStorage] = useState<StorageProvider>('managed');
@@ -114,7 +115,8 @@ export function Harness() {
             shots={shots}
             camera={demoCamera}
             presets={demoPresets}
-            presetId={presetId}
+            newShotsLook={newShots}
+            onSetNewShotsLook={async l => setNewShots(l ? fromRecord(l) : null)}
             onOpenShot={() => {}}
             onBack={() => {}}
           />
@@ -129,7 +131,6 @@ export function Harness() {
             shots={[]}
             camera={null}
             presets={demoPresets}
-            presetId={presetId}
             onOpenShot={() => {}}
             onBack={() => {}}
           />
@@ -143,7 +144,6 @@ export function Harness() {
             camera={null}
             tether={heavyTether}
             presets={demoPresets}
-            presetId={presetId}
             onOpenShot={() => {}}
             onBack={() => {}}
           />
@@ -156,6 +156,8 @@ export function Harness() {
             presets={presets}
             look={look}
             onLookChange={(_id, next) => setLook(next)}
+            newShotsLook={newShots}
+            onSetNewShotsLook={async l => setNewShots(l ? fromRecord(l) : null)}
             onCull={action =>
               setShot(x => {
                 const { rating, flagged, rejected } = applyCull(

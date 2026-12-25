@@ -20,9 +20,8 @@ import { NEUTRAL } from '@app/color/adjust';
 import { createFeaturesApi } from '@app/features/api';
 import { pollJobs } from '@app/features/export/jobs';
 import { CullingWatcher } from '@app/state/cullingReport';
-import { settleLooks } from '@app/state/exportTracker';
 import { probeFeatures } from '@app/state/features';
-import { photoLookPatch } from '@app/state/look';
+import { effectiveLook, photoLookPatch, toSessionLook } from '@app/state/look';
 import { PresetStore } from '@app/state/presets';
 import { EventFeed, type HintKind } from '@app/state/eventFeed';
 import { SessionSync } from '@app/state/sessionSync';
@@ -250,14 +249,43 @@ async function featureTests(c: ApiClient) {
 
   await expectError('ảnh chỉ có RAW báo conflict', () => api.exportImage(id(2)), 'conflict');
 
-  // Màu chung của buổi chụp chỉ app biết; phải tới được máy chủ trước khi xuất.
   const cube = ['LUT_3D_SIZE 2'];
   for (const b of [0, 1]) for (const g of [0, 1]) for (const r of [0, 1]) cube.push(`${1 - r} ${1 - g} ${1 - b}`);
   const invert = await c.createPreset('Đảo màu', cube.join('\n'));
-  await settleLooks(sync, [id(0), id(1)], { presetId: invert.id, amount: 1 });
-  check('màu chung được ghi cho ảnh chưa chọn màu, không đè ảnh đã chọn',
-    sync.getSnapshot().edits.get(id(1))?.presetId === invert.id &&
-      !sync.getSnapshot().edits.get(id(0))?.presetId);
+  await sync.putEdit(id(1), photoLookPatch({ ...NEUTRAL, presetId: invert.id }));
+
+  // Màu cho ảnh chụp tiếp: máy chủ gắn vào ảnh mới, và bản xuất phải mang đúng màu đó.
+  const film = toSessionLook({ ...NEUTRAL, presetId: invert.id, exposure: 0.5 }, [{ id: invert.id, name: 'Đảo màu' }]);
+  await sync.setSessionLook(film);
+  const late = await c.batchImages(session.ID, shots(10, 1));
+  const lateId = late.ids['S10_00000']!;
+  await c.batchImages(session.ID, shots(9, 4));
+  const otherDevice = new SessionSync(c, session.ID);
+  await otherDevice.sync();
+  const lookNow = (imageId: string) => {
+    const st = otherDevice.getSnapshot();
+    return effectiveLook(st.edits.get(imageId), st.images.find(i => i.id === imageId)?.look);
+  };
+  check('máy khác thấy màu đang đặt', otherDevice.getSnapshot().sessionLook?.presetId === invert.id);
+  check('ảnh chụp sau khi đặt mang màu đó', lookNow(lateId).presetId === invert.id && lookNow(lateId).exposure === 0.5);
+  check('ảnh có từ trước giữ màu gốc, kể cả khi gửi lại', lookNow(id(2)).presetId === '');
+  await otherDevice.putEdit(lateId, { rating: 4 });
+  check('chấm sao không làm mất màu của buổi', lookNow(lateId).presetId === invert.id);
+  check('danh sách buổi chụp trả màu đang đặt',
+    (await c.listSessions()).sessions.find(x => x.ID === session.ID)?.Look?.presetId === invert.id);
+  await expectError('id preset dựng sẵn bị máy chủ từ chối', () => c.setSessionLook(session.ID, { presetId: 'warm' }), 'invalid_input');
+  const ticket = await c.requestUpload(lateId, { tier: 'preview', byteSize: jpeg.length });
+  await fetch(ticket.url, { method: ticket.method, headers: ticket.headers, body: new Uint8Array(jpeg) });
+  await c.confirmAsset(lateId, { tier: 'preview', storageKey: ticket.storageKey, byteSize: jpeg.length });
+  const inherited = await renderOf(lateId);
+  await otherDevice.putEdit(lateId, photoLookPatch({ ...NEUTRAL, presetId: '' }));
+  const neutral = await renderOf(lateId);
+  check('bản xuất mang màu của buổi chụp', inherited.job.status === 'done' && !inherited.bytes.equals(neutral.bytes), inherited.job.error);
+  check('chọn Gốc cho riêng tấm đó: bản xuất đúng là màu gốc', neutral.bytes.equals(plain.bytes));
+  await sync.setSessionLook(null);
+  await otherDevice.sync();
+  check('tắt xong máy khác cũng biết', otherDevice.getSnapshot().sessionLook === null);
+  await c.deleteImage(lateId);
 
   const all = await api.exportSession(session.ID, { longEdge: 400 });
   check('xuất cả buổi: bỏ ảnh đã loại, đếm ảnh chưa có JPEG', all.count === 2 && all.skipped === 1, JSON.stringify(all));
