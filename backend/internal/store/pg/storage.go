@@ -184,16 +184,15 @@ func NewBillingRepo(pool *pgxpool.Pool, now func() time.Time) *BillingRepo {
 	return &BillingRepo{pool: pool, now: now}
 }
 
-func (r *BillingRepo) ByTransaction(ctx context.Context, p billing.Platform, txID string) (billing.Entitlement, error) {
+const entitlementColumns = `platform, transaction_id, user_id, product_id, storage_bytes,
+	expires_at, grace_expires_at, purchased_at, signed_at, revoked, updated_at`
+
+func scanEntitlement(row pgx.Row) (billing.Entitlement, error) {
 	var e billing.Entitlement
 	var platform string
-	err := r.pool.QueryRow(ctx, `
-		SELECT platform, transaction_id, user_id, product_id, storage_bytes,
-		       expires_at, revoked, updated_at
-		FROM entitlements WHERE platform = $1 AND transaction_id = $2`,
-		string(p), txID).
-		Scan(&platform, &e.TransactionID, &e.UserID, &e.ProductID, &e.StorageBytes,
-			&e.ExpiresAt, &e.Revoked, &e.UpdatedAt)
+	var grace *time.Time
+	err := row.Scan(&platform, &e.TransactionID, &e.UserID, &e.ProductID, &e.StorageBytes,
+		&e.ExpiresAt, &grace, &e.PurchasedAt, &e.SignedAt, &e.Revoked, &e.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return billing.Entitlement{}, billing.ErrEntitlementNotFound
 	}
@@ -201,38 +200,78 @@ func (r *BillingRepo) ByTransaction(ctx context.Context, p billing.Platform, txI
 		return billing.Entitlement{}, fmt.Errorf("đọc quyền lợi: %w", err)
 	}
 	e.Platform = billing.Platform(platform)
+	if grace != nil {
+		e.GraceExpiresAt = *grace
+	}
 	return e, nil
 }
 
-// Upsert ghi quyền lợi.
+func (r *BillingRepo) ByTransaction(ctx context.Context, p billing.Platform, txID string) (billing.Entitlement, error) {
+	return scanEntitlement(r.pool.QueryRow(ctx, `
+		SELECT `+entitlementColumns+`
+		FROM entitlements WHERE platform = $1 AND transaction_id = $2`, string(p), txID))
+}
+
+// Upsert ghi quyền lợi theo luật của billing.Merge.
 //
 // Khoá chính (platform, transaction_id) là thứ chặn hai lạm dụng cùng lúc: phát
 // lại cùng một hoá đơn để cộng dồn dung lượng, và chia một lần mua cho nhiều tài
-// khoản. user_id KHÔNG nằm trong danh sách cập nhật — một giao dịch đã thuộc về
-// ai thì thuộc về người đó vĩnh viễn.
-func (r *BillingRepo) Upsert(ctx context.Context, e billing.Entitlement) error {
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO entitlements (platform, transaction_id, user_id, product_id,
-			storage_bytes, expires_at, revoked, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)
-		ON CONFLICT (platform, transaction_id) DO UPDATE SET
-			product_id = EXCLUDED.product_id,
-			storage_bytes = EXCLUDED.storage_bytes,
-			expires_at = EXCLUDED.expires_at,
-			revoked = EXCLUDED.revoked,
-			updated_at = EXCLUDED.updated_at`,
-		string(e.Platform), e.TransactionID, e.UserID, e.ProductID,
-		e.StorageBytes, e.ExpiresAt, e.Revoked, r.now())
+// khoản. Khi nào chủ được đổi do Merge quyết định.
+func (r *BillingRepo) Upsert(ctx context.Context, e billing.Entitlement) (billing.Entitlement, error) {
+	var out billing.Entitlement
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Chèn trước rồi mới khoá để đọc: SELECT FOR UPDATE không giữ được chỗ cho
+		// dòng chưa tồn tại, nên hai người gửi cùng một hoá đơn mới sẽ cùng lọt.
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO entitlements (platform, transaction_id, user_id, product_id,
+				storage_bytes, expires_at, grace_expires_at, purchased_at, signed_at,
+				revoked, created_at, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+			ON CONFLICT (platform, transaction_id) DO NOTHING`,
+			string(e.Platform), e.TransactionID, e.UserID, e.ProductID, e.StorageBytes,
+			e.ExpiresAt, nullTime(e.GraceExpiresAt), e.PurchasedAt, e.SignedAt, e.Revoked, r.now())
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			out = e
+			return nil
+		}
+
+		cur, err := scanEntitlement(tx.QueryRow(ctx, `
+			SELECT `+entitlementColumns+`
+			FROM entitlements WHERE platform = $1 AND transaction_id = $2 FOR UPDATE`,
+			string(e.Platform), e.TransactionID))
+		if err != nil {
+			return err
+		}
+		out = billing.Merge(cur, e)
+		_, err = tx.Exec(ctx, `
+			UPDATE entitlements SET product_id = $3, storage_bytes = $4, expires_at = $5,
+				grace_expires_at = $6, purchased_at = $7, signed_at = $8, revoked = $9,
+				updated_at = $10, user_id = $11
+			WHERE platform = $1 AND transaction_id = $2`,
+			string(out.Platform), out.TransactionID, out.ProductID, out.StorageBytes,
+			out.ExpiresAt, nullTime(out.GraceExpiresAt), out.PurchasedAt, out.SignedAt,
+			out.Revoked, out.UpdatedAt, out.UserID)
+		return err
+	})
 	if err != nil {
-		return fmt.Errorf("ghi quyền lợi: %w", err)
+		return billing.Entitlement{}, fmt.Errorf("ghi quyền lợi: %w", err)
 	}
-	return nil
+	return out, nil
+}
+
+func nullTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 func (r *BillingRepo) OfUser(ctx context.Context, userID string) ([]billing.Entitlement, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT platform, transaction_id, user_id, product_id, storage_bytes,
-		       expires_at, revoked, updated_at
+		SELECT `+entitlementColumns+`
 		FROM entitlements WHERE user_id = $1`, userID)
 	if err != nil {
 		if isInvalidUUID(err) {
@@ -244,13 +283,10 @@ func (r *BillingRepo) OfUser(ctx context.Context, userID string) ([]billing.Enti
 
 	var out []billing.Entitlement
 	for rows.Next() {
-		var e billing.Entitlement
-		var platform string
-		if err := rows.Scan(&platform, &e.TransactionID, &e.UserID, &e.ProductID,
-			&e.StorageBytes, &e.ExpiresAt, &e.Revoked, &e.UpdatedAt); err != nil {
+		e, err := scanEntitlement(rows)
+		if err != nil {
 			return nil, err
 		}
-		e.Platform = billing.Platform(platform)
 		out = append(out, e)
 	}
 	return out, rows.Err()
