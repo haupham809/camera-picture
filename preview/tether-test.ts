@@ -11,7 +11,14 @@
 
 import { createDemoCaptureSource, type DemoCaptureOptions } from '@app/capture/demoCaptureSource';
 import type { RegisterCameraRequest } from '@app/api/client';
-import type { CameraInfo, CaptureItemRef, CaptureSource, ImageHandle } from '@app/capture/types';
+import {
+  CaptureError,
+  type CameraInfo,
+  type CaptureEvent,
+  type CaptureItemRef,
+  type CaptureSource,
+  type ImageHandle,
+} from '@app/capture/types';
 import { TetherController, type TetherControllerOptions } from '@app/state/tetherController';
 import {
   UploadQueue,
@@ -459,6 +466,47 @@ async function controllerTests() {
     check('bấm chụp từ app: đúng một ảnh, mới nhất trước', t.getSnapshot().captured.length === 2 && t.getSnapshot().captured[1]!.id === a.id);
     t.dispose();
   }
+  console.log('\nTether: ảnh thu nhỏ và địa chỉ nhập tay');
+  {
+    const { source, server, clock, make } = newTether({ pushPreview: false });
+    server.selected = 'managed';
+    let emit: (e: CaptureEvent) => void = () => {};
+    const subscribe = source.subscribe;
+    source.subscribe = l => {
+      emit = l;
+      return subscribe(l);
+    };
+    source.discoveryOptions = async () => ({ manualAddress: true, debugLog: true });
+    source.exportDebugLog = async () => 'file:///log.txt';
+    const typed: string[] = [];
+    source.addCamera = async a => {
+      typed.push(a);
+      if (a !== '192.168.1.1') throw new CaptureError('cameraUnreachable', 'x');
+      return { id: CAM, manufacturer: 'Máy ảnh', model: a, transport: 'wifi', capabilities: [] };
+    };
+    const t = make();
+    t.start();
+    await flush();
+    check('khả năng của đường capture ra tới giao diện', t.getSnapshot().manualAddress && t.getSnapshot().debugLog);
+    await t.connectAddress('sai');
+    check('địa chỉ hỏng: báo lỗi có hướng xử lý, không nối', t.getSnapshot().error?.includes('Wi-Fi') === true && !t.getSnapshot().camera);
+    await t.connectAddress('192.168.1.1');
+    await flush();
+    check('địa chỉ đúng: nối luôn', t.getSnapshot().camera?.id === CAM && t.getSnapshot().error === null, typed);
+    check('lấy được nhật ký', (await t.exportDebugLog()) === 'file:///log.txt');
+
+    const a = source.shoot();
+    emit({ type: 'itemThumbnail', itemId: a.id, handle: { uri: 'file:///thumb.jpg', width: 160, height: 120, byteSize: 9 } });
+    check('ảnh thu nhỏ lấp ô ngay', t.getSnapshot().localPreviews.get(a.id) === 'file:///thumb.jpg');
+    await flush();
+    check('ảnh thu nhỏ KHÔNG bị gửi lên máy chủ', server.requested.length === 0, server.requested);
+    await clock.advance(1000);
+    check('preview thật thay ảnh thu nhỏ', t.getSnapshot().localPreviews.get(a.id)?.startsWith('/shot-') === true);
+    emit({ type: 'itemThumbnail', itemId: a.id, handle: { uri: 'file:///late.jpg', width: 160, height: 120, byteSize: 9 } });
+    check('ảnh thu nhỏ về muộn không đè preview', t.getSnapshot().localPreviews.get(a.id)?.startsWith('/shot-') === true);
+    t.dispose();
+  }
+
   console.log('\nTether: nhập ảnh có sẵn trên thẻ');
   {
     const { source, server, clock, make } = newTether({ existingItems: 5, pushPreview: false });

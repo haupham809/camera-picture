@@ -5,6 +5,7 @@ import type {
   CaptureEvent,
   CaptureItemRef,
   CaptureSource,
+  DiscoveryOptions,
   ImageHandle,
 } from '../capture/types';
 import {
@@ -55,6 +56,10 @@ export interface TetherSnapshot {
   /** Không tới được máy chủ; đang tự thử lại. */
   offline: boolean;
   syncTick: number;
+  /** Đường capture cho nhập địa chỉ máy ảnh bằng tay. */
+  manualAddress: boolean;
+  /** Có nhật ký kết nối để chia sẻ. */
+  debugLog: boolean;
 }
 
 /** Một ảnh trên thẻ, trong danh sách để người dùng tự chọn nhập. */
@@ -111,6 +116,13 @@ const ERROR_TEXT: Record<CaptureErrorCode, string> = {
   storageReadFailed: 'Không đọc được thẻ nhớ.',
   transferFailed: 'Truyền ảnh từ máy ảnh bị lỗi.',
   licenseInvalid: 'Thành phần kết nối máy ảnh chưa được kích hoạt.',
+  localNetworkDenied:
+    'App chưa được phép dùng mạng cục bộ nên không thấy máy ảnh. Mở Cài đặt > Quyền riêng tư & Bảo mật > Mạng cục bộ, bật hfoto rồi thử lại.',
+  cameraUnreachable:
+    'Không nối được tới máy ảnh. Kiểm tra điện thoại và máy ảnh cùng một mạng Wi-Fi, máy ảnh đang chờ kết nối và địa chỉ đúng.',
+  pairingRejected:
+    'Máy ảnh từ chối điện thoại này. Tạo lại hồ sơ kết nối trên máy ảnh rồi nối lại khi máy đang chờ ghép đôi.',
+  deviceStorageFull: 'Điện thoại không đủ chỗ trống để tải ảnh gốc.',
   unknown: 'Lỗi máy ảnh không xác định.',
 };
 
@@ -149,6 +161,8 @@ export function idleSnapshot(): TetherSnapshot {
     uploadingCount: 0,
     offline: false,
     syncTick: 0,
+    manualAddress: false,
+    debugLog: false,
   };
 }
 
@@ -197,6 +211,9 @@ export class TetherController {
 
   private captured: readonly CaptureItemRef[] = [];
   private localPreviews: ReadonlyMap<string, string> = new Map();
+  /** Chỉ để hiện: không bao giờ vào hàng đợi tải lên. */
+  private thumbnails = new Map<string, string>();
+  private options: DiscoveryOptions = { manualAddress: false, debugLog: false };
   private listsDirty = true;
 
   constructor(opts: TetherControllerOptions) {
@@ -224,6 +241,7 @@ export class TetherController {
     owners.set(this.source, this);
     this.stopEvents = this.source.subscribe(e => this.onEvent(e));
     this.beginDiscovery();
+    void this.readOptions();
     this.queue.start();
     this.emit();
   }
@@ -262,6 +280,42 @@ export class TetherController {
       if (this.disposed || epoch !== this.epoch) return;
     }
     await this.openConnection(cameraId, false);
+  }
+
+  private async readOptions(): Promise<void> {
+    try {
+      const options = await this.source.discoveryOptions?.();
+      if (!options || this.disposed) return;
+      this.options = options;
+      this.emit();
+    } catch {
+      // Không hỏi được thì hai nút phụ không hiện; tìm máy tự động vẫn chạy.
+    }
+  }
+
+  /** Nối tới địa chỉ người dùng tự nhập. */
+  async connectAddress(address: string): Promise<void> {
+    if (this.disposed || !this.source.addCamera) return;
+    this.captureError = null;
+    let camera: CameraInfo;
+    try {
+      camera = await this.source.addCamera(address);
+    } catch (e) {
+      if (!this.disposed) this.fail(e);
+      return;
+    }
+    if (this.disposed) return;
+    await this.connect(camera.id);
+  }
+
+  /** URI file nhật ký, `null` khi không lấy được (lý do nằm ở `error`). */
+  async exportDebugLog(): Promise<string | null> {
+    try {
+      return (await this.source.exportDebugLog?.()) ?? null;
+    } catch (e) {
+      if (!this.disposed) this.fail(e);
+      return null;
+    }
   }
 
   async disconnect(): Promise<void> {
@@ -518,6 +572,13 @@ export class TetherController {
         const cameraId = this.camera?.id ?? this.connectingId ?? this.ledger.wantedCameraId;
         if (!cameraId) return;
         this.ingest(e.item, cameraId, e.preview);
+        break;
+      }
+      case 'itemThumbnail': {
+        const entry = this.ledger.entries.get(e.itemId);
+        if (!entry || entry.preview) return;
+        this.thumbnails.set(e.itemId, e.handle.uri);
+        this.listsDirty = true;
         break;
       }
       case 'cameraDisconnected':
@@ -813,7 +874,10 @@ export class TetherController {
       this.listsDirty = false;
       this.captured = this.newestFirst();
       const uris = new Map<string, string>();
-      for (const [id, e] of this.ledger.entries) if (e.preview) uris.set(id, e.preview.uri);
+      for (const [id, e] of this.ledger.entries) {
+        const uri = e.preview?.uri ?? this.thumbnails.get(id);
+        if (uri) uris.set(id, uri);
+      }
       this.localPreviews = uris;
     }
     const q = this.queue.getState();
@@ -835,6 +899,8 @@ export class TetherController {
       uploadingCount: q.uploadingCount,
       offline: q.offline,
       syncTick: this.syncTick,
+      manualAddress: this.options.manualAddress,
+      debugLog: this.options.debugLog,
     };
   }
 
