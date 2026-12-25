@@ -51,7 +51,13 @@ export function GradedImage({
   // image null — nếu không, khung hình sẽ nháy đen mỗi lần đổi ảnh.
   if (!image) {
     return (
-      <ImagePlaceholder width={width} height={height} style={style} missing={display.missing} />
+      <ImagePlaceholder
+        width={width}
+        height={height}
+        style={style}
+        missing={display.missing}
+        unlinked={display.unlinked}
+      />
     );
   }
 

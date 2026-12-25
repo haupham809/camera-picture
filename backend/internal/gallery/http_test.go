@@ -51,6 +51,7 @@ type env struct {
 	dl   func(tier protocol.AssetTier) (string, error)
 	// render nil nghĩa là "ảnh này không có gì để áp".
 	render func(RenderRequest) ([]byte, error)
+	fetch  func() ([]byte, error)
 }
 
 // newEnv dựng server HTTP thật. Danh tính chủ album lấy từ header X-User: việc xác
@@ -73,6 +74,11 @@ func newEnv(t *testing.T, f fixture) *env {
 				return e.dl(tier)
 			}
 			return storageOrigin + "/obj?sig=1", nil
+		},
+		Fetch: func(context.Context, string, string, protocol.AssetTier) ([]byte, error) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return e.fetch()
 		},
 		Render: func(_ context.Context, req RenderRequest) ([]byte, error) {
 			e.mu.Lock()
@@ -411,6 +417,16 @@ func TestImageRedirect(t *testing.T) {
 
 		e.dl = func(protocol.AssetTier) (string, error) { return "", ErrUnavailable }
 		g.want(404, "GET", img(full, "thumb"), "")
+		e.dl = func(protocol.AssetTier) (string, error) { return "", ErrNoDirectURL }
+		e.fetch = func() ([]byte, error) { return []byte("jpeg"), nil }
+		if r := g.want(200, "GET", img(full, "thumb"), ""); r.body != "jpeg" || r.header.Get("Content-Type") != "image/jpeg" ||
+			r.header.Get("Cache-Control") != "no-store" || r.header.Get("Location") != "" {
+			t.Errorf("đọc hộ: %q %v", r.body, r.header)
+		}
+		e.fetch = func() ([]byte, error) { return nil, ErrStorageOffline }
+		if r := g.want(503, "GET", img(full, "thumb"), ""); !strings.Contains(r.body, "storage_offline") {
+			t.Errorf("mất quyền đọc kho phải khác ảnh đã xoá: %s", r.body)
+		}
 		// Lỗi thật: chi tiết vào log, không ra khách, và log không chứa token.
 		for _, dl := range []func(protocol.AssetTier) (string, error){
 			func(protocol.AssetTier) (string, error) { return "", errors.New("minio hỏng: bucket-noi-bo") },

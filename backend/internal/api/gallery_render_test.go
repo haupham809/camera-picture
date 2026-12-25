@@ -40,6 +40,8 @@ func (f *fakeFiles) Put(context.Context, string, string, string, []byte) (string
 	return "", errors.New("album không được ghi file")
 }
 
+func managedRef(provider, key string) (string, bool) { return key, provider == "managed" }
+
 type noLUTs struct{}
 
 func (noLUTs) HaldPNG(context.Context, string, string) ([]byte, error) {
@@ -91,7 +93,7 @@ func TestGalleryRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := &fakeFiles{data: buf.Bytes()}
-	g := newGalleryRenderer(st, files, noLUTs{})
+	g := newGalleryRenderer(st, managedRef, files, noLUTs{})
 	req := gallery.RenderRequest{OwnerID: "chu", ImageID: id, Tier: protocol.TierPreview, Graded: true}
 	must := func(r gallery.RenderRequest) []byte {
 		t.Helper()
@@ -147,14 +149,14 @@ func TestGalleryRender(t *testing.T) {
 		t.Errorf("preset đã xoá: phải còn phần chỉnh màu, độ sáng %v", m)
 	}
 
-	put(storage.ProviderGoogleDrive)
+	put(storage.ProviderICloud)
 	if _, err := g.render(ctx, only); !errors.Is(err, gallery.ErrUnavailable) {
-		t.Errorf("file trên Drive: %v, muốn ErrUnavailable", err)
+		t.Errorf("file trên iCloud: %v, muốn ErrUnavailable", err)
 	}
 }
 
 func TestGalleryRenderCache(t *testing.T) {
-	g := newGalleryRenderer(nil, nil, nil)
+	g := newGalleryRenderer(nil, nil, nil, nil)
 	g.maxBytes = 100
 	ctx := context.Background()
 

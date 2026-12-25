@@ -21,6 +21,8 @@ type Config struct {
 	// Lease phải dài hơn JobTimeout, nếu không việc đang chạy bị giao lần hai.
 	Lease time.Duration
 	Now   func() time.Time
+	// Ref là nil thì chỉ đọc file trên hạ tầng của ta.
+	Ref RefFunc
 }
 
 func (c Config) withDefaults() Config {
@@ -41,6 +43,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.Ref == nil {
+		c.Ref = managedOnly
 	}
 	return c
 }
@@ -90,10 +95,11 @@ func (s *Service) Analyze(ctx context.Context, userID, sessionID string) (int, e
 	}
 	var tasks []Task
 	for _, img := range images {
-		if tier, a, ok := img.pickAsset(); ok {
+		if tier, a, ok := img.pickAsset(s.cfg.Ref); ok {
+			ref, _ := s.cfg.Ref(a.Provider, a.StorageKey)
 			tasks = append(tasks, Task{
 				ImageID: img.ID, UserID: userID,
-				StorageKey: a.StorageKey, Fingerprint: fingerprint(tier, a),
+				StorageKey: ref, Fingerprint: fingerprint(tier, a),
 			})
 		}
 	}
@@ -163,7 +169,7 @@ func (s *Service) Report(ctx context.Context, userID, sessionID string) (Report,
 	rep := Report{Images: []ImageReport{}}
 	var shots []Shot
 	for _, img := range images {
-		tier, a, ok := img.pickAsset()
+		tier, a, ok := img.pickAsset(s.cfg.Ref)
 		if !ok {
 			rep.Status.Skipped++
 			continue

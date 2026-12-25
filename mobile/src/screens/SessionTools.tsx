@@ -100,7 +100,7 @@ export function ShareScreen({
 }: Common & {
   api: FeaturesApi;
   sessionId: string;
-  /** Ảnh có file trên kho của máy chủ. Album không đọc được nơi nào khác. */
+  /** Ảnh có file ở nơi máy chủ đọc được. Album không hiện được ảnh nào khác. */
   onServer: ReadonlySet<string>;
   /** Lưu cho xong chỉnh sửa trước khi có link. Ném lỗi thì không tạo link nào. */
   onBeforeCreate: (opts: CreateShareOptions) => Promise<void>;
