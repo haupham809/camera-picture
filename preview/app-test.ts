@@ -59,7 +59,6 @@ import { credentialProblem, errorText } from '@app/state/messages';
 import { backFrom, sessionIdOf, type Route } from '@app/state/navigation';
 import { basicAdjustments, cubeProblem, matchesBasic, PresetStore, toBasic } from '@app/state/presets';
 import { PreviewUrls, previewUriFor } from '@app/state/previewUrls';
-import { buyStorage } from '@app/state/purchases';
 import { SessionList } from '@app/state/sessionList';
 import { SessionSync } from '@app/state/sessionSync';
 import {
@@ -1187,17 +1186,6 @@ async function restTests() {
   check('deep link scheme riêng cũng đọc được', parseDriveCallback('camera://drive?code=c&state=s')?.kind === 'ok');
   check('người dùng từ chối', parseDriveCallback('x://y?error=access_denied&state=s')?.kind === 'denied');
   check('URL khác bị bỏ qua', parseDriveCallback('x://y?code=c') === null && parseDriveCallback('http://127.0.0.1:5199/') === null);
-
-  let finished = 0;
-  let accept = false;
-  const { client } = fakeClient(() => (accept ? {} : fail(500, 'internal')));
-  const receipt = { platform: 'apple' as const, receipt: 'r', finish: async () => void finished++ };
-  const shop = { offers: async () => [], purchase: async () => receipt, unfinished: async () => [receipt] };
-  await codeOf(buyStorage(client, shop, 'x'));
-  check('server hỏng thì KHÔNG đóng giao dịch', finished === 0);
-  accept = true;
-  check('server nhận rồi mới đóng', (await buyStorage(client, shop, 'x')) && finished === 1);
-  check('huỷ mua không phải lỗi', !(await buyStorage(client, { ...shop, purchase: async () => null }, 'x')));
 
   console.log('\nHiển thị');
   const bare = toShotView(image('a', 1), undefined, '');

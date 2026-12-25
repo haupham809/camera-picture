@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { ApiError, toApiError, type ApiClient } from '../api/client';
-import type { AuthProviders, StorageProvider } from '../account/types';
+import type { AuthProviders, PurchaseAdapter, StorageProvider } from '../account/types';
 import type { Observable } from './observable';
 import { createFeaturesApi } from '../features/api';
 import { BatchEditor } from './batchEditor';
@@ -12,6 +12,7 @@ import { EditHistoryStore, IDLE_EDIT_HISTORY } from './editHistory';
 import { ExportTracker } from './exportTracker';
 import { probeFeatures, type FeaturesOff } from './features';
 import { ORIGINAL_PRESET, PresetStore, type PresetsState } from './presets';
+import { IDLE_PURCHASES, Purchases } from './purchases';
 import { SessionList, type SessionListState } from './sessionList';
 import { SessionSync, type EditPatch, type SessionSyncState } from './sessionSync';
 
@@ -270,6 +271,31 @@ export function useDeliveryProfile(client: ApiClient | null) {
   const state = useObservable(store, IDLE_DELIVERY_PROFILE);
   useEffect(() => {
     void store?.reload();
+  }, [store]);
+  return { ...state, store };
+}
+
+/** Giao dịch được quét ngay khi đăng nhập, không đợi người dùng mở màn hình gói. */
+export function usePurchases(
+  client: ApiClient | null,
+  adapter: PurchaseAdapter | null,
+  accountId: string | null,
+) {
+  const store = useMemo(
+    () => (client && adapter && accountId ? new Purchases(client, adapter, accountId) : null),
+    [client, adapter, accountId],
+  );
+  const state = useObservable(store, IDLE_PURCHASES);
+  useEffect(() => {
+    if (!store) return;
+    const stop = store.start();
+    const sub = AppState.addEventListener('change', s => {
+      if (s === 'active') void store.settle();
+    });
+    return () => {
+      sub.remove();
+      stop();
+    };
   }, [store]);
   return { ...state, store };
 }

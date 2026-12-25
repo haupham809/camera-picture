@@ -1011,6 +1011,12 @@ async function main() {
 
   await featureTests(c);
 
+  const plans = await c.billingPlans().catch(e => toApiError(e).code);
+  check(
+    'gói: có danh sách, hoặc not_configured để app không bán',
+    plans === 'not_configured' || (typeof plans === 'object' && plans.plans.length === 3 && plans.current.length === 0),
+    JSON.stringify(plans),
+  );
   const redeem = await codeOf(c.redeemPurchase('apple', 'hoa-don-tu-che'));
   check('hoá đơn tự chế không được chấp nhận', ['invalid_input', 'not_configured'].includes(redeem), redeem);
 

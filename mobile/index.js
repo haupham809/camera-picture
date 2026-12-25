@@ -8,11 +8,13 @@
 import { createElement } from 'react';
 import { AppRegistry } from 'react-native';
 import { App } from './src/App';
+import { createPurchases } from './src/platform/purchases';
 import { createSessionTokens } from './src/platform/sessionTokens';
 import { name as appName } from './app.json';
 
-// Dựng một lần, ngoài component: App đòi kho token giữ nguyên tham chiếu.
+// Dựng một lần, ngoài component: App đòi các đối tượng này giữ nguyên tham chiếu.
 const tokens = createSessionTokens();
-const Root = () => createElement(App, { tokens });
+const purchases = createPurchases();
+const Root = () => createElement(App, { tokens, purchases });
 
 AppRegistry.registerComponent(appName, () => Root);
