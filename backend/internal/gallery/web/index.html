@@ -16,6 +16,7 @@
 <symbol id="i-note" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4.5 4v-4H4z"/></symbol>
 <symbol id="i-prev" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
 <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 </svg>
 
@@ -46,6 +47,10 @@
 <button id="filter-all" class="btn" type="button" aria-pressed="true">Tất cả</button>
 <button id="filter-fav" class="btn" type="button" aria-pressed="false">Yêu thích <span id="fav-count">0</span></button>
 </div>
+<div id="downloads" class="downloads" role="group" aria-label="Tải ảnh về máy" hidden>
+<button id="download-all" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>Tải tất cả</button>
+<button id="download-fav" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>Tải ảnh yêu thích</button>
+</div>
 </header>
 <main>
 <ul id="grid" aria-label="Ảnh trong album"></ul>
@@ -57,6 +62,7 @@
 <dialog id="viewer" aria-labelledby="viewer-title">
 <div class="viewer-bar">
 <h2 id="viewer-title"></h2>
+<button id="download-one" class="icon" type="button" aria-label="Tải ảnh này" hidden><svg aria-hidden="true"><use href="#i-down"/></svg></button>
 <button id="close" class="icon" type="button" aria-label="Đóng ảnh"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
 </div>
 <div class="viewer-body">

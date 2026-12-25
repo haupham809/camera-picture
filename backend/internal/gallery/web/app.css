@@ -44,6 +44,7 @@ textarea { resize: vertical; }
 #gallery > header { padding: max(24px, env(safe-area-inset-top)) 16px 12px; display: grid; gap: 4px; }
 #summary { color: var(--muted); }
 .filters { display: flex; gap: 8px; margin-top: 12px; }
+.downloads { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 #fav-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Lưới giữ đúng tỉ lệ từng ảnh. Cắt vuông cho gọn là giấu mất bố cục — thứ khách
@@ -71,7 +72,7 @@ dialog { width: 100vw; max-width: none; height: 100vh; height: 100dvh; max-heigh
 dialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: var(--canvas); }
 .viewer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: env(safe-area-inset-top) 8px 0 16px; }
-.viewer-bar h2 { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.viewer-bar h2 { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .stage { flex: 1 1 0; min-height: 0; position: relative; display: grid; place-items: center; align-content: center; gap: 12px; touch-action: pinch-zoom; }
 .stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -102,6 +103,7 @@ dialog .toast { bottom: auto; top: calc(52px + env(safe-area-inset-top)); }
   #gallery > header { padding: 32px 24px 16px; grid-template-columns: 1fr auto; align-items: end; }
   #summary { grid-column: 1; }
   .filters { grid-column: 2; grid-row: 1 / 3; margin: 0; }
+  .downloads { grid-column: 1 / -1; margin-top: 8px; }
   #grid { gap: 8px; padding: 0 24px; }
   /* Màn rộng đủ chỗ để nhận xét nằm cạnh ảnh, không cần nút bật tắt. */
   .viewer-body { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 340px; }
