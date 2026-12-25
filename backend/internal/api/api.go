@@ -111,6 +111,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/events", s.requireAuth(s.sessionEvents))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/xmp", s.requireAuth(s.sessionXMP))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
+	mux.HandleFunc("GET /v1/images/{imageID}/edits", s.requireAuth(s.editHistory))
+	mux.HandleFunc("POST /v1/images/{imageID}/edits/{entryID}/restore", s.requireAuth(s.restoreEdit))
 	mux.HandleFunc("POST /v1/images/{imageID}/assets/upload-url", s.requireAuth(s.assetUploadURL))
 	mux.HandleFunc("POST /v1/cameras", s.requireAuth(s.registerCamera))
 	mux.HandleFunc("POST /v1/images/{imageID}/assets/confirm", s.requireAuth(s.confirmAsset))
@@ -407,6 +409,61 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rec, err := s.store.PutEdit(r.Context(), r.PathValue("imageID"), req)
+	if err != nil {
+		s.failStore(w, err, "PutEdit")
+		return
+	}
+	respond(w, http.StatusOK, rec)
+}
+
+// editHistory trả các phiên bản chỉnh sửa của ảnh, mới nhất trước.
+func (s *Server) editHistory(w http.ResponseWriter, r *http.Request) {
+	if !s.ownsImage(w, r, r.PathValue("imageID")) {
+		return
+	}
+	limit, err := parseInt64(r.URL.Query().Get("limit"), 0)
+	if err != nil {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "limit phải là số nguyên")
+		return
+	}
+	entries, err := s.store.EditHistory(r.Context(), r.PathValue("imageID"), int(limit))
+	if err != nil {
+		s.failStore(w, err, "EditHistory")
+		return
+	}
+	if entries == nil {
+		entries = []protocol.EditHistoryEntry{}
+	}
+	respond(w, http.StatusOK, protocol.EditHistoryResponse{Entries: entries})
+}
+
+// restoreEdit ghi lại một phiên bản cũ thành trạng thái HIỆN TẠI.
+//
+// Đi qua đúng đường PutEdit (revision mới, lượng sửa buổi chụp tăng, hiện trong
+// /changes) chứ không ghi đè bản ghi lịch sử: nhờ vậy mọi máy khác nhận được bản
+// khôi phục, và bản thân thao tác khôi phục cũng nằm trong lịch sử để hoàn tác được.
+func (s *Server) restoreEdit(w http.ResponseWriter, r *http.Request) {
+	imageID := r.PathValue("imageID")
+	if !s.ownsImage(w, r, imageID) {
+		return
+	}
+	entry, err := s.store.GetEditHistoryEntry(r.Context(), imageID, r.PathValue("entryID"))
+	if err != nil {
+		s.failStore(w, err, "GetEditHistoryEntry")
+		return
+	}
+	// Preset đã xoá mềm vẫn khôi phục được (Owns tính cả bản ghi đã xoá mềm), như
+	// putEdit: mất màu người dùng đã chọn chỉ vì họ dọn preset là không đúng.
+	if !s.checkPresetID(w, r, entry.PresetID) {
+		return
+	}
+	rec, err := s.store.PutEdit(r.Context(), imageID, protocol.PutEditRequest{
+		PresetID:  entry.PresetID,
+		Overrides: entry.Overrides,
+		Rating:    entry.Rating,
+		Flagged:   entry.Flagged,
+		Rejected:  entry.Rejected,
+	})
 	if err != nil {
 		s.failStore(w, err, "PutEdit")
 		return
