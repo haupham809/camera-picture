@@ -15,6 +15,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/culling"
+	"github.com/hauph/camera/backend/internal/delivery"
 	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
@@ -37,6 +38,8 @@ type Server struct {
 	storage StorageDeps
 	log     *slog.Logger
 	presets preset.Repo
+	// profiles là hồ sơ giao ảnh được nhúng vào bản xuất; nil thì route trả 501.
+	profiles delivery.Repo
 	// clientIP lấy địa chỉ người gọi để giới hạn lượt đăng nhập.
 	clientIP func(*http.Request) string
 
@@ -97,6 +100,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/totp/disable", s.requireAuth(s.totpDisable))
 	mux.HandleFunc("POST /v1/auth/totp/backup-codes", s.requireAuth(s.totpBackupCodes))
 	mux.HandleFunc("GET /v1/me", s.requireAuth(s.me))
+	mux.HandleFunc("GET /v1/me/delivery-profile", s.requireAuth(s.getDeliveryProfile))
+	mux.HandleFunc("PUT /v1/me/delivery-profile", s.requireAuth(s.putDeliveryProfile))
 
 	// Mọi route dữ liệu đều phải xác thực. Thiếu requireAuth ở một dòng là lộ dữ
 	// liệu người dùng — TestEveryProtectedRouteRequiresAuth kiểm tra từng route.

@@ -28,6 +28,7 @@ import (
 	"github.com/hauph/camera/backend/internal/billing/appstore"
 	"github.com/hauph/camera/backend/internal/culling"
 	cullingpg "github.com/hauph/camera/backend/internal/culling/pgrepo"
+	"github.com/hauph/camera/backend/internal/delivery"
 	"github.com/hauph/camera/backend/internal/envfile"
 	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/export"
@@ -122,14 +123,15 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	}
 
 	var (
-		pool       *pgxpool.Pool
-		managed    *miniostore.Store
-		mainStore  store.Store
-		authRepo   auth.Repo
-		billRepo   billing.Repo
-		storeRepo  *pg.StorageRepo
-		presetRepo preset.Repo
-		hub        = events.NewHub()
+		pool         *pgxpool.Pool
+		managed      *miniostore.Store
+		mainStore    store.Store
+		authRepo     auth.Repo
+		billRepo     billing.Repo
+		storeRepo    *pg.StorageRepo
+		presetRepo   preset.Repo
+		deliveryRepo delivery.Repo
+		hub          = events.NewHub()
 	)
 
 	// Đọc khoá mã hoá trước, vì quyết định có bật Drive hay không phụ thuộc nó.
@@ -169,6 +171,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		go purgeAuth(ctx, pgAuth, log)
 		billRepo = pg.NewBillingRepo(pool, time.Now)
 		presetRepo = pg.NewPresetRepo(pool)
+		deliveryRepo = pg.NewDeliveryRepo(pool)
 		storeRepo = pg.NewStorageRepo(pool, cipher, time.Now)
 	} else {
 		// Cảnh báo phải rất rõ: chạy như thế này thì mọi dữ liệu mất khi tắt
@@ -182,6 +185,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		authRepo = memrepo.New(time.Now)
 		billRepo = billing.NewMemRepo()
 		presetRepo = preset.NewMemRepo()
+		deliveryRepo = delivery.NewMemRepo()
 	}
 
 	// --- xác thực ---
@@ -313,6 +317,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 
 	srv := api.New(mainStore, authSvc, sd, log)
 	srv.SetPresets(presetRepo)
+	srv.SetDeliveryProfiles(deliveryRepo)
 	srv.SetEvents(hub)
 	// ctx bị huỷ ngay trước srv.Shutdown, vốn đợi mọi kết nối đang mở tự kết thúc.
 	context.AfterFunc(ctx, hub.Close)

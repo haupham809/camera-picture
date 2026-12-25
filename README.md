@@ -165,6 +165,12 @@ không phải bản in. RAW vẫn nằm trên thẻ nhớ (ADR 0001) và giao di
 Lưu về máy đi qua **bảng chia sẻ** thay vì ghi thẳng vào thư viện ảnh, vì cách sau đòi
 quyền xem toàn bộ ảnh của người dùng.
 
+**Thông tin giao ảnh:** hồ sơ trong Cài đặt (tác giả, bản quyền, credit, email, website,
+điều khoản, giấy phép, mô tả ngắn) được nhúng vào mọi bản xuất JPEG — EXIF + XMP + IPTC-IIM,
+cả bản máy chủ kết xuất lẫn bản xuất ngay trên máy. Để trống thì file giữ nguyên như trước.
+Ảnh xem trước trong album cho khách **không** mang hồ sơ này, để email liên hệ của nhiếp ảnh
+gia không lộ cho người mở link. Tạo bản xuất trên máy ghi thêm XMP + IPTC (không ghi EXIF).
+
 **Làm tiếp trên máy tính:** bảng xuất của buổi chụp lấy được gói sidecar XMP mang sao, cờ
 và (tuỳ chọn, chỉ gần đúng) chỉnh màu. Ánh xạ và giới hạn: [docs/xmp-sidecar.md](docs/xmp-sidecar.md).
 
@@ -235,6 +241,7 @@ khác. Riêng Google Drive là nơi người dùng tự mở ra xem, nên file �
 
 ```
 GET|POST /v1/presets   PUT|DELETE /v1/presets/{id}   GET /v1/presets/{id}/lut
+GET|PUT /v1/me/delivery-profile             hồ sơ giao ảnh nhúng vào bản xuất
 POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
 POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
 POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback

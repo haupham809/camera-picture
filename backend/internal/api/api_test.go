@@ -350,6 +350,8 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"PUT", "/v1/sessions/bat-ky/look", map[string]any{"presetId": "x"}},
 		{"DELETE", "/v1/sessions/bat-ky/look", nil},
 		{"GET", "/v1/me", nil},
+		{"GET", "/v1/me/delivery-profile", nil},
+		{"PUT", "/v1/me/delivery-profile", map[string]any{"creator": "x"}},
 		{"GET", "/v1/me/watermark-logo", nil},
 		{"PUT", "/v1/me/watermark-logo", map[string]any{"pngBase64": "x"}},
 		{"DELETE", "/v1/me/watermark-logo", nil},

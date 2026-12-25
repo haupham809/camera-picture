@@ -5,6 +5,7 @@ import { colors, radius, spacing, typography } from '../ui/theme';
 import { formatBytes } from '../ui/format';
 import { useAction } from '../ui/useAction';
 import { parseDriveCallback } from '../state/driveLink';
+import { DeliverySection, type DeliveryActions } from './DeliverySection';
 import type {
   PurchaseOffer,
   StorageCapability,
@@ -85,6 +86,7 @@ export function StorageScreen({
   purchases,
   drive,
   account,
+  delivery,
   totp,
   copyText,
   onBack,
@@ -103,6 +105,8 @@ export function StorageScreen({
   purchases: PurchaseActions | null;
   drive: DriveActions;
   account?: AccountActions;
+  /** Vắng khi máy chủ chưa bật hồ sơ giao ảnh — ẩn cả phần. */
+  delivery?: DeliveryActions;
   /** null/thiếu khi máy chủ chưa bật TOTP — phần bảo mật không hiện. */
   totp?: TotpActions | null;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
@@ -208,6 +212,7 @@ export function StorageScreen({
           Đổi nơi lưu KHÔNG tự chuyển ảnh cũ. Ảnh đã lưu ở nơi trước vẫn nằm nguyên đó.
         </Notice>
 
+        {delivery ? <DeliverySection delivery={delivery} /> : null}
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
         {account ? <AccountSection account={account} /> : null}
       </ScrollView>

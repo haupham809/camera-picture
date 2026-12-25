@@ -867,6 +867,35 @@ async function main() {
     'unauthorized',
   );
 
+  // --- hồ sơ giao ảnh ---
+  console.log('\nHồ sơ giao ảnh');
+  const emptyProfile = await c.deliveryProfile();
+  check('chưa đặt thì trả hồ sơ rỗng', !emptyProfile.creator && !emptyProfile.email && !emptyProfile.licenseUrl);
+  const profile = {
+    creator: 'Nguyễn Văn Ảnh',
+    copyright: '© 2026 Studio Ảnh Việt',
+    credit: 'Ảnh: Studio Ảnh Việt',
+    email: 'anh@studio.vn',
+    website: 'https://studio.vn',
+    usageTerms: 'Chỉ dùng cho mục đích cá nhân',
+    licenseUrl: 'https://creativecommons.org/licenses/by-nc/4.0/',
+    caption: 'Ảnh cưới Đà Lạt',
+  };
+  const savedProfile = await c.putDeliveryProfile({ ...profile, creator: '  Nguyễn Văn Ảnh  ' });
+  check(
+    'lưu hồ sơ: server cắt khoảng trắng hai đầu',
+    savedProfile.creator === profile.creator && savedProfile.copyright === profile.copyright && savedProfile.licenseUrl === profile.licenseUrl,
+    savedProfile,
+  );
+  const readBack = await c.deliveryProfile();
+  check('đọc lại đúng hồ sơ vừa lưu', JSON.stringify(readBack) === JSON.stringify(profile), readBack);
+  await expectError('email sai bị từ chối', () => c.putDeliveryProfile({ ...profile, email: 'khong-phai-email' }), 'invalid_input');
+  check('hồ sơ cũ còn nguyên sau lần lưu hỏng', (await c.deliveryProfile()).email === profile.email);
+  const stranger = newClient();
+  await stranger.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  check('người khác không thấy hồ sơ của tôi', (await stranger.deliveryProfile()).email === '');
+  await c.putDeliveryProfile(profile);
+
   // --- quản lý buổi chụp ---
   console.log('\nTìm và đổi tên buổi chụp');
   const wedding = await c.createSession('Cưới Đức & Hạnh', 'Nguyễn Đức');
