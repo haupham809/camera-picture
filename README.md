@@ -246,9 +246,11 @@ GET|PUT /v1/me/delivery-profile             hồ sơ giao ảnh nhúng vào bả
 POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
 POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
 POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
+GET  /v1/shares/{id}/submissions   POST /v1/shares/{id}/submissions/{sid}/reopen
 GET|PUT|DELETE /v1/me/watermark-logo       logo studio của tài khoản
 GET  /g/{token}                            trang khách xem, không cần tài khoản
-GET  /g/{token}/download[?favourites=1]    ZIP cả album hoặc ảnh khách đã thích
+GET  /g/{token}/download[?favourites=1|submitted=1]   ZIP cả album, ảnh khách đã thích hoặc đã chốt
+POST /g/{token}/submission                 khách chốt danh sách ảnh
 GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
@@ -273,6 +275,11 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 - **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
   ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
   ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.
+- **Khách chốt ảnh** chỉ khi link tạo với `selection` (`{"limit": 30}`, bỏ `limit` là không
+  giới hạn). Mỗi link một bản chốt: chụp lại ảnh yêu thích của ĐÚNG người bấm (theo máy, hai
+  điện thoại là hai người), chốt cùng lúc thì một người được. `limit` là tối đa, không phải
+  đúng bằng. Chốt xong lượt yêu thích của cả link bị khoá tới khi chủ album mở lại; bản cũ
+  được giữ làm lịch sử, và không đổi khi ảnh bị loại hay xoá sau đó.
 
 Cả ba cần MinIO; thiếu thì trả 501.
 
