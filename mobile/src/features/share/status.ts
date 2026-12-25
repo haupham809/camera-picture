@@ -26,6 +26,23 @@ export function rankPicks<T extends { imageId: string; count: number }>(picks: r
   return picks.filter(p => p.count > 0).sort((a, b) => b.count - a.count);
 }
 
+/** Dòng tóm tắt khách nhận được gì từ link. Rỗng khi link chỉ cho xem ảnh gốc. */
+export function shareTraits(share: ShareSummary): string {
+  return [
+    share.graded ? 'Màu đã chỉnh' : '',
+    share.watermark ? `Đóng dấu "${share.watermark}"` : '',
+    share.allowDownload ? 'Cho tải ảnh' : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/** Nói rõ khách cầm về file nào, trước khi bật: phát file ra rồi thì không thu lại được. */
+export function downloadHint(allow: boolean, watermark: string): string {
+  if (!allow) return 'Khách chỉ xem được trên trình duyệt.';
+  return watermark.trim()
+    ? 'Khách tải từng ảnh hoặc cả album, đúng bản đang xem và có chữ đóng dấu. Không phải file gốc.'
+    : 'Khách tải từng ảnh hoặc cả album, đúng bản đang xem và không có chữ đóng dấu. Không phải file gốc.';
+}
+
 /** Khớp `minPasswordRunes` của backend/internal/gallery. */
 export const MIN_PASSWORD = 8;
 
