@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   LayoutChangeEvent,
   Pressable,
@@ -15,6 +15,7 @@ import { UseForNewShots, type SetNewShotsLook } from '../features/adjust/NewShot
 import { canRedo, canUndo } from '../features/adjust/history';
 import { CompareView } from '../features/compare/CompareView';
 import type { CullAction } from '../features/cull/selection';
+import { EditHistorySheet, type PhotoHistory } from '../features/history/EditHistorySheet';
 import { ChipGroup, IconButton } from '../features/widgets';
 import { NEUTRAL, type Adjustments } from '../color/adjust';
 import type { PhotoLook } from '../state/look';
@@ -73,6 +74,7 @@ export function PhotoScreen({
   onExport,
   onBack,
   onClientMode,
+  history = null,
 }: {
   shot: ShotView;
   presets: PresetView[];
@@ -105,10 +107,15 @@ export function PhotoScreen({
   onExport?: () => void;
   onBack: () => void;
   onClientMode: () => void;
+  /** Lịch sử chỉnh sửa trên máy chủ. Vắng hoặc `available: false` thì không hiện nút. */
+  history?: PhotoHistory | null;
 }) {
   const { height: windowHeight } = useWindowDimensions();
   const [tab, setTab] = useState<Tab | null>('preset');
   const [compareMode, setCompareMode] = useState<'split' | 'hold'>('split');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  // Sang ảnh khác thì đóng bảng lịch sử: danh sách đang mở là của ảnh trước.
+  useEffect(() => setHistoryOpen(false), [shot.id]);
 
   // Giữ một bộ chỉnh cho mỗi ảnh: sang ảnh kế rồi quay lại vẫn hoàn tác được.
   const editors = useRef(new Map<string, LookEditor>());
@@ -173,6 +180,21 @@ export function PhotoScreen({
           </Text>
           {exif ? <Text style={s.exif} numberOfLines={1}>{exif}</Text> : null}
         </View>
+        {history?.available ? (
+          <Pressable
+            onPress={() => {
+              const next = !historyOpen;
+              setHistoryOpen(next);
+              if (next) history.onOpen();
+            }}
+            style={s.historyBtn}
+            role="button"
+            aria-expanded={historyOpen}
+            aria-label="Lịch sử chỉnh sửa"
+          >
+            <Text style={[s.historyText, historyOpen && s.historyTextOn]}>Lịch sử</Text>
+          </Pressable>
+        ) : null}
         {onExport ? (
           <Pressable onPress={onExport} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Xuất ảnh này">
             <Text style={s.icon}>⤓</Text>
@@ -429,6 +451,20 @@ export function PhotoScreen({
           </View>
         </View>
       </View>
+
+      {historyOpen && history?.available ? (
+        <EditHistorySheet
+          entries={history.entries}
+          presets={presets}
+          loading={history.loading}
+          error={history.error ?? null}
+          restoringId={history.restoringId ?? null}
+          restoreError={history.restoreError ?? null}
+          onRestore={history.onRestore}
+          onRetry={history.onRetry}
+          onClose={() => setHistoryOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -437,6 +473,15 @@ const s = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: colors.canvas, overflow: 'hidden' },
   header: { flexDirection: 'row', alignItems: 'center', paddingTop: spacing.lg, paddingBottom: spacing.md },
   iconBtn: { width: HIT_SIZE, height: HIT_SIZE, alignItems: 'center', justifyContent: 'center' },
+  historyBtn: {
+    minHeight: HIT_SIZE,
+    paddingHorizontal: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+  },
+  historyText: { ...typography.label },
+  historyTextOn: { color: colors.text },
   back: { fontSize: 30, color: colors.textMuted, lineHeight: 32 },
   icon: { fontSize: 18, color: colors.textMuted },
   headerMain: { flex: 1 },

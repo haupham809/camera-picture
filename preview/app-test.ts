@@ -21,6 +21,7 @@ import {
   persistentTokenStore,
   toApiError,
   toBase64DataUri,
+  type EditHistoryEntry,
   type EditRecord,
   type ImageRecord,
   type LookRecord,
@@ -38,6 +39,8 @@ import { parseDriveCallback } from '@app/state/driveLink';
 import { BatchEditor } from '@app/state/batchEditor';
 import { CullingWatcher } from '@app/state/cullingReport';
 import { ExportTracker, matchesExport, settleEdits } from '@app/state/exportTracker';
+import { EditHistoryStore } from '@app/state/editHistory';
+import { relativeTime, summarizeVersion } from '@app/features/history/summary';
 import { probeFeatures } from '@app/state/features';
 import {
   DEFAULT_LOOK,
@@ -1193,6 +1196,160 @@ async function restTests() {
   check('EXIF thiếu một phần chỉ hiện phần có', exifLine(some) === '1/250 · ISO 400', exifLine(some));
 }
 
+async function historyTests() {
+  console.log('\nLịch sử chỉnh sửa');
+
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    s.put('a', full({ rating: 4, presetId: 'p1', overrides: { exposure: 0.5 } }));
+    const entries: EditHistoryEntry[] = [
+      {
+        id: 'h2', imageId: 'a', revision: s.rev, presetId: 'p1', rating: 4, flagged: false, rejected: false,
+        overrides: { exposure: 0.5 }, recordedAt: '2026-08-26T10:00:00Z',
+      },
+      {
+        id: 'h1', imageId: 'a', revision: 1, rating: 2, flagged: false, rejected: false,
+        overrides: { exposure: 0.2 }, recordedAt: '2026-08-26T09:00:00Z',
+      },
+    ];
+    const { client, calls } = fakeClient(c => {
+      if (c.method === 'GET' && c.path.includes('/edits')) return { entries };
+      if (c.method === 'POST' && c.path.endsWith('/h1/restore')) {
+        const rec = s.put('a', full({ rating: 2, overrides: { exposure: 0.2 } }));
+        entries.unshift({
+          id: 'h3', imageId: 'a', revision: rec.revision, rating: 2, flagged: false, rejected: false,
+          overrides: { exposure: 0.2 }, recordedAt: '2026-08-26T11:00:00Z',
+        });
+        return rec;
+      }
+      return s.handle(c);
+    });
+    const sync = new SessionSync(client, 's');
+    const store = new EditHistoryStore(client, sync, 'a');
+    await store.load();
+    check('tải được lịch sử', store.getSnapshot().loaded && store.getSnapshot().entries.length === 2);
+    check('… gọi đúng ảnh đang mở', calls.some(c => c.path === '/v1/images/a/edits'), calls[0]);
+
+    const ok = await store.restore('h1');
+    const st = store.getSnapshot();
+    check('khôi phục xong thì tải lại, bản mới đứng đầu', ok && st.entries[0]?.id === 'h3' && st.restoringId === null, st);
+    check(
+      'khôi phục đi vào bản chỉnh sửa hiện tại qua đường đồng bộ',
+      sync.getSnapshot().edits.get('a')?.rating === 2 && sync.getSnapshot().edits.get('a')?.overrides?.exposure === 0.2,
+      sync.getSnapshot().edits.get('a'),
+    );
+
+    // Khôi phục một bản khi đang có lệnh ghi trên đường: phải chờ lệnh đó xong rồi
+    // mới gửi, nếu không lệnh ghi có thể về sau và đè lên bản vừa khôi phục.
+    const s2 = new FakeSession();
+    s2.addImage('a');
+    const gatePut = gate();
+    let puts = 0;
+    const order: string[] = [];
+    const fake2 = fakeClient(async c => {
+      if (c.method === 'PUT') {
+        order.push('PUT');
+        if (puts++ === 0) await gatePut.wait;
+        return s2.handle(c);
+      }
+      if (c.method === 'POST' && c.path.includes('/restore')) {
+        order.push('POST');
+        return s2.put('a', full({ rating: 1 }));
+      }
+      return s2.handle(c);
+    });
+    const sync2 = new SessionSync(fake2.client, 's');
+    await sync2.sync();
+    const pPut = sync2.putEdit('a', { rating: 5 });
+    const pRestore = sync2.restoreEdit('a', 'h1');
+    await settle();
+    check('khôi phục xếp sau lệnh ghi đang bay', order.join() === 'PUT', order);
+    gatePut.open();
+    await Promise.all([pPut, pRestore]);
+    check('… và không bị lệnh ghi cũ đè lên', order.join() === 'PUT,POST' && s2.edits.get('a')?.rating === 1, order);
+    check('bản khôi phục cũng cập nhật giao diện', sync2.getSnapshot().edits.get('a')?.rating === 1);
+  }
+
+  {
+    const { client } = fakeClient(() => fail(404, 'not_found', 'không tìm thấy'));
+    const store = new EditHistoryStore(client, { restoreEdit: async () => null }, 'a');
+    await store.load();
+    check('máy chủ cũ trả 404: ẩn nút, không báo lỗi', !store.getSnapshot().available && store.getSnapshot().error === null);
+  }
+  {
+    const { client } = fakeClient(() => fail(501, 'not_configured'));
+    const store = new EditHistoryStore(client, { restoreEdit: async () => null }, 'a');
+    await store.load();
+    check('máy chủ chưa bật (501): ẩn nút', !store.getSnapshot().available && store.getSnapshot().error === null);
+  }
+  {
+    const { client } = fakeClient(() => fail(500, 'internal'));
+    const store = new EditHistoryStore(client, { restoreEdit: async () => null }, 'a');
+    await store.load();
+    check(
+      'lỗi khác: vẫn hiện nút và báo lỗi để thử lại',
+      store.getSnapshot().available && store.getSnapshot().error?.code === 'internal',
+    );
+  }
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    s.put('a', full({ rating: 5 }));
+    const { client } = fakeClient(c => {
+      if (c.method === 'GET' && c.path.includes('/edits')) {
+        return { entries: [{ id: 'h1', imageId: 'a', revision: 1, rating: 2, flagged: false, rejected: false, recordedAt: '' }] };
+      }
+      if (c.method === 'POST') return fail(500, 'internal');
+      return s.handle(c);
+    });
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    const store = new EditHistoryStore(client, sync, 'a');
+    await store.load();
+    const ok = await store.restore('h1');
+    const st = store.getSnapshot();
+    check(
+      'khôi phục hỏng: báo lỗi, giữ nguyên bản hiện tại',
+      !ok && st.restoreError?.code === 'internal' && st.restoringId === null && sync.getSnapshot().edits.get('a')?.rating === 5,
+      st.restoreError,
+    );
+    store.dismissRestoreError();
+    check('đóng được thông báo lỗi khôi phục', store.getSnapshot().restoreError === null);
+  }
+
+  {
+    const presets = [{ id: 'p1', name: 'Phim' }];
+    const older: EditHistoryEntry = {
+      id: 'h1', imageId: 'a', revision: 1, presetId: '', rating: 2, flagged: false, rejected: false,
+      overrides: { custom: 3, exposure: 0.2, amount: 0.85 }, recordedAt: '2026-08-26T09:00:00Z',
+    };
+    const newer: EditHistoryEntry = {
+      id: 'h2', imageId: 'a', revision: 2, presetId: 'p1', rating: 4, flagged: true, rejected: false,
+      overrides: { custom: 3, exposure: 0.5, saturation: -0.2, amount: 0.7 }, recordedAt: '2026-08-26T10:00:00Z',
+    };
+    const now = summarizeVersion(newer, older, presets);
+    check('tóm tắt sao, preset, cờ', now.stars === '★★★★☆' && now.preset === 'Phim' && now.flags.join() === 'Gắn cờ', now);
+    check(
+      'liệt kê đúng thanh chỉnh khác bản trước',
+      now.changes.join(' | ') === 'Preset: Gốc → Phim | Cường độ 70% | Phơi sáng +0.5 | Bão hoà -0.2',
+      now.changes,
+    );
+    const oldest = summarizeVersion(older, undefined, presets);
+    check('bản cũ nhất: bỏ cường độ khi không có preset', oldest.changes.join(' | ') === 'Phơi sáng +0.2', oldest.changes);
+    check('bản giống hệt bản trước: không có thay đổi', summarizeVersion(newer, { ...newer, id: 'x' }, presets).changes.length === 0);
+    check('preset đã xoá vẫn có nhãn riêng', summarizeVersion({ ...newer, presetId: 'gone' }, older, presets).preset === 'Preset đã xoá');
+    check('chưa chấm sao và bị loại', summarizeVersion({ ...newer, rating: 0, flagged: false, rejected: true }, older, presets).flags.join() === 'Loại');
+
+    const t = Date.parse('2026-08-26T10:00:00Z');
+    check('thời gian tương đối: vừa xong', relativeTime('2026-08-26T10:00:00Z', t + 10_000) === 'vừa xong');
+    check('thời gian tương đối: phút', relativeTime('2026-08-26T10:00:00Z', t + 5 * 60_000) === '5 phút trước');
+    check('thời gian tương đối: giờ', relativeTime('2026-08-26T10:00:00Z', t + 3 * 3_600_000) === '3 giờ trước');
+    check('thời gian tương đối: ngày', relativeTime('2026-08-26T10:00:00Z', t + 26 * 3_600_000) === '1 ngày trước');
+    check('thời gian tương đối: ngày hỏng thì rỗng', relativeTime('không-phải-ngày', t) === '');
+  }
+}
+
 function sourceTests() {
   console.log('\nRanh giới mã nguồn');
   const root = fileURLToPath(new URL('../mobile/src/', import.meta.url).href);
@@ -1255,6 +1412,7 @@ async function main() {
   await newShotsTests();
   await batchTests();
   await toolTests();
+  await historyTests();
   await restTests();
   sourceTests();
   console.log(`\n${passed} đạt, ${failed} hỏng`);

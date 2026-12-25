@@ -76,6 +76,22 @@ const heavyTether: Tether = {
 
 const locked = { enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
 
+/** Lịch sử mẫu cho màn hình ảnh: mới nhất trước, có bản dùng preset nội bộ để đối chiếu. */
+const demoHistory = [
+  {
+    id: 'h3', imageId: 'demo', revision: 31, presetId: 'warm', rating: 4, flagged: true, rejected: false,
+    overrides: { exposure: 0.4, contrast: 0.1, amount: 0.85 }, recordedAt: '2026-08-26T10:05:00Z',
+  },
+  {
+    id: 'h2', imageId: 'demo', revision: 24, presetId: 'warm', rating: 4, flagged: false, rejected: false,
+    overrides: { exposure: 0.2, contrast: 0.1, amount: 0.85 }, recordedAt: '2026-08-26T10:02:00Z',
+  },
+  {
+    id: 'h1', imageId: 'demo', revision: 12, rating: 2, flagged: false, rejected: false,
+    overrides: { amount: 0.85 }, recordedAt: '2026-08-26T09:58:00Z',
+  },
+];
+
 export function Harness() {
   const [shots] = useState(() => demoShots(12));
   const [shot, setShot] = useState<ShotView>(shots[0]!);
@@ -175,6 +191,14 @@ export function Harness() {
             onSavePreset={async (name, a) => setPresets(p => [...p, { id: `own-${p.length}`, name, basic: toBasic(a) }])}
             onBack={() => {}}
             onClientMode={() => {}}
+            history={{
+              available: true,
+              entries: demoHistory,
+              loading: false,
+              onOpen: () => {},
+              onRetry: () => {},
+              onRestore: () => {},
+            }}
           />
         );
 

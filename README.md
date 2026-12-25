@@ -176,6 +176,8 @@ GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
 GET    /v1/sessions/{id}/events          lời nhắc SSE khi buổi chụp đổi (chỉ chủ, token trong header)
 GET    /v1/sessions/{id}/xmp             ZIP sidecar XMP và CSV cho Lightroom, Capture One
 PUT    /v1/images/{id}/edit              chỉnh sửa không phá huỷ
+GET    /v1/images/{id}/edits?limit=      lịch sử chỉnh sửa, mới nhất trước (giữ 50 bản/ảnh)
+POST   /v1/images/{id}/edits/{entryID}/restore  khôi phục một phiên bản (ghi thành revision mới)
 POST   /v1/images/{id}/assets/upload-url     xin chỗ tải lên, khoá do server đặt
 POST   /v1/images/{id}/assets/confirm    báo upload xong
 DELETE /v1/images/{id}                   xoá mềm
@@ -195,6 +197,12 @@ Hai quyết định đáng chú ý:
   chụp; app nhận nhắc thì kéo qua `changes`. Lời nhắc được phép mất hay trùng nên app vẫn
   hỏi định kỳ — giãn ra khi luồng đang mở, về 20 giây khi rớt — và quyền vẫn chỉ kiểm ở
   các endpoint dữ liệu.
+
+**Lịch sử chỉnh sửa ghi theo trạng thái và giữ 50 bản mỗi ảnh.** Mỗi `PUT edit` ghi trạng
+thái kết quả vào `image_edit_history` trong cùng giao dịch; gửi lại đúng trạng thái đang
+có thì chỉ tăng revision chứ không thêm bản trùng. Khôi phục đi lại đường `PUT edit` nên
+có revision mới, tới mọi máy qua `/changes`, và bản thân nó cũng nằm trong lịch sử để hoàn
+tác được. Xoá ảnh/buổi chụp thì lịch sử đi theo (FK cascade).
 
 **File không đi qua Go API.** Client xin chỗ bằng `assets/upload-url`, upload thẳng lên
 nơi lưu trữ, rồi gọi `assets/confirm`. Cho một NEF 60MB chảy qua handler sẽ giữ goroutine

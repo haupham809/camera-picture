@@ -39,6 +39,7 @@ import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import { buyStorage, restorePurchases } from './state/purchases';
 import {
   useAuthProviders,
+  useEditHistory,
   useObservable,
   usePresets,
   useSessions,
@@ -366,6 +367,11 @@ function Shell({
 
   const imageId = 'imageId' in route ? route.imageId : null;
   const shot = imageId ? shots.find(x => x.id === imageId) : undefined;
+  const editHistory = useEditHistory(
+    active,
+    route.name === 'photo' ? imageId ?? null : null,
+    sync.session,
+  );
 
   // Chỉ kết luận "đã xoá" khi danh sách đã về; trước đó mọi preset đều trông như mất.
   const missing = (id: string) => presets.loaded && !presets.presets.some(p => p.id === id);
@@ -632,6 +638,17 @@ function Shell({
             onSavePreset={presets.store ? (name, a) => presets.store!.createFrom(name, a) : undefined}
             onBack={back}
             onClientMode={() => setRoute({ ...route, name: 'client' })}
+            history={{
+              available: editHistory.available,
+              entries: editHistory.entries,
+              loading: editHistory.loading,
+              error: editHistory.error ? errorText(editHistory.error) : null,
+              restoringId: editHistory.restoringId,
+              restoreError: editHistory.restoreError ? errorText(editHistory.restoreError) : null,
+              onOpen: editHistory.reload,
+              onRetry: editHistory.reload,
+              onRestore: editHistory.restore,
+            }}
           />
         )}
 

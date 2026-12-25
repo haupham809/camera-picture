@@ -61,6 +61,12 @@ func Run(t *testing.T, newStore Factory) {
 		{"CameraRegistrationIsIdempotent", testCameraRegistrationIsIdempotent},
 		{"ForeignCameraRejected", testForeignCameraRejected},
 		{"BadPresetIDRejected", testBadPresetIDRejected},
+		{"EditHistoryOrderAndFields", testEditHistoryOrderAndFields},
+		{"EditHistorySkipsIdenticalState", testEditHistorySkipsIdenticalState},
+		{"EditHistoryPruneLimit", testEditHistoryPruneLimit},
+		{"EditHistoryRestoreIsNewPut", testEditHistoryRestoreIsNewPut},
+		{"EditHistoryConcurrentPuts", testEditHistoryConcurrentPuts},
+		{"EditHistoryDeletedWithSession", testEditHistoryDeletedWithSession},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
