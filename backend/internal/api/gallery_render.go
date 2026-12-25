@@ -33,6 +33,7 @@ type galleryRenderer struct {
 	store    store.Store
 	draw     func(ctx context.Context, userID, key string, p export.Payload) (export.Rendered, error)
 	slots    chan struct{}
+	bulk     chan struct{} // xem onceBulk
 	maxBytes int
 
 	mu      sync.Mutex
@@ -61,7 +62,7 @@ func newGalleryRenderer(st store.Store, objects export.Objects, luts export.LUTs
 		MaxBytes: 20 << 20, MaxPixels: 16_000_000, MaxProgressivePixels: 16_000_000,
 	}}
 	return &galleryRenderer{
-		store: st, draw: r.Render, slots: make(chan struct{}, galleryRenderers),
+		store: st, draw: r.Render, slots: make(chan struct{}, galleryRenderers), bulk: make(chan struct{}, 1),
 		maxBytes: galleryCacheBytes,
 		order:    list.New(), entries: map[string]*list.Element{}, flying: map[string]*flight{},
 	}
@@ -99,7 +100,11 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 	}
 	// Revision của ảnh đổi khi file bị thay, kể cả khi thay vào đúng khoá cũ.
 	key := fmt.Sprintf("%s|%s|%d|%s", src, req.Tier, im.Revision, raw)
-	return g.once(ctx, key, func(ctx context.Context) ([]byte, error) {
+	once := g.once
+	if req.Bulk {
+		once = g.onceBulk
+	}
+	return once(ctx, key, func(ctx context.Context) ([]byte, error) {
 		out, err := g.draw(ctx, req.OwnerID, src, p)
 		if errors.Is(err, export.ErrPresetGone) {
 			// Như app: preset đã xoá thì hiện ảnh với phần chỉnh còn lại, vì một ô ảnh

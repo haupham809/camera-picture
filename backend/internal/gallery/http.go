@@ -30,6 +30,7 @@ const (
 	codeRateLimited      = "rate_limited"
 	codePasswordRequired = "password_required"
 	codeWrongPassword    = "wrong_password"
+	codeDownloadBusy     = "download_busy"
 )
 
 // Deps là mọi thứ package cần từ bên ngoài.
@@ -44,6 +45,11 @@ type Deps struct {
 	// gì để áp, cứ dùng DownloadURL. Hàm này là nil thì link có màu hoặc đóng dấu bị từ
 	// chối lúc tạo.
 	Render func(ctx context.Context, req RenderRequest) (data []byte, err error)
+
+	// Open đọc file mà DownloadURL trỏ tới, để gửi cho khách tải về. Chỉ được gọi khi
+	// Render không có gì để áp. Trả ErrUnavailable khi server không đọc được nơi lưu trữ
+	// đó. Hàm này là nil thì link cho tải ảnh bị từ chối lúc tạo.
+	Open func(ctx context.Context, ownerID, imageID string, tier protocol.AssetTier) (io.ReadCloser, error)
 
 	// PublicBaseURL là địa chỉ khách mở, ví dụ "https://anh.example.com". Lấy từ cấu
 	// hình chứ KHÔNG suy ra từ header Host: Host do người gọi đặt, suy ra từ nó là
@@ -71,6 +77,8 @@ type RenderRequest struct {
 	// Graded=false thì chỉ đóng dấu, giữ màu gốc.
 	Graded    bool
 	Watermark string
+	// Bulk: dựng hàng loạt cho ZIP, không được chiếm chỗ của khách đang xem.
+	Bulk bool
 }
 
 type Handler struct {
@@ -80,6 +88,8 @@ type Handler struct {
 	origins map[string]bool
 	csp     string
 	csrf    *http.CrossOriginProtection
+	zips    zipSlots
+	stall   time.Duration
 }
 
 // New kiểm tra cấu hình ngay lúc khởi động: một origin sai chính tả sẽ chỉ hiện ra
@@ -93,7 +103,8 @@ func New(d Deps) (*Handler, error) {
 		base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 		return nil, fmt.Errorf("gallery: PublicBaseURL không hợp lệ: %q", d.PublicBaseURL)
 	}
-	h := &Handler{d: d, base: base, origins: map[string]bool{}, csrf: http.NewCrossOriginProtection()}
+	h := &Handler{d: d, base: base, origins: map[string]bool{}, csrf: http.NewCrossOriginProtection(),
+		zips: zipSlots{byShare: map[string]int{}}, stall: writeStall}
 	var list []string
 	for _, o := range d.ImageOrigins {
 		n, err := normalizeOrigin(o)
@@ -119,7 +130,7 @@ func New(d Deps) (*Handler, error) {
 	if h.d.ClientIP == nil {
 		h.d.ClientIP = remoteIP
 	}
-	h.svc = &service{repo: d.Repo, now: h.d.Now, cost: bcryptCost, canRender: d.Render != nil}
+	h.svc = &service{repo: d.Repo, now: h.d.Now, cost: bcryptCost, canRender: d.Render != nil, canDownload: d.Open != nil}
 	return h, nil
 }
 
@@ -152,6 +163,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /g/{token}/unlock", h.public(h.unlock))
 	mux.HandleFunc("GET /g/{token}/photos", h.public(h.photos))
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/image/{tier}", h.public(h.image))
+	mux.HandleFunc("GET /g/{token}/photos/{imageID}/download", h.public(h.downloadPhoto))
+	mux.HandleFunc("GET /g/{token}/download", h.public(h.downloadZip))
 	mux.HandleFunc("PUT /g/{token}/photos/{imageID}/favourite", h.public(h.favourite(true)))
 	mux.HandleFunc("DELETE /g/{token}/photos/{imageID}/favourite", h.public(h.favourite(false)))
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/comments", h.public(h.comments))
@@ -187,6 +200,7 @@ type createRequest struct {
 	ShowFilenames bool   `json:"showFilenames"`
 	Graded        bool   `json:"graded"`
 	Watermark     string `json:"watermark"`
+	AllowDownload bool   `json:"allowDownload"`
 }
 
 type createResponse struct {
@@ -225,6 +239,7 @@ type sharePayload struct {
 	ShowFilenames  bool       `json:"showFilenames"`
 	Graded         bool       `json:"graded"`
 	Watermark      string     `json:"watermark,omitempty"`
+	AllowDownload  bool       `json:"allowDownload"`
 	PhotoCount     int        `json:"photoCount"`
 	FavouriteCount int        `json:"favouriteCount"`
 	CommentCount   int        `json:"commentCount"`
@@ -241,7 +256,7 @@ func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string)
 			ID: s.ID, Title: s.Title, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt, RevokedAt: s.RevokedAt,
 			Active: s.active(h.d.Now()), HasPassword: len(s.PasswordHash) > 0,
 			MinRating: s.MinRating, FlaggedOnly: s.FlaggedOnly, ShowFilenames: s.ShowFilenames,
-			Graded: s.Graded, Watermark: s.Watermark,
+			Graded: s.Graded, Watermark: s.Watermark, AllowDownload: s.AllowDownload,
 			PhotoCount: s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
 		})
 	}
@@ -356,7 +371,7 @@ func (h *Handler) info(w http.ResponseWriter, r *http.Request) error {
 	}
 	respond(w, http.StatusOK, map[string]any{
 		"locked": false, "title": sh.Title, "expiresAt": sh.ExpiresAt,
-		"total": total, "favourites": favs,
+		"total": total, "favourites": favs, "download": sh.AllowDownload,
 	})
 	return nil
 }
@@ -444,24 +459,15 @@ func (h *Handler) image(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	tier = pickTier(p, tier)
-	if sh.Graded || sh.Watermark != "" {
-		if h.d.Render == nil {
-			// Link tạo từ lúc server còn bật tính năng. Trả ảnh gốc ở đây là phát ảnh
-			// chưa đóng dấu cho khách.
-			return ErrUnavailable
-		}
-		data, err := h.d.Render(r.Context(), RenderRequest{
-			OwnerID: sh.OwnerID, ImageID: p.ID, Tier: tier, Graded: sh.Graded, Watermark: sh.Watermark,
-		})
-		if err != nil {
-			return err
-		}
-		if data != nil {
-			w.Header().Set("Content-Type", "image/jpeg")
-			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-			_, _ = w.Write(data)
-			return nil
-		}
+	data, err := h.rendered(r.Context(), sh, p, tier, false)
+	if err != nil {
+		return err
+	}
+	if data != nil {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		_, _ = w.Write(data)
+		return nil
 	}
 	raw, err := h.d.DownloadURL(r.Context(), sh.OwnerID, p.ID, tier)
 	if err != nil {
@@ -479,6 +485,26 @@ func (h *Handler) image(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Location", raw)
 	w.WriteHeader(http.StatusFound)
 	return nil
+}
+
+// rendered trả ảnh đã áp màu và đóng dấu theo link, hoặc nil khi link và ảnh không có gì
+// để áp. Xem và tải đều đi qua đây để hai đường không bao giờ cho ra ảnh khác nhau.
+func (h *Handler) rendered(ctx context.Context, sh Share, p Photo, tier protocol.AssetTier, bulk bool) ([]byte, error) {
+	if !sh.Graded && sh.Watermark == "" {
+		return nil, nil
+	}
+	if h.d.Render == nil {
+		// Link tạo từ lúc server còn bật tính năng. Trả ảnh gốc ở đây là phát ảnh
+		// chưa đóng dấu cho khách.
+		return nil, ErrUnavailable
+	}
+	data, err := h.d.Render(ctx, RenderRequest{
+		OwnerID: sh.OwnerID, ImageID: p.ID, Tier: tier, Graded: sh.Graded, Watermark: sh.Watermark, Bulk: bulk,
+	})
+	if err == nil && data == nil && sh.Watermark != "" {
+		return nil, errors.New("Render không trả ảnh nào cho link có đóng dấu")
+	}
+	return data, err
 }
 
 func (h *Handler) favourite(on bool) func(http.ResponseWriter, *http.Request) error {
@@ -644,6 +670,11 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusUnauthorized, codePasswordRequired, ErrLocked.Error())
 	case errors.Is(err, ErrWrongPassword):
 		fail(w, http.StatusUnauthorized, codeWrongPassword, ErrWrongPassword.Error())
+	case errors.Is(err, errDownloadOff):
+		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, errDownloadOff.Error())
+	case errors.Is(err, errDownloadBusy):
+		w.Header().Set("Retry-After", strconv.Itoa(int(busyRetryAfter/time.Second)))
+		fail(w, http.StatusTooManyRequests, codeDownloadBusy, errDownloadBusy.Error())
 	case errors.Is(err, ErrInvalid):
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
 	case errors.Is(err, ErrLimit):

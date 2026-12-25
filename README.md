@@ -194,6 +194,8 @@ POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
 POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
 POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
 GET  /g/{token}                            trang khách xem, không cần tài khoản
+GET  /g/{token}/download[?favourites=1]    ZIP cả album hoặc ảnh khách đã thích
+GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
 - **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
@@ -206,6 +208,9 @@ GET  /g/{token}                            trang khách xem, không cần tài k
 - **Màu và chữ đóng dấu trong album** được dựng lúc khách xem, giữ trong RAM chứ không
   ghi ra kho. Dựng hỏng thì báo lỗi; không bao giờ lùi về ảnh chưa đóng dấu. Font chữ
   là Be Vietnam Pro, nhúng trong binary, giấy phép OFL.
+- **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
+  ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
+  ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.
 
 Cả ba cần MinIO; thiếu thì trả 501.
 

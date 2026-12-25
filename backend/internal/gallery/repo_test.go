@@ -216,16 +216,18 @@ func (f *pgFixture) update(t *testing.T, id string, p photoSpec) {
 		id, p.rating, p.flagged, p.rejected)
 }
 
+func memOnly() fixture {
+	f := &memFixture{
+		sessions: map[string]store.Session{}, images: map[string][]string{},
+		recs: map[string]protocol.ImageRecord{}, edits: map[string]protocol.EditRecord{},
+	}
+	f.r = NewMemRepo(f)
+	return f
+}
+
 // eachRepo chạy một test trên cả hai bản.
 func eachRepo(t *testing.T, fn func(t *testing.T, f fixture)) {
-	t.Run("memory", func(t *testing.T) {
-		f := &memFixture{
-			sessions: map[string]store.Session{}, images: map[string][]string{},
-			recs: map[string]protocol.ImageRecord{}, edits: map[string]protocol.EditRecord{},
-		}
-		f.r = NewMemRepo(f)
-		fn(t, f)
-	})
+	t.Run("memory", func(t *testing.T) { fn(t, memOnly()) })
 	t.Run("pg", func(t *testing.T) { fn(t, newPGFixture(t)) })
 }
 
