@@ -151,6 +151,18 @@ func TestGalleryRender(t *testing.T) {
 		t.Errorf("preset đã xoá: phải còn phần chỉnh màu, độ sáng %v", m)
 	}
 
+	// Chỉ cắt: vẫn phải tính là "đã chỉnh" và ra đúng kích thước đã cắt.
+	edit(protocol.PutEditRequest{Overrides: map[string]any{"crop": map[string]any{
+		"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5, "angle": 0.0,
+	}}})
+	cut := must(req)
+	if cut == nil {
+		t.Fatal("ảnh chỉ cắt bị album coi là chưa chỉnh")
+	}
+	if im, err := jpeg.Decode(bytes.NewReader(cut)); err != nil || im.Bounds().Dx() != 150 || im.Bounds().Dy() != 100 {
+		t.Errorf("album không cắt đúng: %v %v", err, im.Bounds())
+	}
+
 	// Ảnh chụp khi buổi có màu sẵn: khách thấy màu đó dù chưa ai mở tấm ảnh ra chỉnh.
 	if _, err := st.SetSessionLook(ctx, sess.ID, &protocol.Look{Overrides: map[string]any{"exposure": 1.0}}); err != nil {
 		t.Fatal(err)

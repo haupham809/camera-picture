@@ -35,6 +35,28 @@ func TestEffective(t *testing.T) {
 	}
 }
 
+// Crop không phải màu: ảnh chỉ cắt vẫn nhận màu của buổi chụp, và giữ crop của mình.
+func TestEffectiveKeepsCrop(t *testing.T) {
+	crop := map[string]any{"x": 0.1, "y": 0.2, "w": 0.6, "h": 0.7, "angle": 3.0}
+	session := &protocol.Look{PresetID: "phim", Overrides: map[string]any{"amount": 0.6, "exposure": 0.5}}
+	e := protocol.EditRecord{Overrides: map[string]any{"crop": crop}}
+	got := Effective(protocol.ImageRecord{Look: session}, e)
+	want := protocol.Look{PresetID: "phim", Overrides: map[string]any{"amount": 0.6, "exposure": 0.5, "crop": crop}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("chỉ crop: %#v, muốn %#v", got, want)
+	}
+	if HasColor(e) {
+		t.Error("chỉ có crop không được tính là đã chọn màu riêng")
+	}
+	if canon := Effective(protocol.ImageRecord{}, e); !reflect.DeepEqual(canon.Overrides["crop"], crop) {
+		t.Errorf("không có màu buổi vẫn giữ crop: %#v", canon)
+	}
+	// Màu buổi chụp không được mang crop: khoá lạ bị từ chối.
+	if err := Check(protocol.Look{Overrides: map[string]any{"crop": crop}}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("màu buổi chụp mang crop phải bị từ chối, nhận %v", err)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	ok := func(l protocol.Look) {
 		t.Helper()

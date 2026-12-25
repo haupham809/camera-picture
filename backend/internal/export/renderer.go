@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/hauph/camera/backend/internal/imaging/adjust"
+	"github.com/hauph/camera/backend/internal/imaging/geometry"
 )
 
 // ErrPresetGone: preset của ảnh đã bị xoá. Nằm trong một lỗi Permanent.
@@ -33,6 +34,7 @@ func (r Renderer) Render(ctx context.Context, userID, key string, p Payload) (Re
 func (r Renderer) render(ctx context.Context, userID string, p Payload, read func() ([]byte, int, error)) (Rendered, error) {
 	opt := RenderOptions{
 		Adjust:        adjust.FromOverrides(p.Overrides),
+		Crop:          geometry.FromOverrides(p.Overrides),
 		LongEdge:      p.LongEdge,
 		Quality:       p.Quality,
 		Watermark:     p.Watermark,
@@ -96,5 +98,6 @@ func (r Renderer) readAll(rc io.Reader) ([]byte, error) {
 // Changes báo payload có làm ảnh khác bản gốc không. Không thì khỏi kết xuất.
 func (p Payload) Changes() bool {
 	a := adjust.FromOverrides(p.Overrides)
-	return p.Watermark != "" || p.WatermarkLogo != nil || !a.IsNeutral() || (p.PresetID != "" && a.Amount > 0)
+	return p.Watermark != "" || p.WatermarkLogo != nil || !a.IsNeutral() || (p.PresetID != "" && a.Amount > 0) ||
+		!geometry.FromOverrides(p.Overrides).IsNeutral()
 }
