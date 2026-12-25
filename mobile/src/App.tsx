@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { ApiClient, memoryTokenStore, toApiError, type TokenStore } from './api/client';
+import { ApiClient, memoryTokenStore, toApiError, type LookRecord, type TokenStore } from './api/client';
 import type { OidcAdapter, PurchaseAdapter, User } from './account/types';
 import { createCaptureSource, type CaptureSource } from './capture';
-import { NEUTRAL } from './color/adjust';
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
 import { createDeviceExporter, type DeviceRender } from './export';
@@ -16,7 +15,7 @@ import { applyCull, planCull, toPatch, toRequest, type CullAction, type Selectio
 import { ImportScreen } from './screens/ImportScreen';
 import { ExportScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
 import { IDLE_BATCH } from './state/batchEditor';
-import { matchesExport, settleLooks } from './state/exportTracker';
+import { settleEdits } from './state/exportTracker';
 import { SignInScreen } from './screens/SignInScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { TetherScreen } from './screens/TetherScreen';
@@ -28,10 +27,9 @@ import { providerState } from './state/authOptions';
 import { parseDriveCallback } from './state/driveLink';
 import {
   DEFAULT_LOOK,
-  effectiveLook,
+  fromRecord,
   ORIGINAL_PRESET_ID,
   photoLookPatch,
-  type Look,
   type PhotoLook,
 } from './state/look';
 import { errorText, UserError } from './state/messages';
@@ -121,10 +119,6 @@ function Shell({
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootTick, setBootTick] = useState(0);
 
-  // Màu chung của buổi chụp, áp cho tấm nào chưa được chọn màu riêng: nhiếp ảnh
-  // gia chọn một look cho cả buổi rồi mới chỉnh lại từng tấm.
-  const [sessionLook, setSessionLook] = useState<Look>(DEFAULT_LOOK);
-
   // Nằm ở đây chứ không trong màn hình lưới: mở một tấm rồi quay ra vẫn phải còn bộ
   // lọc, và nút "ảnh kế" đi theo đúng thứ tự đang thấy trên lưới.
   const [filter, setFilter] = useState(DEFAULT_FILTER);
@@ -132,7 +126,6 @@ function Shell({
   const [copied, setCopied] = useState<CopiedLook | null>(null);
   const [autoAdvance, setAutoAdvance] = useState(true);
   const resetSessionView = () => {
-    setSessionLook(DEFAULT_LOOK);
     setFilter(DEFAULT_FILTER);
     setSelection(null);
   };
@@ -163,7 +156,6 @@ function Shell({
   const enter = useCallback((next: User) => {
     setUser(next);
     setSignInNotice(null);
-    setSessionLook(DEFAULT_LOOK);
     // Preset trong look đã chép là của tài khoản trước.
     setCopied(null);
     setRoute({ name: 'sessions' });
@@ -377,21 +369,17 @@ function Shell({
 
   // Chỉ kết luận "đã xoá" khi danh sách đã về; trước đó mọi preset đều trông như mất.
   const missing = (id: string) => presets.loaded && !presets.presets.some(p => p.id === id);
-  // Màu CHUNG trỏ tới preset đã xoá thì về Gốc, để nó không được ghi lên ảnh mới. Ảnh
-  // đã gắn preset đó thì giữ nguyên id: chỉnh sáng hay chấm sao không phải là gỡ preset.
-  const session: Look = missing(sessionLook.presetId)
-    ? { ...sessionLook, presetId: ORIGINAL_PRESET_ID }
-    : sessionLook;
-  const lookOf = (id: string): PhotoLook => effectiveLook(sync.edits.get(id), session);
-  const look = shot ? lookOf(shot.id) : { ...NEUTRAL, ...session };
+  const lookOf = (x: ShotView): PhotoLook => ({
+    ...DEFAULT_LOOK,
+    ...x.adjustments,
+    presetId: x.presetId ?? ORIGINAL_PRESET_ID,
+  });
+  const look = shot ? lookOf(shot) : DEFAULT_LOOK;
+  const saveLook = (id: string, next: PhotoLook) => void sync.putEdit(id, photoLookPatch(next));
 
-  const saveLook = (id: string, next: PhotoLook) => {
-    const before = lookOf(id);
-    if (next.presetId !== before.presetId || next.amount !== before.amount) {
-      setSessionLook({ presetId: next.presetId, amount: next.amount });
-    }
-    void sync.putEdit(id, photoLookPatch(next));
-  };
+  const newShotsLook = sync.sessionLook ? fromRecord(sync.sessionLook) : null;
+  const { session: openSync } = sync;
+  const setNewShotsLook = openSync ? (l: LookRecord | null) => openSync.setSessionLook(l) : undefined;
 
   // Ảnh đang mở có thể không khớp bộ lọc (vừa bị máy khác sửa). Khi đó đi theo cả
   // buổi chụp, thay vì mất luôn nút trước / sau.
@@ -423,8 +411,7 @@ function Shell({
 
   const startExport = async (ids: string[] | null, opts: SessionExportOptions) => {
     if (!tools.exporter || !sync.session || !sessionId) return;
-    const scope = ids ?? shots.filter(x => matchesExport(x, opts)).map(x => x.id);
-    await settleLooks(sync.session, scope, session);
+    await settleEdits(sync.session);
     if (ids) {
       await tools.exporter.startImages(ids, {
         longEdge: opts.longEdge,
@@ -443,7 +430,7 @@ function Shell({
 
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
   const renderOf = (x: ShotView): DeviceRender => {
-    const { presetId, amount, ...rest } = lookOf(x.id);
+    const { presetId, amount, ...rest } = lookOf(x);
     return {
       imageId: x.id,
       filename: x.filename,
@@ -455,12 +442,8 @@ function Shell({
     };
   };
 
-  // Màu chung của buổi chỉ nằm trên máy này. Không ghi xuống trước thì album hiện màu
-  // gốc cho mọi tấm chưa chỉnh riêng, trong khi lưới ảnh ở đây lại có màu.
   const prepareShare = async (opts: CreateShareOptions) => {
-    if (!opts.graded || !sync.session) return;
-    const scope = shots.filter(x => matchesExport(x, opts)).map(x => x.id);
-    await settleLooks(sync.session, scope, session);
+    if (opts.graded && sync.session) await settleEdits(sync.session);
   };
 
   const batchNotice = (
@@ -560,8 +543,9 @@ function Shell({
               camera={camera}
               tether={tether}
               presets={[...presets.presets]}
-              presetId={session.presetId}
-              amount={session.amount}
+              newShotsLook={newShotsLook}
+              newShotsPresetMissing={!!newShotsLook && missing(newShotsLook.presetId)}
+              onSetNewShotsLook={setNewShotsLook}
               updates={sync.feed}
               tools={{
                 filter,
@@ -627,6 +611,8 @@ function Shell({
             look={look}
             presetMissing={missing(look.presetId)}
             onLookChange={saveLook}
+            newShotsLook={newShotsLook}
+            onSetNewShotsLook={setNewShotsLook}
             copied={copied}
             onCopyLook={setCopied}
             error={editError}

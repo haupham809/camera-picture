@@ -50,6 +50,8 @@ type Session struct {
 	// Revision là đồng hồ logic của buổi chụp. Xem chú thích trong
 	// migrations/0001_init.sql về việc vì sao không dùng timestamp.
 	Revision int64
+	// Look là màu cho ảnh chụp tiếp; nil là không đặt.
+	Look *protocol.Look
 }
 
 // Camera là một thân máy đã ghép nối với tài khoản.
@@ -133,6 +135,11 @@ type Store interface {
 	CreateSession(ctx context.Context, userID, name, clientName string, startedAt time.Time) (Session, error)
 	GetSession(ctx context.Context, sessionID string) (Session, error)
 	RenameSession(ctx context.Context, sessionID, name, clientName string) (Session, error)
+	// SetSessionLook đặt màu cho ảnh chụp tiếp; nil là tắt.
+	//
+	// Ảnh đã có trong buổi KHÔNG đổi: mỗi ảnh nhận màu đang đặt vào lúc
+	// BatchUpsertImages tạo ra nó, và gửi lại ảnh đó không bao giờ đổi màu này.
+	SetSessionLook(ctx context.Context, sessionID string, look *protocol.Look) (Session, error)
 	// DeleteSession xoá HẲN buổi chụp cùng ảnh, chỉnh sửa và link chia sẻ của nó, trả
 	// lại dung lượng ngay và lên lịch xoá file managed.
 	//

@@ -2,7 +2,6 @@ import { toApiError } from '../api/client';
 import type { FeaturesApi, RenderOptions, SessionExportOptions } from '../features/api';
 import { runBatch } from '../features/batch';
 import { pollJobs, type PollOptions, type PollOutcome, type TrackedJob } from '../features/export/jobs';
-import { lookPatch, unpinnedIds, type Look } from './look';
 import { errorText } from './messages';
 import { Observable } from './observable';
 import type { SessionSync } from './sessionSync';
@@ -100,21 +99,12 @@ export class ExportTracker extends Observable<ExportState> {
 }
 
 /**
- * Đưa máy chủ về đúng thứ đang hiện trên màn hình trước khi xuất. NÉM lỗi nếu có
- * ảnh không lưu được: xuất tiếp là ra file sai màu mà không ai biết.
+ * Chờ mọi chỉnh sửa tới máy chủ trước khi xuất hay chia sẻ. NÉM lỗi nếu có ảnh không lưu
+ * được: xuất tiếp là ra file sai màu mà không ai biết.
  */
-export async function settleLooks(
-  session: Pick<SessionSync, 'putEdit' | 'flush' | 'getSnapshot'>,
-  ids: readonly string[],
-  look: Look,
-): Promise<void> {
+export async function settleEdits(session: Pick<SessionSync, 'flush'>): Promise<void> {
   const pending = await session.flush();
   if (pending) throw pending;
-  const res = await runBatch(unpinnedIds(ids, session.getSnapshot().edits, look), async id => {
-    const error = await session.putEdit(id, lookPatch(look));
-    if (error) throw error;
-  });
-  if (res.failed.length > 0) throw res.failed[0]!.error;
 }
 
 /** PHẢI khớp với bộ lọc của POST /v1/sessions/{id}/export, vốn luôn bỏ ảnh đã loại. */

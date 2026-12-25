@@ -134,6 +134,7 @@ const IDLE_SYNC: SessionSyncState = {
   error: null,
   editError: null,
   editErrorImageId: null,
+  sessionLook: null,
 };
 
 const IDLE_FEED: FeedState = { status: 'idle' };

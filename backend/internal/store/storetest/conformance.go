@@ -56,6 +56,7 @@ func Run(t *testing.T, newStore Factory) {
 		{"SearchSessions", testSearchSessions},
 		{"RenameSession", testRenameSession},
 		{"DeleteSession", testDeleteSession},
+		{"SessionLook", testSessionLook},
 		{"GetEdit", testGetEdit},
 		{"CameraRegistrationIsIdempotent", testCameraRegistrationIsIdempotent},
 		{"ForeignCameraRejected", testForeignCameraRejected},

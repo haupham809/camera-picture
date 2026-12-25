@@ -120,7 +120,7 @@ export function SharePanel({
           label="Hiện màu đã chỉnh"
           hint={
             graded
-              ? 'Khách thấy preset và chỉnh sửa của bạn. Ảnh chụp thêm sau khi tạo link giữ màu gốc cho tới khi bạn chỉnh.'
+              ? 'Khách thấy preset và chỉnh sửa của bạn. Ảnh chụp thêm sau khi tạo link hiện đúng màu bạn đặt cho ảnh chụp tiếp, không đặt thì là màu gốc.'
               : 'Khách thấy ảnh màu gốc từ máy ảnh.'
           }
           value={graded}

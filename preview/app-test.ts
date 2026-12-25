@@ -23,6 +23,7 @@ import {
   toBase64DataUri,
   type EditRecord,
   type ImageRecord,
+  type LookRecord,
   type PutEditRequest,
 } from '@app/api/client';
 import { NEUTRAL } from '@app/color/adjust';
@@ -36,14 +37,17 @@ import { providerState } from '@app/state/authOptions';
 import { parseDriveCallback } from '@app/state/driveLink';
 import { BatchEditor } from '@app/state/batchEditor';
 import { CullingWatcher } from '@app/state/cullingReport';
-import { ExportTracker, matchesExport, settleLooks } from '@app/state/exportTracker';
+import { ExportTracker, matchesExport, settleEdits } from '@app/state/exportTracker';
 import { probeFeatures } from '@app/state/features';
 import {
+  DEFAULT_LOOK,
+  describeLook,
   effectiveLook,
-  lookPatch,
+  fromRecord,
+  hasColor,
   photoLookPatch,
-  savedLook,
-  unpinnedIds,
+  sameLook,
+  toSessionLook,
   type PhotoLook,
 } from '@app/state/look';
 import { LookEditor } from '@app/state/lookEditor';
@@ -604,15 +608,6 @@ async function presetTests() {
 
   check('.cube hợp lệ được nhận', cubeProblem('TITLE "x"\nLUT_3D_SIZE 2\n0 0 0') === null);
   check('LUT 1D và chữ bất kỳ bị chặn', !!cubeProblem('LUT_1D_SIZE 2') && !!cubeProblem('xin chào') && !!cubeProblem(' '));
-
-  const e = (over: Partial<EditRecord>): EditRecord => ({
-    imageId: 'a', rating: 0, flagged: false, rejected: false, revision: 1, updatedAt: '', ...over,
-  });
-  check('chưa chọn màu thì không có look riêng', savedLook(e({ rating: 5 })) === null);
-  const gốc = savedLook(e(lookPatch({ presetId: '', amount: 0.4 })));
-  check('chủ ý chọn Gốc được phân biệt với chưa chọn', gốc?.presetId === '' && gốc.amount === 0.4);
-  const p = savedLook(e({ presetId: 'p1', overrides: { amount: 7 } }));
-  check('cường độ ngoài khoảng bị kẹp', p?.amount === 1);
 }
 
 async function basicPresetTests() {
@@ -854,26 +849,29 @@ async function previewTests() {
   check('không quá 6 lượt xin song song, và không lượt nào kẹt', most === 6 && slow.calls.length === 30, most);
 }
 
-const NEUTRAL_LOOK: PhotoLook = { ...NEUTRAL, presetId: '', amount: 0.85 };
+const NEUTRAL_LOOK: PhotoLook = { ...DEFAULT_LOOK };
 
 async function lookTests() {
   console.log('\nMàu của từng ảnh');
   const e = (over: Partial<EditRecord>): EditRecord => ({
     imageId: 'a', rating: 0, flagged: false, rejected: false, revision: 1, updatedAt: '', ...over,
   });
-  const session = { presetId: 'phim', amount: 0.6 };
-  const bare = effectiveLook(e({ overrides: { exposure: 1 } }), session);
-  check('ảnh chưa chọn màu: màu chung, nhưng phơi sáng của riêng nó',
-    bare.presetId === 'phim' && bare.amount === 0.6 && bare.exposure === 1, bare);
-  const own = effectiveLook(e({ presetId: 'am', overrides: { amount: 0.3 } }), session);
-  check('ảnh có màu riêng thì bỏ qua màu chung', own.presetId === 'am' && own.amount === 0.3);
-  const copy = copyLook({ presetId: bare.presetId, overrides: { ...bare } });
-  check('chép look gồm cả màu chung đang hiện', copy.presetId === 'phim' && copy.adjustments.amount === 0.6);
-
-  const edits = new Map([['a', e({ rating: 3 })], ['b', e({ presetId: 'am' })], ['c', e(lookPatch({ presetId: '', amount: 1 }))]]);
-  check('chỉ ảnh chưa chọn màu mới cần ghi rõ trước khi xuất',
-    unpinnedIds(['a', 'b', 'c', 'd'], edits, session).join() === 'a,d');
-  check('màu chung là Gốc thì không cần ghi gì', unpinnedIds(['a'], edits, { presetId: '', amount: 1 }).length === 0);
+  // Cùng các ca với TestEffective trong backend/internal/look: hai bên phải cùng một luật.
+  const arrived: LookRecord = { presetId: 'phim', overrides: { amount: 0.6, exposure: 0.5 } };
+  const of = (over: Partial<EditRecord> | null, look: LookRecord | undefined = arrived) => {
+    const { presetId, amount, exposure } = effectiveLook(over ? e(over) : undefined, look);
+    return [presetId, amount, exposure].join();
+  };
+  check('chưa đụng tới: mang màu của buổi chụp', of(null) === 'phim,0.6,0.5', of(null));
+  check('chỉ có sao và cờ: vẫn mang màu đó', of({ rating: 5, flagged: true, overrides: {} }) === 'phim,0.6,0.5');
+  check('chủ ý để màu gốc khác với chưa đụng tới', of(photoLookPatch({ ...NEUTRAL, presetId: '' })) === ',1,0');
+  check('thanh chỉnh về 0 cũng là chủ ý', of({ overrides: { exposure: 0 } }) === ',1,0');
+  check('có preset riêng thì không lẫn màu của buổi', of({ presetId: 'am' }) === 'am,1,0');
+  check('giá trị sai kiểu coi như không có', !hasColor(e({ overrides: { exposure: null, tint: 'x' } })));
+  check('khoá lạ không phải là màu', !hasColor(e({ overrides: { la: 1 } })));
+  check('buổi không đặt màu: ảnh gốc', sameLook(effectiveLook(undefined, null), DEFAULT_LOOK));
+  const copy = copyLook({ presetId: 'phim', overrides: { ...effectiveLook(undefined, arrived) } });
+  check('chép look gồm cả màu của buổi đang hiện', copy.presetId === 'phim' && copy.adjustments.amount === 0.6);
 
   const s = new FakeSession();
   s.addImage('a');
@@ -888,15 +886,13 @@ async function lookTests() {
   check('presetId không lọt vào overrides', !('presetId' in o));
 
   void sync.putEdit('a', { rating: 5 });
-  await settleLooks(sync, ['a', 'b'], session);
-  check('trước khi xuất: ảnh chưa chọn màu nhận màu chung', s.edits.get('b')?.presetId === 'phim', s.edits.get('b'));
-  check('… ảnh đã có màu giữ nguyên, thay đổi đang chờ đã tới nơi',
-    s.edits.get('a')!.presetId === undefined && s.edits.get('a')!.rating === 5);
+  await settleEdits(sync);
+  check('trước khi xuất: thay đổi đang chờ đã tới nơi', s.edits.get('a')!.rating === 5);
   const deaf = fakeClient(c => (c.method === 'PUT' ? fail(500, 'internal') : s.handle(c)));
   const sync2 = new SessionSync(deaf.client, 's');
   await sync2.sync();
-  s.edits.delete('b');
-  check('không ghi được màu thì DỪNG xuất', (await codeOf(settleLooks(sync2, ['moi'], session))) === 'internal');
+  void sync2.putEdit('a', { rating: 1 });
+  check('không ghi được thì DỪNG xuất', (await codeOf(settleEdits(sync2))) === 'internal');
 
   console.log('\nChỉnh màu: hoàn tác và lưu');
   const saves: PhotoLook[] = [];
@@ -929,6 +925,90 @@ async function lookTests() {
   check('CSS xấp xỉ: trung tính là không có filter', cssAdjustFilter(NEUTRAL) === '' && cssAdjustFilter(null) === '');
   check('CSS xấp xỉ: tăng sáng ra brightness > 1',
     Number(/brightness\(([\d.]+)\)/.exec(cssAdjustFilter({ ...NEUTRAL, exposure: 1 }))?.[1]) > 1);
+}
+
+async function newShotsTests() {
+  console.log('\nMàu cho ảnh chụp tiếp');
+  const film = { id: '0198a000-0000-7000-8000-000000000001', name: 'Phim' };
+  const presets = [{ id: '', name: 'Gốc' }, film, { id: 'warm', name: 'Ấm' }, { id: 'x', name: 'Cưới ấm', basic: { exposure: 0.5 } }];
+  const reason = (look: PhotoLook) => {
+    try {
+      toSessionLook(look, presets);
+      return '';
+    } catch (err) {
+      return errorText(err);
+    }
+  };
+  const mine = { ...DEFAULT_LOOK, presetId: film.id, exposure: 0.5 };
+  const sent = toSessionLook(mine, presets);
+  check('gửi preset và đủ mọi thanh chỉnh', sent?.presetId === film.id && sent.overrides?.amount === 0.85 && sent.overrides.tint === 0, sent);
+  check('presetId không lọt vào overrides', !('presetId' in sent!.overrides!));
+  check('màu gốc là tắt', toSessionLook(DEFAULT_LOOK, presets) === null);
+  check('preset dựng sẵn: nói rõ, không gửi như không có gì', reason({ ...mine, presetId: 'warm' }).includes('“Ấm” là preset dựng sẵn'));
+  check('preset không còn: nói rõ', reason({ ...mine, presetId: film.id.replace(/1$/, '2') }).includes('Không tìm thấy preset'));
+  check('mô tả màu bằng tên người dùng biết',
+    describeLook(mine, presets) === 'Phim 85% · Cưới ấm' && describeLook({ ...DEFAULT_LOOK, tint: 0.1 }, presets) === 'đã chỉnh màu',
+    describeLook(mine, presets));
+
+  // Máy chủ giả: gắn màu đang đặt vào ảnh lúc nhận, như server thật.
+  const s = new FakeSession();
+  let look: LookRecord | null = null;
+  let hold: ReturnType<typeof gate> | null = null;
+  let broken = false;
+  const { client, calls } = fakeClient(async c => {
+    if (!c.path.endsWith('/look')) {
+      const page = { ...s.handle(c) as object, sessionLook: look };
+      if (hold && c.method === 'GET') await hold.wait;
+      return page;
+    }
+    if (broken) return fail(500, 'internal');
+    look = c.method === 'PUT' ? (c.body as LookRecord) : null;
+    return c.method === 'PUT' ? { ID: 's', Look: look } : new Reply(204);
+  });
+  const shoot = (id: string) => s.images.push(image(id, ++s.rev, look ? { look } : {}));
+  const phone = new SessionSync(client, 's');
+  const ipad = new SessionSync(client, 's');
+  shoot('truoc');
+  await phone.sync();
+  await phone.setSessionLook(sent);
+  shoot('sau');
+  await Promise.all([phone.sync(), ipad.sync()]);
+  const seen = (d: SessionSync, id: string) => {
+    const st = d.getSnapshot();
+    return toShotView(st.images.find(i => i.id === id)!, st.edits.get(id), '');
+  };
+  check('máy khác thấy cả màu đang đặt lẫn màu của ảnh mới',
+    ipad.getSnapshot().sessionLook?.presetId === film.id && seen(ipad, 'sau').presetId === film.id && seen(ipad, 'sau').adjustments?.exposure === 0.5);
+  check('ảnh chụp trước đó giữ màu gốc', seen(ipad, 'truoc').presetId === '');
+  await ipad.putEdit('sau', { rating: 5 });
+  check('chấm sao xong màu còn nguyên', seen(ipad, 'sau').presetId === film.id && seen(ipad, 'sau').rating === 5);
+  await ipad.putEdit('sau', photoLookPatch({ ...NEUTRAL, presetId: '' }));
+  check('chọn Gốc cho riêng tấm này thì ra màu gốc', seen(ipad, 'sau').presetId === '' && seen(ipad, 'sau').adjustments?.exposure === 0);
+
+  // Lượt kéo khởi hành trước khi tắt, về sau khi tắt, mang theo màu cũ.
+  hold = gate();
+  const stale = phone.sync();
+  await settle();
+  await phone.setSessionLook(null);
+  hold.open();
+  await stale;
+  hold = null;
+  check('câu trả lời cũ không bật lại màu vừa tắt', phone.getSnapshot().sessionLook === null);
+  shoot('cuoi');
+  await phone.sync();
+  check('tắt rồi thì ảnh mới về màu gốc, ảnh cũ giữ nguyên',
+    seen(phone, 'cuoi').presetId === '' && s.images.find(i => i.id === 'sau')?.look?.presetId === film.id);
+
+  await phone.setSessionLook(sent);
+  broken = true;
+  check('máy chủ không nhận thì báo lỗi, và vẫn hiện màu máy chủ đang giữ',
+    (await codeOf(phone.setSessionLook(null))) === 'internal' && phone.getSnapshot().sessionLook?.presetId === film.id);
+  broken = false;
+  calls.length = 0;
+  await Promise.all([phone.setSessionLook(sent), phone.setSessionLook(null)]);
+  check('đặt rồi tắt ngay: gửi lần lượt, lệnh cuối thắng',
+    calls.map(c => c.method).join() === 'PUT,DELETE' && look === null && phone.getSnapshot().sessionLook === null);
+  check('bản ghi từ máy chủ đọc lại đúng màu đã gửi', sameLook(fromRecord(sent!), mine));
 }
 
 async function batchTests() {
@@ -1132,6 +1212,7 @@ async function main() {
   await deviceExportTests();
   await previewTests();
   await lookTests();
+  await newShotsTests();
   await batchTests();
   await toolTests();
   await restTests();
