@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/hauph/camera/backend/internal/imaging/adjust"
+	"github.com/hauph/camera/backend/internal/imaging/jpegmeta"
 )
 
 // ErrPresetGone: preset của ảnh đã bị xoá. Nằm trong một lỗi Permanent.
@@ -19,6 +20,9 @@ type Renderer struct {
 	// LUTs là nil thì ảnh có preset sẽ HỎNG chứ không lặng lẽ bỏ LUT.
 	LUTs   LUTs
 	Limits Limits
+	// Delivery là nil thì bản dựng không mang thông tin giao ảnh — dùng cho ảnh
+	// xem trước trong album cho khách, nơi không được lộ email của nhiếp ảnh gia.
+	Delivery DeliveryProfiles
 }
 
 // Render dựng ảnh từ file tại key với các chỉnh sửa trong p.
@@ -60,7 +64,26 @@ func (r Renderer) render(ctx context.Context, userID string, p Payload, read fun
 		return Rendered{}, err
 	}
 	opt.Orientation = orientation
-	return Render(ctx, src, opt, r.Limits)
+	out, err := Render(ctx, src, opt, r.Limits)
+	if err != nil || r.Delivery == nil {
+		return out, err
+	}
+	meta, err := r.Delivery.DeliveryProfile(ctx, userID)
+	if err != nil {
+		return Rendered{}, fmt.Errorf("đọc hồ sơ giao ảnh: %w", err)
+	}
+	if meta == nil || meta.IsEmpty() {
+		return out, nil
+	}
+	data, err := jpegmeta.Insert(out.Data, *meta)
+	if err != nil {
+		if errors.Is(err, jpegmeta.ErrTooLarge) {
+			return Rendered{}, Permanent("hồ sơ giao ảnh quá dài để nhúng vào ảnh xuất — hãy rút ngắn trong Cài đặt rồi xuất lại", err)
+		}
+		return Rendered{}, Permanent("không nhúng được thông tin giao ảnh vào ảnh xuất", err)
+	}
+	out.Data = data
+	return out, nil
 }
 
 func (r Renderer) read(ctx context.Context, userID, key string) ([]byte, error) {

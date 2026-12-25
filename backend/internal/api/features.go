@@ -7,8 +7,10 @@ import (
 	"net/http"
 
 	"github.com/hauph/camera/backend/internal/culling"
+	"github.com/hauph/camera/backend/internal/delivery"
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
+	"github.com/hauph/camera/backend/internal/imaging/jpegmeta"
 	"github.com/hauph/camera/backend/internal/look"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
@@ -77,8 +79,9 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 	lookup := exportLookup{s.store, files.Ref}
 	w := export.NewWorker(export.Config{
 		Repo: repo, Lookup: lookup, Log: s.log,
-		Objects: files,
-		LUTs:    exportLUTs{s.presets},
+		Objects:  files,
+		LUTs:     exportLUTs{s.presets},
+		Delivery: exportDelivery{s},
 		Store: func(ctx context.Context, a export.Stored) error {
 			p, key, err := files.resolve(a.StorageKey)
 			if err != nil {
@@ -255,6 +258,33 @@ func exportErr(err error) error {
 		return export.ErrNotFound
 	}
 	return err
+}
+
+// exportDelivery đọc hồ sơ giao ảnh lúc worker kết xuất. Chỉ bản xuất (worker và
+// ảnh xuất trên máy) mới nhúng hồ sơ; ảnh xem trước trong album cho khách dựng
+// bằng Renderer không có Delivery nên không mang email liên hệ của nhiếp ảnh gia.
+type exportDelivery struct{ s *Server }
+
+func (d exportDelivery) DeliveryProfile(ctx context.Context, userID string) (*jpegmeta.Metadata, error) {
+	if d.s.profiles == nil {
+		return nil, nil
+	}
+	p, err := d.s.profiles.Get(ctx, userID)
+	if errors.Is(err, delivery.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := jpegmeta.Metadata{
+		Creator: p.Creator, Copyright: p.Copyright, Credit: p.Credit,
+		Email: p.Email, Website: p.Website, UsageTerms: p.UsageTerms,
+		LicenseURL: p.LicenseURL, Caption: p.Caption,
+	}
+	if m.IsEmpty() {
+		return nil, nil
+	}
+	return &m, nil
 }
 
 type exportLUTs struct{ presets preset.Repo }

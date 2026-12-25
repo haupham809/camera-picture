@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/imaging/jpegmeta"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -152,6 +153,15 @@ type Objects interface {
 // thật nhưng không có LUT (chỉ gồm thanh chỉnh, đã chép sẵn vào overrides của ảnh).
 type LUTs interface {
 	HaldPNG(ctx context.Context, userID, presetID string) ([]byte, error)
+}
+
+// DeliveryProfiles đọc hồ sơ giao ảnh của nhiếp ảnh gia để nhúng vào bản xuất.
+//
+// Đọc LÚC KẾT XUẤT chứ không chụp vào Payload lúc xếp hàng: người dùng sửa hồ sơ
+// rồi bấm xuất lại thì việc đã xếp hàng từ trước cũng phải nhận hồ sơ mới nhất.
+// nil kèm lỗi nil nghĩa là người dùng chưa đặt gì (hoặc đã xoá hết).
+type DeliveryProfiles interface {
+	DeliveryProfile(ctx context.Context, userID string) (*jpegmeta.Metadata, error)
 }
 
 // Stored mô tả file vừa ghi, để tầng ngoài lưu thành asset.
