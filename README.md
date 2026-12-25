@@ -126,6 +126,20 @@ nhau bằng chung một bộ số `testdata/golden.json`.
 Xoá preset là xoá mềm: ảnh đã chỉnh còn trỏ tới nó. Id do máy chủ cấp, và preset của
 người khác trả **404 chứ không 403** — 403 xác nhận rằng id đó có thật.
 
+### Màu cho ảnh chụp tiếp
+
+Nhiếp ảnh gia đặt một màu cho buổi chụp, và mỗi ảnh nhận màu đó **vào lúc máy chủ thấy nó
+lần đầu** (`images.look`). Đổi hay tắt màu giữa buổi không đổi ảnh đã chụp; gửi lại ảnh cũ
+cũng không. Ảnh chụp lúc mất mạng nhận màu đang đặt khi nó tới được máy chủ.
+
+Màu này chỉ có hiệu lực khi ảnh **chưa được chỉnh màu riêng**, tính lúc đọc: chấm sao, gắn cờ
+vẫn giữ nó; `overrides` có bất kỳ khoá màu nào, kể cả bằng 0, là màu riêng — đó là cách nói
+"tấm này để màu gốc". Luật nằm ở `internal/look` và `effectiveLook` trong `state/look.ts`.
+
+Preset dựng sẵn chỉ có trong app nên không đặt được cho ảnh chụp tiếp: máy chủ trả 400 cho
+id không phải uuid, còn app báo rõ thay vì âm thầm bỏ preset rồi gắn màu gốc. "Gốc" cho ảnh
+chụp tiếp chính là tắt màu (DELETE) — mặc định vốn đã là màu gốc nên không có gì để phân biệt.
+
 ## Xuất ảnh
 
 | | Trên máy chủ | Lưu về máy |
@@ -150,6 +164,7 @@ POST   /v1/sessions
 GET    /v1/sessions?q=                   tìm theo từng từ, không phân biệt dấu
 PATCH  /v1/sessions/{id}                 đổi tên buổi chụp và tên khách
 DELETE /v1/sessions/{id}                 xoá hẳn, kèm ảnh, chỉnh sửa và link
+PUT|DELETE /v1/sessions/{id}/look        đặt / tắt màu cho ảnh chụp tiếp
 POST   /v1/cameras                       ghi nhận thân máy, trả id bền do server cấp
 POST   /v1/sessions/{id}/images/batch    đẩy metadata, idempotent theo clientId
 GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
