@@ -39,7 +39,20 @@ const (
 
 	DefaultSessionLimit = 50
 	MaxSessionLimit     = 200
+
+	// EditHistoryKeep là số phiên bản chỉnh sửa giữ lại cho mỗi ảnh. Mỗi lần kéo
+	// thanh trượt là một trạng thái mới, nên không chặn thì bảng lịch sử lớn theo
+	// cấp số nhân của số lần chỉnh sửa, không theo số ảnh.
+	EditHistoryKeep = 50
 )
+
+// ClampEditHistoryLimit đặt ở đây để mọi bản triển khai phân trang giống hệt nhau.
+func ClampEditHistoryLimit(n int) int {
+	if n <= 0 || n > EditHistoryKeep {
+		return EditHistoryKeep
+	}
+	return n
+}
 
 type Session struct {
 	ID         string
@@ -170,7 +183,19 @@ type Store interface {
 	// không bao giờ thoả điều kiện "> since". Đó là kiểu lỗi mất ảnh âm thầm.
 	Changes(ctx context.Context, sessionID string, since int64, limit int) (protocol.ChangesResponse, error)
 
+	// PutEdit ghi chỉnh sửa mới nhất. Mỗi lần ghi THÀNH CÔNG cấp revision mới và ghi
+	// trạng thái kết quả vào lịch sử, trừ khi trạng thái giống hệt bản đang có: gửi
+	// lại y hệt (retry mù, khôi phục đúng bản hiện tại) không đẻ thêm phiên bản trùng.
+	// Còn revision vẫn tăng như cũ để client biết lệnh đã tới nơi.
 	PutEdit(ctx context.Context, imageID string, in protocol.PutEditRequest) (protocol.EditRecord, error)
+	// EditHistory trả lịch sử chỉnh sửa của ảnh, mới nhất trước, tối đa
+	// ClampEditHistoryLimit(limit) bản. Ảnh chưa từng chỉnh trả slice rỗng.
+	EditHistory(ctx context.Context, imageID string, limit int) ([]protocol.EditHistoryEntry, error)
+	// GetEditHistoryEntry trả một phiên bản của ĐÚNG ảnh đó; không có thì ErrNotFound.
+	// Khôi phục ghép hàm này với PutEdit: đọc trạng thái cũ rồi ghi lại thành lần
+	// chỉnh sửa mới, để nó có revision mới, tới được mọi máy khác và bản thân cũng
+	// hoàn tác được.
+	GetEditHistoryEntry(ctx context.Context, imageID, entryID string) (protocol.EditHistoryEntry, error)
 
 	// ConfirmAsset gắn asset vào ảnh VÀ cập nhật dung lượng đã dùng trong cùng một
 	// bước nguyên tử. Dung lượng thay đổi đúng bằng (mới - cũ), nên retry mù cộng

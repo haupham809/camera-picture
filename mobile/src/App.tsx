@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClient, memoryTokenStore, toApiError, type LookRecord, type TokenStore } from './api/client';
-import type { OidcAdapter, PurchaseAdapter, User } from './account/types';
+import { isMfaChallenge, type OidcAdapter, type PurchaseAdapter, type User } from './account/types';
 import { createCaptureSource, type CaptureSource } from './capture';
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
@@ -22,6 +22,7 @@ import { TetherScreen } from './screens/TetherScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
 import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
+import type { TotpActions } from './screens/TotpSection';
 import { ClientReviewScreen } from './screens/ClientReviewScreen';
 import { providerState } from './state/authOptions';
 import { parseDriveCallback } from './state/driveLink';
@@ -40,6 +41,7 @@ import { buyStorage, restorePurchases } from './state/purchases';
 import {
   useAuthProviders,
   useDeliveryProfile,
+  useEditHistory,
   useObservable,
   usePresets,
   useSessions,
@@ -195,6 +197,28 @@ function Shell({
 
   const active = user ? client : null;
   const sessionId = sessionIdOf(route);
+
+  const totpActions = useMemo<TotpActions | null>(
+    () =>
+      active
+        ? {
+            status: async () => {
+              try {
+                return await active.totpStatus();
+              } catch (e) {
+                // Máy chủ chưa có khoá mã hoá: ẩn phần xác thực hai lớp thay vì báo lỗi.
+                if (toApiError(e).isNotConfigured) return null;
+                throw e;
+              }
+            },
+            setup: password => active.totpSetup(password),
+            confirm: async code => (await active.totpConfirm(code)).backupCodes,
+            disable: req => active.totpDisable(req),
+            regenerate: async code => (await active.totpRegenerateBackupCodes(code)).backupCodes,
+          }
+        : null,
+    [active],
+  );
 
   const providers = useAuthProviders(
     route.name === 'signin' || route.name === 'storage' ? client : null,
@@ -375,6 +399,11 @@ function Shell({
 
   const imageId = 'imageId' in route ? route.imageId : null;
   const shot = imageId ? shots.find(x => x.id === imageId) : undefined;
+  const editHistory = useEditHistory(
+    active,
+    route.name === 'photo' ? imageId ?? null : null,
+    sync.session,
+  );
 
   // Chỉ kết luận "đã xoá" khi danh sách đã về; trước đó mọi preset đều trông như mất.
   const missing = (id: string) => presets.loaded && !presets.presets.some(p => p.id === id);
@@ -498,10 +527,17 @@ function Shell({
             google={google}
             notice={signInNotice}
             onEmail={async (email, password, isSignUp) => {
-              const res = isSignUp
-                ? await client.signUp(email, password)
-                : await client.signIn(email, password);
+              if (isSignUp) {
+                enter((await client.signUp(email, password)).user);
+                return null;
+              }
+              const res = await client.signIn(email, password);
+              if (isMfaChallenge(res)) return { ticket: res.ticket, methods: res.methods };
               enter(res.user);
+              return null;
+            }}
+            onMfa={async (ticket, factor) => {
+              enter((await client.signInWithTOTP(ticket, factor)).user);
             }}
             onOidc={async provider => {
               const credential = await oidc?.signIn(provider);
@@ -641,6 +677,17 @@ function Shell({
             onSavePreset={presets.store ? (name, a) => presets.store!.createFrom(name, a) : undefined}
             onBack={back}
             onClientMode={() => setRoute({ ...route, name: 'client' })}
+            history={{
+              available: editHistory.available,
+              entries: editHistory.entries,
+              loading: editHistory.loading,
+              error: editHistory.error ? errorText(editHistory.error) : null,
+              restoringId: editHistory.restoringId,
+              restoreError: editHistory.restoreError ? errorText(editHistory.restoreError) : null,
+              onOpen: editHistory.reload,
+              onRetry: editHistory.reload,
+              onRestore: editHistory.restore,
+            }}
           />
         )}
 
@@ -784,6 +831,8 @@ function Shell({
               finish: finishDrive,
               status: driveStatus,
             }}
+            totp={totpActions}
+            copyText={copyText}
             account={{
               email: user?.email,
               name: user?.name,

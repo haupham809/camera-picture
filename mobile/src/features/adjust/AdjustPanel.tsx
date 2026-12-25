@@ -1,8 +1,16 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
-import { ADJUST_KEYS, isNeutral, NEUTRAL, type Adjustments } from '../../color/adjust';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  BASIC_ADJUST_KEYS,
+  HSL_BANDS,
+  HSL_CHANNELS,
+  isNeutral,
+  NEUTRAL,
+  type Adjustments,
+  type HslBand,
+} from '../../color/adjust';
 import { Button, Divider, Input } from '../../ui/components';
-import { colors, spacing } from '../../ui/theme';
+import { colors, HIT_SIZE, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
 import { ErrorText, IconButton, PanelHeader } from '../widgets';
 import { AdjustSlider } from './AdjustSlider';
@@ -53,7 +61,7 @@ export function AdjustPanel({
   /** Không có preset thì cường độ LUT không tác động gì, nên ẩn đi. */
   hasPreset?: boolean;
 }) {
-  const keys = hasPreset ? [AMOUNT, ...ADJUST_KEYS] : ADJUST_KEYS;
+  const keys = hasPreset ? [AMOUNT, ...BASIC_ADJUST_KEYS] : BASIC_ADJUST_KEYS;
 
   return (
     <View style={s.wrap}>
@@ -83,6 +91,7 @@ export function AdjustPanel({
             }}
           />
         ))}
+        <HSLSection value={value} onChange={onChange} onCommit={onCommit} />
         {onSavePreset ? <SavePreset disabled={isNeutral(value)} onSave={onSavePreset} /> : null}
       </ScrollView>
 
@@ -112,6 +121,100 @@ export function AdjustPanel({
           style={s.action}
         />
       </View>
+    </View>
+  );
+}
+
+/**
+ * Bộ pha màu HSL: chọn một trong 8 dải màu, rồi kéo ba thanh của riêng dải đó.
+ * Chỉ chọn dải đang xem là trạng thái giao diện — mọi giá trị vẫn nằm phẳng trong
+ * `value` để hoàn tác, chép/dán và preset chạy như bảy thanh kia.
+ */
+function HSLSection({
+  value,
+  onChange,
+  onCommit,
+}: {
+  value: Adjustments;
+  onChange: (next: Adjustments, gesture: string | null) => void;
+  onCommit: () => void;
+}) {
+  const [bandId, setBandId] = useState<HslBand>('Red');
+  const band = HSL_BANDS.find(b => b.id === bandId) ?? HSL_BANDS[0]!;
+  const bandNeutral = HSL_CHANNELS.every(c => value[band.keys[c.channel]] === 0);
+
+  return (
+    <View style={s.hsl}>
+      <View style={s.hslHead}>
+        <Text role="heading" style={s.hslTitle}>
+          HSL
+        </Text>
+        <Pressable
+          role="button"
+          aria-label={`Đặt lại dải ${band.name}`}
+          aria-disabled={bandNeutral}
+          disabled={bandNeutral}
+          onPress={() => {
+            const reset = { ...value };
+            for (const c of HSL_CHANNELS) reset[band.keys[c.channel]] = 0;
+            onChange(reset, null);
+            onCommit();
+          }}
+          style={[s.hslReset, bandNeutral && s.hslResetOff]}
+        >
+          <Text style={s.hslResetText}>{`Đặt lại ${band.name}`}</Text>
+        </Pressable>
+      </View>
+
+      {/* Cuộn ngang trong khung cắt: nếu không, dải nút kéo giãn chiều rộng cha. */}
+      <View style={s.chipClip} role="radiogroup" aria-label="Dải màu HSL">
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
+          {HSL_BANDS.map(b => {
+            const active = b.id === band.id;
+            const changed = HSL_CHANNELS.some(c => value[b.keys[c.channel]] !== 0);
+            return (
+              <Pressable
+                key={b.id}
+                role="radio"
+                aria-checked={active}
+                aria-label={`Dải màu ${b.name}`}
+                onPress={() => setBandId(b.id)}
+                style={({ pressed }) => [
+                  s.chip,
+                  changed && s.chipChanged,
+                  active && s.chipOn,
+                  pressed && s.pressed,
+                ]}
+              >
+                <View style={[s.swatch, { backgroundColor: b.colour }]} />
+                <Text style={[s.chipText, active && s.chipTextOn]}>{b.name}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {HSL_CHANNELS.map(c => {
+        const key = band.keys[c.channel];
+        return (
+          <AdjustSlider
+            key={key}
+            label={c.label}
+            value={value[key]}
+            min={-1}
+            max={1}
+            step={0.01}
+            neutral={0}
+            text={formatAdjust(key, value[key])}
+            onChange={v => onChange({ ...value, [key]: v }, key)}
+            onEnd={onCommit}
+            onReset={() => {
+              onChange({ ...value, [key]: 0 }, null);
+              onCommit();
+            }}
+          />
+        );
+      })}
     </View>
   );
 }
@@ -171,4 +274,30 @@ const s = StyleSheet.create({
   save: { gap: spacing.sm },
   actions: { flexDirection: 'row', gap: spacing.sm },
   action: { flex: 1, paddingHorizontal: spacing.sm },
+
+  hsl: { gap: spacing.xs, paddingTop: spacing.sm },
+  hslHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: HIT_SIZE },
+  hslTitle: { ...typography.label, color: colors.text },
+  hslReset: { paddingHorizontal: spacing.sm, minHeight: HIT_SIZE, justifyContent: 'center' },
+  hslResetOff: { opacity: 0.35 },
+  hslResetText: { ...typography.caption, color: colors.accent },
+  chipClip: { overflow: 'hidden' },
+  chips: { flexDirection: 'row', gap: spacing.sm, paddingVertical: 2 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: HIT_SIZE,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  chipChanged: { borderColor: colors.textMuted },
+  chipOn: { borderColor: colors.accent, backgroundColor: colors.accent + '22' },
+  chipText: { ...typography.caption, color: colors.textMuted },
+  chipTextOn: { color: colors.text },
+  swatch: { width: 12, height: 12, borderRadius: 6 },
+  pressed: { opacity: 0.7 },
 });

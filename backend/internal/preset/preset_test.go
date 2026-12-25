@@ -142,6 +142,26 @@ func TestHugeGridDoesNotAllocate(t *testing.T) {
 	}
 }
 
+// Preset thanh chỉnh nhận cả 24 khoá HSL với cùng biên ±1; khoá lạ vẫn bị từ chối.
+func TestCreateBasicHSL(t *testing.T) {
+	ctx := context.Background()
+	svc := preset.NewService(preset.NewMemRepo(), nil)
+	p, err := svc.CreateBasic(ctx, "u", "Cưới", map[string]float64{"hslRedHue": 0.4, "hslBlueLum": -1, "hslMagentaSat": 1})
+	if err != nil || p.Basic["hslRedHue"] != 0.4 || p.Basic["hslBlueLum"] != -1 {
+		t.Fatalf("CreateBasic HSL: %+v, %v", p, err)
+	}
+	for _, k := range []string{"hslRedHue", "hslAquaSat", "hslPurpleLum"} {
+		for _, bad := range []float64{1.01, -1.01} {
+			if _, err := svc.CreateBasic(ctx, "u", "x", map[string]float64{k: bad}); !errors.Is(err, preset.ErrInvalid) {
+				t.Errorf("%s = %v: %v, muốn ErrInvalid", k, bad, err)
+			}
+		}
+	}
+	if _, err := svc.CreateBasic(ctx, "u", "x", map[string]float64{"hslRoseHue": 0.5}); !errors.Is(err, preset.ErrInvalid) {
+		t.Errorf("khoá HSL lạ phải bị từ chối: %v", err)
+	}
+}
+
 func TestNameRules(t *testing.T) {
 	ctx := context.Background()
 	svc := preset.NewService(preset.NewMemRepo(), nil)

@@ -110,3 +110,11 @@ func (c *Cipher) Decrypt(data []byte, context string) ([]byte, error) {
 func LinkContext(userID, provider string) string {
 	return "storage_link\x00" + userID + "\x00" + provider
 }
+
+// TOTPContext dựng ngữ cảnh cho bí mật TOTP của một người dùng.
+//
+// Tách khỏi LinkContext để một bản mã TOTP không thể bị đổi chỗ thành refresh
+// token (hay ngược lại), và bản mã của người này không giải được ở dòng người kia.
+func TOTPContext(userID string) string {
+	return "totp\x00" + userID
+}

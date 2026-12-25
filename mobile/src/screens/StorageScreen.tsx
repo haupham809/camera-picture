@@ -13,6 +13,7 @@ import type {
   StorageUsage,
 } from '../account/types';
 import type { StorageOptionView } from './types';
+import { TotpSection, type TotpActions } from './TotpSection';
 
 export interface PurchaseActions {
   offers: () => Promise<readonly PurchaseOffer[]>;
@@ -86,6 +87,8 @@ export function StorageScreen({
   drive,
   account,
   delivery,
+  totp,
+  copyText,
   onBack,
 }: {
   options: readonly StorageOptionView[];
@@ -104,6 +107,10 @@ export function StorageScreen({
   account?: AccountActions;
   /** Vắng khi máy chủ chưa bật hồ sơ giao ảnh — ẩn cả phần. */
   delivery?: DeliveryActions;
+  /** null/thiếu khi máy chủ chưa bật TOTP — phần bảo mật không hiện. */
+  totp?: TotpActions | null;
+  /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
+  copyText?: (text: string) => Promise<void>;
   onBack: () => void;
 }) {
   const { busy, error: actionError, run } = useAction();
@@ -206,6 +213,7 @@ export function StorageScreen({
         </Notice>
 
         {delivery ? <DeliverySection delivery={delivery} /> : null}
+        {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
         {account ? <AccountSection account={account} /> : null}
       </ScrollView>
     </View>
