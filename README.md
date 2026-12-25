@@ -126,6 +126,26 @@ Hai quyết định đáng chú ý:
 URL rồi gọi `assets/confirm`. Cho một NEF 60MB chảy qua handler sẽ giữ goroutine và
 băng thông suốt thời gian upload.
 
+## Preset, xuất ảnh, chọn ảnh, album
+
+```
+GET|POST /v1/presets   PUT|DELETE /v1/presets/{id}   GET /v1/presets/{id}/lut
+POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
+POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
+POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
+GET  /g/{token}                            trang khách xem, không cần tài khoản
+```
+
+- **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
+  Nguồn là JPEG tốt nhất server có: với RAW thường là preview, và kết quả ghi rõ
+  `sourceTier`. Công thức chỉnh màu: [docs/adjustments.md](docs/adjustments.md).
+- **Gợi ý chọn ảnh** là phân tích ảnh cổ điển, không phải AI, và không bao giờ tự sửa
+  sao hay cờ. Ngưỡng chưa hiệu chỉnh trên buổi chụp thật.
+- **Album cho khách** chỉ lưu hash của token; link sai, hết hạn và thu hồi trông giống
+  hệt nhau. Cần `PUBLIC_BASE_URL`.
+
+Cả ba cần MinIO; thiếu thì trả 501.
+
 ## Xác thực và lưu trữ
 
 Ba phương thức đăng nhập ngang hàng: **Sign in with Apple, Google, và email + mật
@@ -160,10 +180,10 @@ kéo theo kiểm định CASA tốn tiền và phải làm lại mỗi 12 tháng
 ### Hai provider đã cài
 
 **MinIO / S3 (`managed`)** — client tải lên bằng presigned URL, file không đi qua
-Go API. Một điều đã kiểm chứng bằng test với MinIO thật: **presigned PUT không
-ràng buộc kích thước.** Client khai 100 byte rồi tải lên 2MB thì S3 vẫn nhận. Nên
-kiểm hạn mức lúc cấp URL chỉ là tư vấn; cưỡng chế thật nằm ở `Confirm`, nơi server
-hỏi kích thước thật rồi xoá file nếu vượt.
+Go API. Kích thước đã khai được ký vào URL, nên tải lên sai số byte là bị từ chối.
+Hạn mức tính theo kích thước server đọc lại từ storage lúc confirm, trong cùng giao
+dịch với bản ghi asset: retry hay thay file không làm lệch con số. Xoá ảnh trả dung
+lượng ngay, file bị dọn sau khoảng một giờ.
 
 **Google Drive (`google_drive`)** — client tải thẳng lên Google qua phiên
 resumable, server không chạm vào bytes. Refresh token được **mã hoá AES-GCM và
@@ -171,8 +191,16 @@ buộc vào ngữ cảnh** (userID + provider), nên bản mã bị chép sang d
 cơ sở dữ liệu là vô dụng.
 
 ```bash
-docker compose up -d          # minio + postgres
+docker compose up -d --wait   # minio + postgres
 cd backend && go test ./...   # gồm cả test tích hợp
+```
+
+**`ok` chưa chắc là đã test.** Không kết nối được Postgres hay MinIO thì test tích hợp
+tự bỏ qua. Kiểm tra bằng `go test -v ./... | grep SKIP`. Cổng 5433 đã bị chiếm:
+
+```bash
+export CAMERA_PG_PORT=5434
+export TEST_DATABASE_URL='postgres://camera:camera@127.0.0.1:5434/camera?sslmode=disable'
 ```
 
 Migration chạy tự động lúc khởi động, có advisory lock nên rolling deploy nhiều
@@ -187,6 +215,7 @@ bản sao cùng lúc vẫn an toàn.
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |
+| `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `CLIENT_IP_HEADER` | Gọi API từ trình duyệt; link album cho khách |
 | `APPLE_ROOT_CERT_FILE`, `APPLE_BUNDLE_ID`, `APPLE_ENVIRONMENT` | Xác minh hoá đơn App Store. Thiếu thì **mọi hoá đơn bị từ chối** |
 
 Thiếu nhóm nào thì endpoint tương ứng trả **501** kèm mã `not_configured`, chứ
@@ -229,7 +258,7 @@ luồng app phát triển và kiểm thử được trước khi tích hợp Cas
 Tầng JavaScript của capture kiểm thử được ngay trên Windows, không cần máy ảnh:
 
 ```bash
-cd preview && npx tsx capture-test.ts   # adapter native ↔ CaptureSource
+cd preview && npm test    # capture, tether, app, chỉnh màu, tính năng nâng cao
 ```
 
 Thứ hay hỏng ở ranh giới này không phải logic mà là **sự trôi dạt giữa Swift và
@@ -265,14 +294,15 @@ Hai điều cần biết để không hiểu nhầm bản xem trước:
 
 | Phần | Trạng thái |
 |---|---|
-| Pipeline màu | Chạy được, có test đối chiếu thiết bị/server |
-| API đồng bộ | Chạy được, có test; **store mới là bản in-memory** |
-| Giao diện mobile | ✅ 7 màn hình, xem và bấm được trên trình duyệt |
-| API client | ✅ 37 kiểm thử tích hợp với backend thật |
-| Native module capture | ✅ Bridging + MockBackend; ⚠️ CascableCore là khung sườn |
-| Hợp đồng capture | ✅ Adapter JS ↔ native, 56 test; **chưa tether được với máy thật** |
-| Lược đồ Postgres | ✅ Đã chạy và test với Postgres thật |
-| Xác thực | **Chưa có** — userID đang hardcode |
+| Pipeline màu + chỉnh màu | ✅ Test đối chiếu thiết bị/server; chưa xem trên máy thật |
+| API đồng bộ, tài khoản, asset, preset | ✅ Test với Postgres và MinIO thật |
+| Xuất ảnh, gợi ý chọn ảnh, album cho khách | ✅ Chạy trên server thật; chỉ đọc được JPEG, **không giải mã RAW** |
+| Giao diện mobile | ✅ Nối API thật, bấm được trên trình duyệt |
+| Luồng tether | ✅ Với máy ảnh giả; **chưa tether được với máy thật** |
+| Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
+| Đăng nhập Apple/Google, IAP | ⚠️ Server xong; app cần thư viện native |
+| Lưu token an toàn trên máy | ❌ Tắt app là phải đăng nhập lại |
+| Google Drive | ⚠️ Mới test với Google giả; ảnh trên Drive chưa hiển thị được trong app |
 
 Tầng capture chưa làm là chủ ý: 5 việc dưới đây phải xong trước, vì kết quả có thể
 thay đổi kiến trúc.

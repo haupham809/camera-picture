@@ -16,7 +16,7 @@ Cụ thể, những thứ này đi theo repo:
 - ADR 0001–0003: vì sao chọn CascableCore, ràng buộc App Store, phương án thay thế
 - `CONTRIBUTING.md`: quy ước nhánh và commit
 - `docker-compose.yml`, cấu hình CI
-- `.env.example`: 17 biến môi trường kèm giải thích từng cái
+- `.env.example`: các biến môi trường kèm giải thích từng cái
 - Skill với nghiên cứu đã kiểm chứng
 
 ## Cần cài sẵn
