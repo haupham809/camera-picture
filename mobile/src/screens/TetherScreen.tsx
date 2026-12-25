@@ -3,6 +3,7 @@ import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from
 import { can } from '../capture/types';
 import { GradedImage } from '../color/GradedImage';
 import { BatchNotice } from '../features/cull/BatchNotice';
+import { NewShotsBar, type SetNewShotsLook } from '../features/adjust/NewShotsLook';
 import { FilterBar } from '../features/cull/FilterBar';
 import {
   applyFilter,
@@ -25,6 +26,7 @@ import { SelectionBar } from '../features/cull/SelectionBar';
 import { IconButton } from '../features/widgets';
 import type { BatchState } from '../state/batchEditor';
 import type { FeaturesOff } from '../state/features';
+import type { PhotoLook } from '../state/look';
 import type { Tether } from '../state/useTether';
 import { Button, EmptyState, Notice, Pill } from '../ui/components';
 import { HIT_SIZE, colors, radius, spacing, typography } from '../ui/theme';
@@ -71,8 +73,9 @@ export function TetherScreen({
   shots,
   camera,
   presets,
-  presetId,
-  amount = 1,
+  newShotsLook = null,
+  newShotsPresetMissing = false,
+  onSetNewShotsLook,
   onOpenShot,
   onBack,
   tether,
@@ -83,9 +86,10 @@ export function TetherScreen({
   /** null khi chưa kết nối máy ảnh nào. */
   camera: CameraView | null;
   presets: PresetView[];
-  presetId: string;
-  /** Cường độ chung của buổi chụp, cho tấm chưa có màu riêng. */
-  amount?: number;
+  /** Màu máy chủ sẽ gắn cho ảnh chụp tiếp; null là không đặt. */
+  newShotsLook?: PhotoLook | null;
+  newShotsPresetMissing?: boolean;
+  onSetNewShotsLook?: SetNewShotsLook;
   onOpenShot: (shot: ShotView) => void;
   onBack: () => void;
   /**
@@ -101,7 +105,6 @@ export function TetherScreen({
   const cols = width > 700 ? 4 : 3;
   const cell = Math.floor((width - GAP * (cols - 1)) / cols);
 
-  const preset = presets.find(p => p.id === presetId) ?? presets[0];
   const cam: CameraView | null = tether
     ? tether.camera && {
         model: tether.camera.model,
@@ -150,7 +153,7 @@ export function TetherScreen({
             {title}
           </Text>
           <Text style={s.sub}>
-            {tiles.length} ảnh{preset ? ` · preset ${preset.name}` : ''}
+            {tiles.length} ảnh
           </Text>
         </View>
         {tools && !selecting ? (
@@ -248,6 +251,15 @@ export function TetherScreen({
         {tether ? <SyncPills tether={tether} /> : null}
       </View>
 
+      {newShotsLook && !selecting ? (
+        <NewShotsBar
+          look={newShotsLook}
+          presetMissing={newShotsPresetMissing}
+          presets={presets}
+          onSet={onSetNewShotsLook}
+        />
+      ) : null}
+
       {tether && !selecting ? <TetherPanel tether={tether} /> : null}
 
       <FlatList
@@ -277,6 +289,8 @@ export function TetherScreen({
         renderItem={({ item }) => {
           const isWaiting = waiting.has(item.id);
           const isPicked = picked.ids.has(item.id);
+          // Ảnh chưa gửi được sẽ nhận màu đang đặt khi tới máy chủ, nên hiện luôn màu đó.
+          const color = isWaiting && newShotsLook ? { ...newShotsLook, adjustments: newShotsLook } : item;
           const press = isWaiting
             ? undefined
             : selecting
@@ -299,14 +313,9 @@ export function TetherScreen({
             >
               <GradedImage
                 uri={item.uri}
-                // Tấm có màu riêng thì theo màu riêng, kể cả khi đó là "không áp gì".
-                preset={
-                  item.presetId === undefined
-                    ? preset
-                    : (presets.find(p => p.id === item.presetId) ?? null)
-                }
-                amount={item.amount ?? amount}
-                adjustments={item.adjustments}
+                preset={presets.find(p => p.id === color.presetId) ?? null}
+                amount={color.amount}
+                adjustments={color.adjustments}
                 width={cell}
                 height={cell}
                 showApproximationBadge={false}

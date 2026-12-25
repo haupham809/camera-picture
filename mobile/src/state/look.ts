@@ -1,37 +1,11 @@
-import type { EditRecord } from '../api/client';
-import { sanitize, type Adjustments } from '../color/adjust';
+import type { EditRecord, LookRecord } from '../api/client';
+import { ADJUST_KEYS, isNeutral, NEUTRAL, sanitize, type Adjustments } from '../color/adjust';
+import type { PresetVisual } from '../color/GradedImageProps';
+import { UserError } from './messages';
 import type { EditPatch } from './sessionSync';
-
-/** Màu của một tấm ảnh: preset nào, mạnh bao nhiêu. */
-export interface Look {
-  presetId: string;
-  amount: number;
-}
 
 /** "Gốc" là việc KHÔNG áp preset; server biểu diễn nó bằng chuỗi rỗng. */
 export const ORIGINAL_PRESET_ID = '';
-
-export const DEFAULT_LOOK: Look = { presetId: ORIGINAL_PRESET_ID, amount: 0.85 };
-
-/**
- * Màu đã lưu của ảnh, hoặc `null` nếu người dùng chưa chọn gì cho tấm này.
- *
- * Phải phân biệt "chưa chọn" với "chọn Gốc": tấm chưa chọn thì dùng màu chung của
- * buổi chụp, tấm đã chủ ý chọn Gốc thì không. Cả hai đều có presetId rỗng, nên
- * dấu hiệu là `amount` — app luôn ghi nó cùng lúc với preset.
- */
-export function savedLook(edit: EditRecord | undefined): Look | null {
-  if (!edit) return null;
-  const raw = edit.overrides?.amount;
-  const amount =
-    typeof raw === 'number' && Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : null;
-  if (!edit.presetId && amount === null) return null;
-  return { presetId: edit.presetId ?? ORIGINAL_PRESET_ID, amount: amount ?? 1 };
-}
-
-export function lookPatch(look: Look): EditPatch {
-  return { presetId: look.presetId, overrides: { amount: look.amount } };
-}
 
 /**
  * Toàn bộ màu của một tấm ảnh, dạng PHẲNG để so sánh nông và gộp vào lịch sử
@@ -39,15 +13,41 @@ export function lookPatch(look: Look): EditPatch {
  */
 export type PhotoLook = Adjustments & { presetId: string };
 
+/** Ảnh chưa ai đụng tới màu. 0.85 là cường độ khi người dùng chọn preset đầu tiên. */
+export const DEFAULT_LOOK: Readonly<PhotoLook> = Object.freeze({
+  ...NEUTRAL,
+  presetId: ORIGINAL_PRESET_ID,
+  amount: 0.85,
+});
+
 /**
- * Màu ĐANG HIỂN THỊ của ảnh: màu riêng nếu có, không thì màu chung của buổi chụp.
+ * Người dùng đã chọn màu cho riêng ảnh này chưa. PHẢI khớp `look.HasColor` phía Go.
  *
- * Màu chung chỉ gồm preset và cường độ. Phơi sáng, cân bằng trắng là chuyện của
- * từng tấm nên luôn đọc từ bản ghi của chính nó.
+ * Có preset, hoặc có bất kỳ khoá màu nào, KỂ CẢ bằng 0: đó là "tôi muốn tấm này màu
+ * gốc", khác với "chưa đụng tới". App luôn ghi đủ mọi khoá khi lưu màu.
  */
-export function effectiveLook(edit: EditRecord | undefined, session: Look): PhotoLook {
-  const { presetId, amount } = savedLook(edit) ?? session;
-  return { ...sanitize(edit?.overrides), presetId, amount };
+export function hasColor(edit: EditRecord | undefined): boolean {
+  if (edit?.presetId) return true;
+  const o = edit?.overrides ?? {};
+  return ['amount', ...ADJUST_KEYS.map(k => k.key)].some(
+    k => typeof o[k] === 'number' && Number.isFinite(o[k]),
+  );
+}
+
+/**
+ * Màu ĐANG HIỂN THỊ của ảnh: màu chỉnh riêng nếu có, không thì màu của buổi chụp lúc
+ * ảnh tới máy chủ (`ImageRecord.look`).
+ *
+ * Không trộn hai nguồn, và PHẢI cho cùng kết quả với `look.Effective` phía Go: file
+ * xuất ra và album của khách được dựng bằng bản đó.
+ */
+export function effectiveLook(edit: EditRecord | undefined, arrived?: LookRecord | null): PhotoLook {
+  if (hasColor(edit)) return fromRecord(edit!);
+  return arrived ? fromRecord(arrived) : { ...DEFAULT_LOOK };
+}
+
+export function fromRecord({ presetId, overrides }: LookRecord): PhotoLook {
+  return { ...sanitize(overrides), presetId: presetId ?? ORIGINAL_PRESET_ID };
 }
 
 /** Ghi đủ mọi khoá đã biết; khoá lạ trong `overrides` được giữ vì SessionSync gộp
@@ -56,17 +56,59 @@ export function photoLookPatch({ presetId, ...adjustments }: PhotoLook): EditPat
   return { presetId, overrides: { ...adjustments } };
 }
 
+// --- màu cho ảnh chụp tiếp ---
+
+/** Không làm gì với ảnh. Đặt màu này cho ảnh chụp tiếp cũng chính là tắt. */
+export function isOriginal(look: PhotoLook): boolean {
+  return look.presetId === ORIGINAL_PRESET_ID && isNeutral(look);
+}
+
+export function sameLook(a: PhotoLook, b: PhotoLook): boolean {
+  return (
+    a.presetId === b.presetId &&
+    // Không có LUT thì cường độ không có tác dụng gì.
+    (a.presetId === ORIGINAL_PRESET_ID || a.amount === b.amount) &&
+    ADJUST_KEYS.every(({ key }) => a[key] === b[key])
+  );
+}
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 /**
- * Ảnh cần được GHI RÕ màu chung trước khi xuất.
+ * Bản ghi để gửi lên cho ảnh chụp tiếp; null là tắt. NÉM lỗi đọc được khi máy chủ không
+ * thể biết màu này là gì.
  *
- * Máy chủ chỉ biết bản ghi của từng ảnh, không biết màu chung của buổi chụp. Xuất
- * thẳng thì ảnh đang hiện "Phim" trên màn hình lại ra file màu gốc.
+ * Preset dựng sẵn không có trên máy chủ. Gửi đi mà bỏ preset thì người dùng tin là đã đặt
+ * "Phim", còn mọi ảnh sau đó về màu gốc.
  */
-export function unpinnedIds(
-  ids: Iterable<string>,
-  edits: ReadonlyMap<string, EditRecord>,
-  session: Look,
-): string[] {
-  if (session.presetId === ORIGINAL_PRESET_ID) return [];
-  return [...ids].filter(id => savedLook(edits.get(id)) === null);
+export function toSessionLook(look: PhotoLook, presets: readonly PresetVisual[]): LookRecord | null {
+  if (isOriginal(look)) return null;
+  const { presetId } = look;
+  const overrides = { ...sanitize(look) };
+  if (presetId === ORIGINAL_PRESET_ID) return { overrides };
+  const preset = presets.find(p => p.id === presetId);
+  if (!UUID.test(presetId)) {
+    throw new UserError(
+      `“${preset?.name ?? presetId}” là preset dựng sẵn, máy chủ không có nên chưa dùng cho ảnh chụp tiếp được. ` +
+        'Hãy chọn preset bạn đã nhập, hoặc chỉ chỉnh bằng thanh trượt.',
+    );
+  }
+  if (!preset) throw new UserError('Không tìm thấy preset này, có thể nó đã bị xoá. Hãy chọn preset khác cho ảnh chụp tiếp.');
+  return { presetId, overrides };
+}
+
+/** Một dòng để nhận ra màu nào đang đặt, ví dụ "Phim 85% · đã chỉnh màu". */
+export function describeLook(look: PhotoLook, presets: readonly PresetVisual[]): string {
+  const parts: string[] = [];
+  if (look.presetId !== ORIGINAL_PRESET_ID) {
+    const name = presets.find(p => p.id === look.presetId)?.name ?? 'Preset';
+    parts.push(`${name} ${Math.round(look.amount * 100)}%`);
+  }
+  if (!isNeutral(look)) {
+    const own = presets.find(
+      ({ basic }) => basic && sameLook({ ...sanitize(basic), presetId: '' }, { ...look, presetId: '' }),
+    );
+    parts.push(own ? own.name : 'đã chỉnh màu');
+  }
+  return parts.join(' · ') || 'Gốc';
 }

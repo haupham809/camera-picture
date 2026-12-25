@@ -11,6 +11,7 @@ import {
 import { GradedImage } from '../color/GradedImage';
 import { AdjustPanel } from '../features/adjust/AdjustPanel';
 import { copyLook, type Look as CopiedLook } from '../features/adjust/clipboard';
+import { UseForNewShots, type SetNewShotsLook } from '../features/adjust/NewShotsLook';
 import { canRedo, canUndo } from '../features/adjust/history';
 import { CompareView } from '../features/compare/CompareView';
 import type { CullAction } from '../features/cull/selection';
@@ -55,6 +56,8 @@ export function PhotoScreen({
   look,
   presetMissing,
   onLookChange,
+  newShotsLook = null,
+  onSetNewShotsLook,
   copied,
   onCopyLook,
   onManagePresets,
@@ -73,13 +76,16 @@ export function PhotoScreen({
 }: {
   shot: ShotView;
   presets: PresetView[];
-  /** Màu đang hiệu lực, đã tính cả màu chung của buổi chụp. */
+  /** Màu đang hiệu lực, đã tính cả màu của buổi chụp lúc ảnh tới. */
   look: PhotoLook;
   /** Preset của ảnh đã bị xoá. Id vẫn được giữ, chỉ là không còn gì để áp. */
   presetMissing?: boolean;
   /** Bắn khi người dùng CHỐT màu, không phải ở mỗi khung hình lúc kéo. Mang theo id
    *  vì màn hình có thể đã sang ảnh khác. */
   onLookChange: (shotId: string, look: PhotoLook) => void;
+  /** Màu đang đặt cho ảnh chụp tiếp; null là không đặt. */
+  newShotsLook?: PhotoLook | null;
+  onSetNewShotsLook?: SetNewShotsLook;
   /** Look đã chép, dùng chung với lưới ảnh. */
   copied?: CopiedLook | null;
   onCopyLook?: (look: CopiedLook) => void;
@@ -352,6 +358,17 @@ export function PhotoScreen({
               }
             />
           </View>
+        ) : null}
+
+        {onSetNewShotsLook && (tab === 'preset' || tab === 'adjust') ? (
+          <UseForNewShots
+            // Lỗi của ảnh trước không được đứng lại dưới ảnh này.
+            key={shot.id}
+            look={current}
+            active={newShotsLook}
+            presets={presets}
+            onSet={onSetNewShotsLook}
+          />
         ) : null}
 
         {tab === 'compare' ? (

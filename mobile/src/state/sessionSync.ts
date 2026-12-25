@@ -5,6 +5,7 @@ import {
   type ApiClient,
   type EditRecord,
   type ImageRecord,
+  type LookRecord,
 } from '../api/client';
 import { Observable } from './observable';
 
@@ -30,6 +31,9 @@ export interface SessionSyncState {
   /** Ảnh có `editError`. Người dùng thường đã lướt sang ảnh khác khi lỗi về tới,
    *  nên giao diện phải nói được tấm nào chưa lưu. */
   editErrorImageId: string | null;
+  /** Màu cho ảnh chụp tiếp, ĐÚNG như máy chủ đang giữ: máy chủ mới là bên gắn màu lên
+   *  ảnh mới, nên hiện trước khi nó nhận là hứa điều chưa chắc xảy ra. */
+  sessionLook: LookRecord | null;
 }
 
 interface PendingEdit {
@@ -52,6 +56,9 @@ export class SessionSync extends Observable<SessionSyncState> {
   private cursor = 0;
   private running: Promise<void> | null = null;
   private again = false;
+  /** Tăng quanh mỗi lần đổi màu cho ảnh chụp tiếp. Lượt kéo bắt đầu trước đó mang màu cũ. */
+  private lookEpoch = 0;
+  private lookTail: Promise<unknown> = Promise.resolve();
 
   private readonly images = new Map<string, ImageRecord>();
   /** Bản server đã xác nhận, tách khỏi phần lạc quan để hoàn tác luôn đúng. */
@@ -71,7 +78,31 @@ export class SessionSync extends Observable<SessionSyncState> {
       error: null,
       editError: null,
       editErrorImageId: null,
+      sessionLook: null,
     });
+  }
+
+  /**
+   * Đặt màu cho ảnh chụp tiếp; null là tắt. NÉM lỗi, và khi đó màu đang hiện giữ nguyên.
+   *
+   * Gửi lần lượt: đặt rồi tắt ngay mà hai lệnh về đích ngược nhau thì cả buổi sau đó
+   * mang màu người dùng vừa tắt.
+   */
+  setSessionLook(look: LookRecord | null): Promise<void> {
+    const mine = this.lookTail.then(async () => {
+      this.lookEpoch++;
+      try {
+        if (look) this.set({ sessionLook: await this.client.setSessionLook(this.sessionId, look) });
+        else {
+          await this.client.clearSessionLook(this.sessionId);
+          this.set({ sessionLook: null });
+        }
+      } finally {
+        this.lookEpoch++;
+      }
+    });
+    this.lookTail = mine.catch(() => {});
+    return mine;
   }
 
   /**
@@ -95,6 +126,7 @@ export class SessionSync extends Observable<SessionSyncState> {
     try {
       do {
         this.again = false;
+        const lookEpoch = this.lookEpoch;
         const page = await pullAllChanges(this.client, this.sessionId, this.cursor);
         this.cursor = page.revision;
         for (const img of page.images) {
@@ -108,6 +140,7 @@ export class SessionSync extends Observable<SessionSyncState> {
           loaded: true,
           error: null,
           revision: this.cursor,
+          ...(lookEpoch === this.lookEpoch ? { sessionLook: page.sessionLook } : {}),
           ...(page.images.length > 0 ? { images: sortNewestFirst(this.images) } : {}),
         });
       } while (this.again);

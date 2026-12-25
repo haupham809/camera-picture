@@ -132,6 +132,7 @@ const IDLE_SYNC: SessionSyncState = {
   error: null,
   editError: null,
   editErrorImageId: null,
+  sessionLook: null,
 };
 
 /** Nhịp kéo thay đổi từ máy khác. Lượt kéo rỗng chỉ tốn vài trăm byte. */

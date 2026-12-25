@@ -1,6 +1,6 @@
 import type { EditRecord, ImageRecord } from '../api/client';
-import { sanitize, type Adjustments } from '../color/adjust';
-import { savedLook } from '../state/look';
+import type { Adjustments } from '../color/adjust';
+import { effectiveLook } from '../state/look';
 import type { PresetVisual } from '../color/GradedImageProps';
 import type { StorageProvider } from '../account/types';
 
@@ -33,10 +33,9 @@ export interface ShotView {
   /** Bản gốc đã lên máy chủ chưa. `false` là trạng thái BÌNH THƯỜNG — phần lớn
    *  ảnh nằm trên thẻ suốt buổi chụp. Xem docs/adr/0001-capture-strategy.md. */
   originalUploaded: boolean;
-  /** Màu đã lưu riêng cho ảnh này. Vắng mặt thì dùng màu chung của buổi chụp. */
+  /** Màu đang hiệu lực, đã tính cả màu của buổi chụp lúc ảnh tới. Vắng mặt là màu gốc. */
   presetId?: string;
   amount?: number;
-  /** Phơi sáng, tương phản... của riêng ảnh này. */
   adjustments?: Adjustments;
   /** ISO 8601, để sắp xếp. `time` chỉ dùng để hiển thị. */
   capturedAt?: string;
@@ -78,7 +77,7 @@ export function toShotView(
   previewUri: string,
 ): ShotView {
   const exif = img.exif ?? {};
-  const look = savedLook(edit);
+  const { presetId, ...adjustments } = effectiveLook(edit, img.look);
   return {
     id: img.id,
     clientId: img.clientId,
@@ -95,9 +94,9 @@ export function toShotView(
     // Có bản gốc trên máy chủ nghĩa là asset tier `original` tồn tại. Không có
     // là bình thường, không phải lỗi đồng bộ.
     originalUploaded: !!img.assets?.original,
-    presetId: look?.presetId,
-    amount: look?.amount,
-    adjustments: edit ? sanitize(edit.overrides) : undefined,
+    presetId,
+    amount: adjustments.amount,
+    adjustments,
     capturedAt: img.capturedAt,
   };
 }
