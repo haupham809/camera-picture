@@ -425,6 +425,13 @@ function Shell({
     } else await tools.exporter.startSession(sessionId, opts);
   };
 
+  const saveSidecars = async (title: string, adjustments: boolean) => {
+    if (!deviceExporter || !sync.session || !sessionId) return;
+    const pending = await sync.session.flush();
+    if (pending) throw pending;
+    await deviceExporter.saveSidecars(sessionId, title, adjustments);
+  };
+
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
   const renderOf = (x: ShotView): DeviceRender => {
     const { presetId, amount, ...rest } = lookOf(x.id);
@@ -564,6 +571,7 @@ function Shell({
                 onImport: () => setRoute({ ...route, name: 'import' }),
                 onShare: () => setRoute({ ...route, name: 'share' }),
                 off: tools.off,
+                sidecars: !!deviceExporter,
               }}
               onOpenShot={opened => {
                 // Ảnh vừa chụp mà máy chủ chưa nhận thì chưa có id để lưu chỉnh sửa.
@@ -711,6 +719,14 @@ function Shell({
                 ? {
                     save: () => deviceExporter.save(renderOf(shot)),
                     upload: () => deviceExporter.upload(renderOf(shot)),
+                  }
+                : undefined
+            }
+            sidecars={
+              deviceExporter
+                ? {
+                    count: shots.filter(x => sync.edits.has(x.id)).length,
+                    save: adjustments => saveSidecars(route.title, adjustments),
                   }
                 : undefined
             }

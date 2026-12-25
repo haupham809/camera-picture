@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { CreateShareOptions, FeaturesApi, SessionExportOptions, ShareSummary } from '../features/api';
 import type { CullAction } from '../features/cull/selection';
 import { SuggestionPanel } from '../features/cull/SuggestionPanel';
-import { ExportPanel, type DeviceActions } from '../features/export/ExportPanel';
+import { ExportPanel, type DeviceActions, type SidecarActions } from '../features/export/ExportPanel';
 import type { TrackedJob } from '../features/export/jobs';
 import { SharePanel } from '../features/share/SharePanel';
 import type { CullingWatcher } from '../state/cullingReport';
@@ -168,6 +168,7 @@ export function ExportScreen({
   onOpenResult,
   onSaveResult,
   device,
+  sidecars,
   serverOff,
   openError,
 }: Common & {
@@ -182,6 +183,7 @@ export function ExportScreen({
   onSaveResult?: (job: TrackedJob) => Promise<void>;
   /** Chỉ dùng khi `single`. */
   device?: DeviceActions;
+  sidecars?: SidecarActions;
   serverOff?: boolean;
   openError?: string | null;
 }) {
@@ -203,6 +205,7 @@ export function ExportScreen({
         onOpenResult={onOpenResult}
         onSaveResult={onSaveResult}
         device={single ? device : undefined}
+        sidecars={sidecars}
         serverOff={serverOff}
         nameOf={id => byId.get(id)?.filename}
       />

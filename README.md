@@ -74,6 +74,7 @@ backend/
     gdrive/             Google Drive của người dùng, scope drive.file
   internal/billing/     Mua dung lượng qua IAP, quyền lợi, hạn mức
     appstore/           Xác minh JWS và chuỗi chứng thư của Apple
+  internal/xmp/         Sidecar XMP và CSV để làm tiếp trên máy tính
   internal/store/       Interface lưu trữ; store/memory cho test và chạy thử
   internal/imaging/     LUT (.cube, hald), chỉnh màu, đóng dấu phía server
   internal/protocol/    Hợp đồng dữ liệu, phản chiếu của TS
@@ -140,6 +141,9 @@ không phải bản in. RAW vẫn nằm trên thẻ nhớ (ADR 0001) và giao di
 Lưu về máy đi qua **bảng chia sẻ** thay vì ghi thẳng vào thư viện ảnh, vì cách sau đòi
 quyền xem toàn bộ ảnh của người dùng.
 
+**Làm tiếp trên máy tính:** bảng xuất của buổi chụp lấy được gói sidecar XMP mang sao, cờ
+và (tuỳ chọn, chỉ gần đúng) chỉnh màu. Ánh xạ và giới hạn: [docs/xmp-sidecar.md](docs/xmp-sidecar.md).
+
 ## Đồng bộ
 
 Giao thức được tối ưu cho đúng một việc: **đẩy hàng nghìn bản ghi metadata rẻ và
@@ -153,6 +157,7 @@ DELETE /v1/sessions/{id}                 xoá hẳn, kèm ảnh, chỉnh sửa v
 POST   /v1/cameras                       ghi nhận thân máy, trả id bền do server cấp
 POST   /v1/sessions/{id}/images/batch    đẩy metadata, idempotent theo clientId
 GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
+GET    /v1/sessions/{id}/xmp             ZIP sidecar XMP và CSV cho Lightroom, Capture One
 PUT    /v1/images/{id}/edit              chỉnh sửa không phá huỷ
 POST   /v1/images/{id}/assets/upload-url     xin chỗ tải lên, khoá do server đặt
 POST   /v1/images/{id}/assets/confirm    báo upload xong
