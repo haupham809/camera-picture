@@ -1,5 +1,6 @@
 import { Share } from 'react-native';
 import type { ApiClient } from '../api/client';
+import { UserError } from '../state/messages';
 import { isAssetUri, type PreviewUrls } from '../state/previewUrls';
 import { DeviceExporter } from './deviceExport';
 import { nativeExport } from './nativeExport';
@@ -13,7 +14,14 @@ export function createDeviceExporter(client: ApiClient, urls: PreviewUrls): Devi
   return new DeviceExporter({
     files: nativeExport,
     client,
-    resolveUri: async uri => (isAssetUri(uri) ? urls.resolve(uri) : uri || null),
+    resolveUri: async uri => {
+      if (!isAssetUri(uri)) return uri || null;
+      const url = await urls.resolve(uri);
+      if (!url && urls.needsRelink(uri)) {
+        throw new UserError('Ảnh vẫn còn, nhưng cần liên kết lại nơi lưu trữ trong Cài đặt trước khi xuất.');
+      }
+      return url;
+    },
     render: renderGraded,
     share: (url, title) => Share.share({ url, title }),
   });

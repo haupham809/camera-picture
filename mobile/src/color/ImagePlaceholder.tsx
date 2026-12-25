@@ -6,21 +6,30 @@ export function ImagePlaceholder({
   width,
   height,
   missing,
+  unlinked = false,
   style,
 }: {
   width: number;
   height: number;
   /** Biết chắc là không có, khác với "đang tải". */
   missing: boolean;
+  /** Ảnh vẫn còn ở nơi lưu của người dùng, chỉ là chưa mở được. */
+  unlinked?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   return (
     <View style={[s.box, { width, height }, style]}>
       {missing ? (
         <>
-          <Text style={s.icon}>◌</Text>
+          <Text style={s.icon}>{unlinked ? '⚠' : '◌'}</Text>
           {/* Ô nhỏ không đủ chỗ cho chữ; biểu tượng là đủ. */}
-          {width >= 200 ? <Text style={s.text}>Chưa có bản xem trước trên máy này</Text> : null}
+          {width >= 200 ? (
+            <Text style={s.text}>
+              {unlinked
+                ? 'Ảnh vẫn còn. Hãy liên kết lại nơi lưu trữ trong Cài đặt để xem.'
+                : 'Chưa có bản xem trước trên máy này'}
+            </Text>
+          ) : null}
         </>
       ) : null}
     </View>
@@ -30,5 +39,5 @@ export function ImagePlaceholder({
 const s = StyleSheet.create({
   box: { backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 6 },
   icon: { fontSize: 20, color: colors.textFaint },
-  text: { fontSize: 12, color: colors.textFaint },
+  text: { fontSize: 12, color: colors.textFaint, textAlign: 'center' },
 });
