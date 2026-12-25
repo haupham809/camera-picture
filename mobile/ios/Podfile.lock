@@ -2377,6 +2377,8 @@ PODS:
   - SecureStore (0.1.0):
     - React-Core
   - SocketRocket (0.7.1)
+  - Store (0.1.0):
+    - React-Core
   - Yoga (0.0.0)
 
 DEPENDENCIES:
@@ -2457,6 +2459,7 @@ DEPENDENCIES:
   - ReactCommon/turbomodule/core (from `../node_modules/react-native/ReactCommon`)
   - SecureStore (from `./SecureStore`)
   - SocketRocket (~> 0.7.1)
+  - Store (from `./Store`)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
 
 SPEC REPOS:
@@ -2615,6 +2618,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native/ReactCommon"
   SecureStore:
     :path: "./SecureStore"
+  Store:
+    :path: "./Store"
   Yoga:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
@@ -2695,6 +2700,7 @@ SPEC CHECKSUMS:
   ReactCommon: 00df7b9f859c9d02181844255bb89a8bca544374
   SecureStore: 2359285a7083bfafbf772cef4a6e9c38158e0d09
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748
+  Store: df6196718b477d2eeab8e26c75e3d39fd0867324
   Yoga: 922d794dce2af9c437f864bf4093abfa7a131adb
 
 PODFILE CHECKSUM: a7bc08e986dc6a90cdeb9187259c260ed5157cb1

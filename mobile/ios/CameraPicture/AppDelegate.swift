@@ -2,6 +2,7 @@ import UIKit
 import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
+import Store
 
 /// iOS 26 trở lên bắt buộc vòng đời UIScene: khởi động mà không có cảnh thì UIKit
 /// dừng app ngay ("UIScene life cycle is required"). Cửa sổ và cây React giờ được
@@ -12,7 +13,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
-    true
+    // Trước khi JavaScript chạy: giao dịch dở dang chỉ được phát lại ngay sau khi mở app.
+    PurchaseStore.shared.start()
+    return true
   }
 
   func application(
