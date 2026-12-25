@@ -92,6 +92,10 @@ export type AuthErrorCode =
    * docs/adr/0002-auth-and-storage.md, mục quy tắc ghép tài khoản.
    */
   | 'link_required'
+  /** Thử mật khẩu quá nhiều lần; server gửi kèm Retry-After. */
+  | 'rate_limited'
+  /** Hàng đợi băm mật khẩu đã đầy; thử lại sau vài giây. */
+  | 'busy'
   | 'internal';
 
 // ---------------------------------------------------------------------------
