@@ -109,8 +109,17 @@ export function Harness() {
           <SignInScreen
             apple={locked}
             google={locked}
-            onEmail={async () => {}}
+            onEmail={async (email, password) => {
+              if (!email.includes('@') || !password) return null;
+              // Màn hình xem trước: mọi tài khoản đều rơi vào bước mã để thấy được giao diện MFA.
+              return { ticket: 'phieu-demo', methods: ['totp', 'backup_code'] };
+            }}
             onOidc={async () => {}}
+            onMfa={async (_ticket, factor) => {
+              if ('code' in factor && factor.code !== '123456') {
+                throw Object.assign(new Error('mã sai'), { name: 'ApiError', code: 'unauthorized' });
+              }
+            }}
           />
         );
 
@@ -223,6 +232,29 @@ export function Harness() {
             onSelect={async p => setStorage(p)}
             purchases={null}
             drive={{ open: async () => {}, finish: async () => {}, status: null }}
+            copyText={copyText}
+            totp={{
+              status: async () => ({ enabled: false, backupCodesRemaining: 0 }),
+              setup: async () => ({
+                secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+                otpauthUri:
+                  'otpauth://totp/hfoto:minh@example.com?algorithm=SHA1&digits=6&issuer=hfoto&period=30&secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+              }),
+              confirm: async () => [
+                'ABCD-EFGH-IJKL-MNOP',
+                'QRST-UVWX-YZ23-4567',
+                'ABCD-EFGH-IJKL-MNOQ',
+                'QRST-UVWX-YZ23-456A',
+                'ABCD-EFGH-IJKL-MNOR',
+                'QRST-UVWX-YZ23-456B',
+                'ABCD-EFGH-IJKL-MNOS',
+                'QRST-UVWX-YZ23-456C',
+                'ABCD-EFGH-IJKL-MNOT',
+                'QRST-UVWX-YZ23-456D',
+              ],
+              disable: async () => {},
+              regenerate: async () => ['WXYZ-2345-6789-ABCD'],
+            }}
             account={{
               email: 'minh@example.com',
               linkable: [],

@@ -6,16 +6,22 @@
  * phải sửa cả bên kia.
  */
 
-import type {
-  AuthErrorCode,
-  AuthProviders,
-  AuthResult,
-  Entitlement,
-  OIDCSignInRequest,
-  StorageOption,
-  StorageProvider,
-  StorageUsage,
-  User,
+import {
+  isMfaChallenge,
+  type AuthErrorCode,
+  type AuthProviders,
+  type AuthResult,
+  type BackupCodesResult,
+  type Entitlement,
+  type OIDCSignInRequest,
+  type SignInOutcome,
+  type StorageOption,
+  type StorageProvider,
+  type StorageUsage,
+  type TotpDisableRequest,
+  type TotpSetup,
+  type TotpStatus,
+  type User,
 } from '../account/types';
 
 // ---------------------------------------------------------------------------
@@ -366,15 +372,88 @@ export class ApiClient {
     return res;
   }
 
-  async signIn(email: string, password: string): Promise<AuthResult> {
-    const res = await this.request<AuthResult>(
+  /**
+   * Đăng nhập email + mật khẩu.
+   *
+   * Tài khoản bật xác thực hai lớp trả `MfaChallenge` thay vì token: phải gọi
+   * `signInWithTOTP` với ticket + mã. CHỈ lưu token khi thực sự có token.
+   */
+  async signIn(email: string, password: string): Promise<SignInOutcome> {
+    const res = await this.request<SignInOutcome>(
       'POST',
       '/v1/auth/signin',
       { email, password },
       { credentialCheck: true },
     );
+    if (!isMfaChallenge(res)) this.tokens.set(res.token);
+    return res;
+  }
+
+  /**
+   * Hoàn tất đăng nhập hai lớp: đổi ticket + mã TOTP hoặc mã dự phòng lấy phiên.
+   *
+   * `credentialCheck` để 401 (mã sai, ticket hết hạn) không bị hiểu là phiên hết
+   * hạn và đá người dùng đi nơi khác.
+   */
+  async signInWithTOTP(
+    ticket: string,
+    factor: { readonly code: string } | { readonly backupCode: string },
+  ): Promise<AuthResult> {
+    const body = 'code' in factor ? { ticket, code: factor.code } : { ticket, backupCode: factor.backupCode };
+    const res = await this.request<AuthResult>('POST', '/v1/auth/signin/totp', body, {
+      credentialCheck: true,
+    });
     this.tokens.set(res.token);
     return res;
+  }
+
+  /** Trạng thái xác thực hai lớp. Ném `not_configured` khi máy chủ chưa có khoá mã hoá. */
+  totpStatus(): Promise<TotpStatus> {
+    return this.request<TotpStatus>('GET', '/v1/auth/totp');
+  }
+
+  /**
+   * Bắt đầu bật TOTP. Trả bí mật + URI; tài khoản có mật khẩu phải gửi mật khẩu
+   * hiện tại. Gọi lại thay bí mật đang chờ.
+   */
+  totpSetup(password?: string): Promise<TotpSetup> {
+    return this.request<TotpSetup>(
+      'POST',
+      '/v1/auth/totp/setup',
+      password ? { password } : {},
+      // 401 ở đây là sai mật khẩu hiện tại, không phải phiên hết hạn.
+      { credentialCheck: true },
+    );
+  }
+
+  /** Xác nhận đã cài bí mật; trả 10 mã dự phòng — lần duy nhất thấy chúng. */
+  totpConfirm(code: string): Promise<BackupCodesResult> {
+    return this.request<BackupCodesResult>(
+      'POST',
+      '/v1/auth/totp/confirm',
+      { code },
+      { credentialCheck: true },
+    );
+  }
+
+  /** Tắt TOTP bằng mã hiện tại, mã dự phòng hoặc mật khẩu. */
+  totpDisable(req: TotpDisableRequest): Promise<void> {
+    return this.request<void>(
+      'POST',
+      '/v1/auth/totp/disable',
+      req,
+      { credentialCheck: true },
+    );
+  }
+
+  /** Tạo lại 10 mã dự phòng; mã cũ mất hiệu lực ngay. */
+  totpRegenerateBackupCodes(code: string): Promise<BackupCodesResult> {
+    return this.request<BackupCodesResult>(
+      'POST',
+      '/v1/auth/totp/backup-codes',
+      { code },
+      { credentialCheck: true },
+    );
   }
 
   /**

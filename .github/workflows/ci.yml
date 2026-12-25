@@ -88,6 +88,8 @@ jobs:
           MINIO_ACCESS_KEY: devkey
           MINIO_SECRET_KEY: devsecret123
           PUBLIC_BASE_URL: http://127.0.0.1:8420
+          # Khoá giả 32 byte chỉ để bật các tính năng cần mã hoá (TOTP) trong lần chạy thử này.
+          STORAGE_SECRET_KEY: YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=
         run: |
           (cd backend && go build -o /tmp/camera-api ./cmd/api)
           /tmp/camera-api > /tmp/api.log 2>&1 &

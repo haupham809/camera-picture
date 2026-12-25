@@ -85,11 +85,17 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/signup", s.signUp)
 	mux.HandleFunc("POST /v1/auth/signin", s.signIn)
 	mux.HandleFunc("POST /v1/auth/oidc", s.signInOIDC)
+	mux.HandleFunc("POST /v1/auth/signin/totp", s.signInTOTP)
 	mux.HandleFunc("POST /v1/auth/signout", s.signOut)
 
 	mux.HandleFunc("GET /v1/auth/providers", s.authProviders)
 	mux.HandleFunc("POST /v1/auth/link", s.requireAuth(s.linkOIDC))
 	mux.HandleFunc("POST /v1/auth/signout-everywhere", s.requireAuth(s.signOutEverywhere))
+	mux.HandleFunc("GET /v1/auth/totp", s.requireAuth(s.totpStatus))
+	mux.HandleFunc("POST /v1/auth/totp/setup", s.requireAuth(s.totpSetup))
+	mux.HandleFunc("POST /v1/auth/totp/confirm", s.requireAuth(s.totpConfirm))
+	mux.HandleFunc("POST /v1/auth/totp/disable", s.requireAuth(s.totpDisable))
+	mux.HandleFunc("POST /v1/auth/totp/backup-codes", s.requireAuth(s.totpBackupCodes))
 	mux.HandleFunc("GET /v1/me", s.requireAuth(s.me))
 
 	// Mọi route dữ liệu đều phải xác thực. Thiếu requireAuth ở một dòng là lộ dữ

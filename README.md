@@ -258,7 +258,8 @@ khẩu**. Apple không phải tính năng tuỳ chọn — App Store guideline 4
 nó khi đã có Google.
 
 ```
-POST /v1/auth/signup   /signin   /oidc   /signout   /signout-everywhere
+POST /v1/auth/signup   /signin   /oidc   /signin/totp   /signout   /signout-everywhere
+GET  /v1/auth/totp      POST /v1/auth/totp/setup   /confirm   /disable   /backup-codes
 GET  /v1/me
 ```
 
@@ -279,6 +280,17 @@ theo cặp địa chỉ–tài khoản (cửa sổ 15 phút); đăng ký giới 
 ngưỡng trả `429` kèm `Retry-After` và mã `rate_limited`; hàng đợi băm mật khẩu đầy
 trả `503` kèm mã `busy`. Đứng sau reverse proxy phải đặt `CLIENT_IP_HEADER`, nếu
 không mọi người dùng bị tính chung một địa chỉ và khoá lẫn nhau.
+
+Tài khoản đăng nhập bằng mật khẩu có thể bật **xác thực hai lớp TOTP** (RFC 6238,
+SHA-1, 6 chữ số, bước 30 giây, lệch ±1 bước). Đăng nhập đúng mật khẩu của tài khoản
+đã bật trả `{mfaRequired, ticket, methods}` thay vì token; `POST /v1/auth/signin/totp`
+đổi ticket (dùng một lần, sống 5 phút, tối đa 5 lượt) cùng mã TOTP hoặc mã dự phòng
+lấy phiên. Bí mật TOTP được mã hoá AES-GCM gắn `userID + "totp"` bằng
+`STORAGE_SECRET_KEY` — thiếu khoá thì các endpoint `/v1/auth/totp*` trả `501
+not_configured`. Mốc bước đã dùng nằm trong Postgres nên mã không phát lại được kể
+cả sau restart; mỗi tài khoản có 10 mã dự phòng dùng một lần, chỉ lưu hash có salt
+gắn userID. Lượt thử mã tính chung bộ đếm với lượt thử mật khẩu. Apple/Google
+không bị ảnh hưởng: hai nhà cung cấp đó đã tự làm xác thực hai lớp ở phía họ.
 
 Người dùng chọn nơi lưu ảnh: `device`, `managed`, `google_drive`, `icloud`. Mỗi
 lựa chọn khai báo **khả năng** của nó, và UI rẽ nhánh theo khả năng chứ không
@@ -324,7 +336,7 @@ bản sao cùng lúc vẫn an toàn.
 | | |
 |---|---|
 | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` | Xác minh ID token, phân tách bằng dấu phẩy |
-| `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token |
+| `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |

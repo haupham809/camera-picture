@@ -9,7 +9,16 @@ export class UserError extends Error {
   override name = 'UserError';
 }
 
-type Context = 'signin' | 'signup' | 'oidc' | 'link' | 'general';
+type Context =
+  | 'signin'
+  | 'signup'
+  | 'oidc'
+  | 'link'
+  /** Bước nhập mã xác thực / mã dự phòng khi đăng nhập. */
+  | 'mfa'
+  /** Quản lý xác thực hai lớp trong Cài đặt. */
+  | 'totp'
+  | 'general';
 
 /**
  * Câu báo lỗi cho người dùng, chọn theo MÃ lỗi.
@@ -26,6 +35,8 @@ export function errorText(e: unknown, context: Context = 'general'): string {
       return 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.';
     case 'unauthorized':
       if (context === 'signin') return 'Email hoặc mật khẩu không đúng.';
+      if (context === 'mfa') return 'Mã xác thực không đúng hoặc phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.';
+      if (context === 'totp') return 'Mật khẩu hoặc mã xác thực không đúng.';
       if (context === 'oidc' || context === 'link') {
         return 'Không xác minh được tài khoản. Hãy thử lại.';
       }
@@ -33,6 +44,7 @@ export function errorText(e: unknown, context: Context = 'general'): string {
     case 'conflict':
       if (context === 'signup') return 'Email này đã có tài khoản. Hãy đăng nhập.';
       if (context === 'link') return 'Tài khoản này đã liên kết với một người dùng khác.';
+      if (context === 'totp') return 'Xác thực hai lớp vừa thay đổi ở nơi khác. Hãy tải lại rồi thử lại.';
       return 'Dữ liệu vừa bị thay đổi ở nơi khác. Hãy thử lại.';
     case 'link_required':
       return (
