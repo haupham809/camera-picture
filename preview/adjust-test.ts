@@ -1,0 +1,232 @@
+/**
+ * Đối chiếu công thức chỉnh màu giữa ba nơi: Go (server), TypeScript (CPU tham
+ * chiếu) và SkSL (GPU trên máy).
+ *
+ * Go sinh ra backend/internal/imaging/adjust/testdata/golden.json; file này kiểm
+ * hai bản còn lại theo đúng số đó. SkSL được BIÊN DỊCH VÀ CHẠY THẬT bằng CanvasKit
+ * (bản Skia mà react-native-skia đã kéo theo), vì chép lại công thức trong shader
+ * rồi chỉ test bản TypeScript thì chỗ người dùng nhìn thấy lại là chỗ không ai kiểm.
+ *
+ * Chạy (cần `npm ci` trong mobile/):
+ *   cd preview && npx tsx adjust-test.ts
+ */
+
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  ADJUST_KEYS,
+  ADJUST_SKSL,
+  NEUTRAL,
+  applyToRgb,
+  isNeutral,
+  sanitize,
+  toUniforms,
+  type Adjustments,
+} from '@app/color/adjust';
+import { flatUniforms, GRADE_SKSL, gradeUniforms, HALD_DIM, HALD_SIZE, HALD_TILES } from '@app/color/gradeShader';
+
+type RGB = [number, number, number];
+interface GoldenCase {
+  name: string;
+  overrides: Record<string, unknown>;
+  sanitized: Adjustments;
+  in: RGB[];
+  out: RGB[];
+}
+
+const here = dirname(fileURLToPath(import.meta.url));
+const golden: { cases: GoldenCase[] } = JSON.parse(
+  readFileSync(resolve(here, '../backend/internal/imaging/adjust/testdata/golden.json'), 'utf8'),
+);
+
+let passed = 0;
+let failed = 0;
+function check(name: string, ok: boolean, detail = '') {
+  if (ok) {
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } else {
+    failed++;
+    console.log(`  FAIL  ${name}${detail ? ' — ' + detail : ''}`);
+  }
+}
+
+/** Sai lệch lớn nhất trên mọi kênh, kèm màu gây ra nó. */
+function worst(want: RGB[], got: RGB[], inputs: RGB[]) {
+  let max = got.length === want.length ? 0 : Infinity;
+  let at = '';
+  want.forEach((w, i) => {
+    for (let ch = 0; ch < 3; ch++) {
+      const d = Math.abs((w[ch] ?? NaN) - (got[i]?.[ch] ?? NaN));
+      if (!(d <= max)) {
+        max = Number.isNaN(d) ? Infinity : d;
+        at = `vào ${inputs[i]} cần ${w} nhận ${got[i]}`;
+      }
+    }
+  });
+  return { max, at };
+}
+
+console.log('\nĐọc overrides');
+check('golden có dữ liệu', golden.cases.length > 10 && golden.cases.every((c) => c.in.length > 50));
+for (const c of golden.cases) {
+  const got = sanitize(c.overrides);
+  const same =
+    got.amount === c.sanitized.amount && ADJUST_KEYS.every(({ key }) => got[key] === c.sanitized[key]);
+  check(`sanitize: ${c.name}`, same, JSON.stringify(got));
+}
+check('sanitize nhận null, chuỗi, NaN', [null, 'x', undefined, { exposure: NaN, tint: Infinity }].every(
+  (v) => isNeutral(sanitize(v)) && sanitize(v).amount === 1,
+));
+check('mọi khoá trừ amount đều có slider', ADJUST_KEYS.length === Object.keys(NEUTRAL).length - 1);
+check('chỉ đổi amount vẫn trung tính', isNeutral({ ...NEUTRAL, amount: 0 }));
+
+console.log('\nBản CPU so với Go');
+for (const c of golden.cases) {
+  const got = c.in.map((rgb) => applyToRgb(sanitize(c.overrides), rgb));
+  const w = worst(c.out, got, c.in);
+  check(c.name, w.max < 1e-6, w.at);
+}
+
+console.log('\nBản SkSL so với Go');
+const requireMobile = createRequire(resolve(here, '../mobile/package.json'));
+// CanvasKit nằm dưới react-native-skia; đi qua nó để đúng phiên bản app đang dùng.
+const requireSkia = createRequire(requireMobile.resolve('@shopify/react-native-skia/package.json'));
+const ckPath = requireSkia.resolve('canvaskit-wasm/bin/canvaskit.js');
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const init = requireSkia(ckPath) as (o: object) => Promise<any>;
+const CK = await init({ locateFile: (f: string) => resolve(dirname(ckPath), f) });
+
+// Màu vào đi qua uniform chứ không qua texture 8-bit, để phép so chỉ đo công thức.
+let compileError = '';
+const effect = CK.RuntimeEffect.Make(
+  `${ADJUST_SKSL}\nuniform float3 src;\nhalf4 main(float2 xy) { return half4(half3(adjustColor(src)), 1.0); }`,
+  (e: string) => {
+    compileError = e;
+  },
+);
+check('SkSL biên dịch được', !!effect, compileError);
+
+if (effect) {
+  const info = {
+    width: 1,
+    height: 1,
+    colorType: CK.ColorType.RGBA_F32,
+    alphaType: CK.AlphaType.Unpremul,
+    colorSpace: CK.ColorSpace.SRGB,
+  };
+  // Surface float: đọc ra 8-bit thì phép so chỉ còn độ phân giải nửa mức.
+  const target = CK.MakeRasterDirectSurface(info, CK.Malloc(Float32Array, 4), 16);
+  const canvas = target.getCanvas();
+  const paint = new CK.Paint();
+  paint.setBlendMode(CK.BlendMode.Src);
+
+  const run = (a: Adjustments, rgb: RGB): RGB => {
+    const u = toUniforms(a);
+    const shader = effect.makeShader([...u.adjGain, ...u.adjTone, ...rgb]);
+    paint.setShader(shader);
+    canvas.drawPaint(paint);
+    target.flush();
+    shader.delete();
+    const px = canvas.readPixels(0, 0, info) as Float32Array;
+    return [px[0]!, px[1]!, px[2]!];
+  };
+
+  // 0.1 mức 8-bit: đủ rộng cho float32 trong shader, đủ hẹp để không ai thấy được.
+  const limit = 0.1 / 255;
+  for (const c of golden.cases) {
+    const a = sanitize(c.overrides);
+    const w = worst(c.out, c.in.map((rgb) => run(a, rgb)), c.in);
+    check(c.name, w.max < limit, `${(w.max * 255).toFixed(4)} mức; ${w.at}`);
+  }
+}
+
+console.log('\nShader thật của GradedImage (chỉnh màu + LUT)');
+{
+  let error = '';
+  const grade = CK.RuntimeEffect.Make(GRADE_SKSL, (e: string) => {
+    error = e;
+  });
+  check('biên dịch được', !!grade, error);
+
+  if (grade) {
+    const N = 256;
+    const info8 = (w: number, h: number, alphaType: unknown) => ({
+      width: w, height: h, colorType: CK.ColorType.RGBA_8888, alphaType, colorSpace: CK.ColorSpace.SRGB,
+    });
+    // Mỗi pixel một màu, alpha đổi theo hàng: lỗi quên chia/nhân alpha chỉ lộ ra ở
+    // pixel không đục.
+    const px = new Uint8Array(N * 4 * 4);
+    for (let row = 0; row < 4; row++) {
+      for (let x = 0; x < N; x++) {
+        px.set([x, (x * 7) % 256, 255 - x, [255, 255, 128, 0][row]!], (row * N + x) * 4);
+      }
+    }
+    const image = CK.MakeImage(info8(N, 4, CK.AlphaType.Unpremul), px, N * 4);
+
+    // LUT đảo màu: đủ khác identity để thấy ngay nếu LUT chạy TRƯỚC chỉnh màu.
+    const lutPx = new Uint8Array(HALD_DIM * HALD_DIM * 4);
+    for (let b = 0; b < HALD_SIZE; b++) for (let g = 0; g < HALD_SIZE; g++) for (let r = 0; r < HALD_SIZE; r++) {
+      const x = (b % HALD_TILES) * HALD_SIZE + r;
+      const y = Math.floor(b / HALD_TILES) * HALD_SIZE + g;
+      const c = (v: number) => Math.round(255 * (1 - v / (HALD_SIZE - 1)));
+      lutPx.set([c(r), c(g), c(b), 255], (y * HALD_DIM + x) * 4);
+    }
+    const lut = CK.MakeImage(info8(HALD_DIM, HALD_DIM, CK.AlphaType.Unpremul), lutPx, HALD_DIM * 4);
+
+    const tile = CK.TileMode.Clamp;
+    const imageShader = image.makeShaderOptions(tile, tile, CK.FilterMode.Nearest, CK.MipmapMode.None);
+    const lutShader = lut.makeShaderOptions(tile, tile, CK.FilterMode.Linear, CK.MipmapMode.None);
+    const f32 = { width: N, height: 4, colorType: CK.ColorType.RGBA_F32, alphaType: CK.AlphaType.Premul, colorSpace: CK.ColorSpace.SRGB };
+    const surface = CK.MakeRasterDirectSurface(f32, CK.Malloc(Float32Array, N * 4 * 4), N * 16);
+    const paint = new CK.Paint();
+    paint.setBlendMode(CK.BlendMode.Src);
+
+    const draw = (a: Adjustments | null, amount: number, hasLut: boolean): Float32Array => {
+      const shader = grade.makeShaderWithChildren(flatUniforms(gradeUniforms(a, amount, hasLut)), [
+        imageShader,
+        hasLut ? lutShader : imageShader,
+      ]);
+      paint.setShader(shader);
+      surface.getCanvas().drawPaint(paint);
+      surface.flush();
+      shader.delete();
+      return new Float32Array(surface.getCanvas().readPixels(0, 0, f32) as Float32Array);
+    };
+    /** Sai lệch lớn nhất, tính bằng mức 8-bit, so với công thức trên CPU. */
+    const off = (got: Float32Array, want: (c: RGB) => RGB): number => {
+      let max = 0;
+      for (let i = 0; i < N * 4; i++) {
+        const alpha = px[i * 4 + 3]! / 255;
+        const c = want([px[i * 4]! / 255, px[i * 4 + 1]! / 255, px[i * 4 + 2]! / 255]);
+        for (let ch = 0; ch < 3; ch++) max = Math.max(max, Math.abs(got[i * 4 + ch]! - (alpha > 0 ? c[ch]! * alpha : 0)));
+        max = Math.max(max, Math.abs(got[i * 4 + 3]! - alpha));
+      }
+      return max * 255;
+    };
+
+    const edited: Adjustments = { ...NEUTRAL, exposure: 0.7, contrast: 0.3, temperature: 0.4, saturation: -0.2, shadows: 0.5 };
+    const invert = (c: RGB): RGB => [1 - c[0], 1 - c[1], 1 - c[2]];
+    const mix = (c: RGB, d: RGB, k: number) => c.map((v, i) => v + (d[i]! - v) * k) as RGB;
+
+    let d = off(draw(null, 1, false), c => c);
+    check('không chỉnh, không LUT: ảnh giữ nguyên', d < 0.01, `${d} mức`);
+    d = off(draw({ ...NEUTRAL, amount: 0.3 }, 1, false), c => c);
+    check('chỉnh trung tính: ảnh giữ nguyên', d < 0.01, `${d} mức`);
+    d = off(draw(edited, 1, false), c => applyToRgb(edited, c));
+    check('KHÔNG có LUT vẫn chỉnh màu, khớp bản CPU, cả pixel trong suốt', d < 0.6, `${d} mức`);
+    d = off(draw(NEUTRAL, 1, true), invert);
+    check('chỉ LUT: khớp', d < 0.6, `${d} mức`);
+    d = off(draw(edited, 0.5, true), c => {
+      const x = applyToRgb(edited, c);
+      return mix(x, invert(x), 0.5);
+    });
+    check('cả hai: chỉnh màu TRƯỚC, LUT sau, trộn theo cường độ', d < 0.6, `${d} mức`);
+  }
+}
+
+console.log(`\n${passed} đạt, ${failed} hỏng`);
+process.exit(failed > 0 ? 1 : 0);

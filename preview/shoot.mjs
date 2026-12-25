@@ -8,13 +8,23 @@
 //
 // CDP đặt được viewport chính xác, nên useWindowDimensions trả đúng giá trị và
 // ảnh chụp phản ánh đúng bố cục trên máy thật.
+import { mkdirSync } from 'node:fs';
 import puppeteer from 'puppeteer-core';
 
-const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const CHROME =
+  process.env.CHROME_PATH ??
+  {
+    win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  }[process.platform] ??
+  '/usr/bin/google-chrome';
 // Cổng đọc từ môi trường: nếu một tiến trình vite cũ còn giữ 5199, vite tự
 // nhảy sang cổng khác và ảnh chụp sẽ là của server cũ với cache hỏng.
 const BASE = process.env.PREVIEW_URL ?? 'http://127.0.0.1:5199';
 const SCREENS = ['signin', 'sessions', 'tether', 'tether-empty', 'photo', 'storage', 'client'];
+
+// shots/ không nằm trong repo nên máy mới chưa có thư mục này.
+mkdirSync('shots', { recursive: true });
 
 const browser = await puppeteer.launch({
   executablePath: CHROME,
