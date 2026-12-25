@@ -169,7 +169,7 @@ func TestGalleryNeverTouchesOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := &fakeFiles{}
-	g := newGalleryRenderer(st, files, noLUTs{})
+	g := newGalleryRenderer(st, managedRef, files, noLUTs{})
 	for _, tier := range []protocol.AssetTier{protocol.TierThumb, protocol.TierPreview} {
 		_, err := g.render(ctx, gallery.RenderRequest{OwnerID: "chu", ImageID: res.IDs["a"], Tier: tier, Watermark: "x"})
 		if !errors.Is(err, gallery.ErrUnavailable) {
