@@ -162,7 +162,9 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		log.Info("cơ sở dữ liệu sẵn sàng", "migrations", len(applied))
 
 		mainStore = pg.NewStore(pool, time.Now)
-		pgAuth := pg.NewAuthRepo(pool, time.Now)
+		// Không có STORAGE_SECRET_KEY thì bí mật TOTP không mã hoá được: các endpoint
+		// TOTP trả 501 chứ không ghi dạng thô.
+		pgAuth := pg.NewAuthRepo(pool, time.Now).WithCipher(cipher)
 		authRepo = pgAuth
 		go purgeAuth(ctx, pgAuth, log)
 		billRepo = pg.NewBillingRepo(pool, time.Now)
@@ -463,6 +465,9 @@ func purgeAuth(ctx context.Context, repo *pg.AuthRepo, log *slog.Logger) {
 		_, err := repo.PurgeExpiredSessions(ctx)
 		if err == nil {
 			_, err = repo.PurgeKnownClients(ctx, time.Now().Add(-auth.KnownClientTTL))
+		}
+		if err == nil {
+			_, err = repo.PurgeTOTPChallenges(ctx, time.Now())
 		}
 		if err != nil && ctx.Err() == nil {
 			log.Error("dọn phiên đăng nhập", "err", err)

@@ -26,6 +26,34 @@ type Repo struct {
 	sessions   map[string]auth.SessionRecord // khoá: hex của token hash
 	clients    map[string]time.Time
 	now        func() time.Time
+
+	// TOTP chỉ dùng cho test. Bí mật giữ dạng thô TRONG RAM: bản postgres là nơi
+	// mã hoá at-rest thật; bản này không được dùng cho production.
+	totp       map[string]*totpEntry
+	challenges map[string]*challengeEntry
+	backupSeq  int64
+}
+
+type totpEntry struct {
+	secret       string
+	confirmed    bool
+	lastUsedStep int64
+	backupCodes  []backupEntry
+}
+
+type backupEntry struct {
+	id   int64
+	salt []byte
+	hash []byte
+	used bool
+}
+
+type challengeEntry struct {
+	userID    string
+	expiresAt time.Time
+	attempts  int
+	consumed  bool
+	createdAt time.Time
 }
 
 func New(now func() time.Time) *Repo {
@@ -40,6 +68,8 @@ func New(now func() time.Time) *Repo {
 		sessions:   map[string]auth.SessionRecord{},
 		clients:    map[string]time.Time{},
 		now:        now,
+		totp:       map[string]*totpEntry{},
+		challenges: map[string]*challengeEntry{},
 	}
 }
 
@@ -204,6 +234,202 @@ func (r *Repo) ClientKnown(_ context.Context, key []byte, since time.Time) (bool
 
 	at, ok := r.clients[string(key)]
 	return ok && at.After(since), nil
+}
+
+// --- TOTP ---
+
+func (r *Repo) TOTPConfigured() bool { return true }
+
+func (r *Repo) TOTP(_ context.Context, userID string) (auth.TOTPRecord, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	e, ok := r.totp[userID]
+	if !ok {
+		return auth.TOTPRecord{}, auth.ErrTOTPNotFound
+	}
+	rec := auth.TOTPRecord{Secret: e.secret, Confirmed: e.confirmed, LastUsedStep: e.lastUsedStep}
+	if e.confirmed {
+		for _, c := range e.backupCodes {
+			if !c.used {
+				rec.BackupCodesRemaining++
+			}
+		}
+	}
+	return rec, nil
+}
+
+func (r *Repo) SavePendingTOTP(_ context.Context, userID, secret string, _ time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if e, ok := r.totp[userID]; ok {
+		if e.confirmed {
+			return auth.ErrTOTPEnabled
+		}
+		// Thay bí mật chờ cũ, giữ đúng ngữ nghĩa của ON CONFLICT ... DO UPDATE.
+		e.secret = secret
+		e.lastUsedStep = 0
+		return nil
+	}
+	r.totp[userID] = &totpEntry{secret: secret}
+	return nil
+}
+
+func (r *Repo) ConfirmTOTP(_ context.Context, userID string, step int64, _ time.Time, codes []auth.BackupCodeHash) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	e, ok := r.totp[userID]
+	if !ok {
+		return auth.ErrTOTPNotFound
+	}
+	if e.confirmed || e.lastUsedStep >= step {
+		return auth.ErrTOTPReplay
+	}
+	e.confirmed = true
+	e.lastUsedStep = step
+	e.backupCodes = nil
+	for _, c := range codes {
+		r.backupSeq++
+		e.backupCodes = append(e.backupCodes, backupEntry{
+			id: r.backupSeq, salt: append([]byte(nil), c.Salt...), hash: append([]byte(nil), c.Hash...),
+		})
+	}
+	return nil
+}
+
+func (r *Repo) AdvanceTOTPStep(_ context.Context, userID string, step int64, _ time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	e, ok := r.totp[userID]
+	if !ok || !e.confirmed || e.lastUsedStep >= step {
+		return false, nil
+	}
+	e.lastUsedStep = step
+	return true, nil
+}
+
+func (r *Repo) ReplaceBackupCodes(_ context.Context, userID string, codes []auth.BackupCodeHash, _ time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	e, ok := r.totp[userID]
+	if !ok {
+		return auth.ErrTOTPNotFound
+	}
+	e.backupCodes = nil
+	for _, c := range codes {
+		r.backupSeq++
+		e.backupCodes = append(e.backupCodes, backupEntry{
+			id: r.backupSeq, salt: append([]byte(nil), c.Salt...), hash: append([]byte(nil), c.Hash...),
+		})
+	}
+	return nil
+}
+
+func (r *Repo) BackupCodes(_ context.Context, userID string) ([]auth.BackupCode, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	e, ok := r.totp[userID]
+	if !ok {
+		return nil, auth.ErrTOTPNotFound
+	}
+	var out []auth.BackupCode
+	for _, c := range e.backupCodes {
+		if !c.used {
+			out = append(out, auth.BackupCode{ID: c.id, Salt: c.salt, Hash: c.hash})
+		}
+	}
+	return out, nil
+}
+
+func (r *Repo) ConsumeBackupCode(_ context.Context, userID string, id int64, _ time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	e, ok := r.totp[userID]
+	if !ok {
+		return false, nil
+	}
+	for i := range e.backupCodes {
+		c := &e.backupCodes[i]
+		if c.id == id && !c.used {
+			c.used = true
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *Repo) DeleteTOTP(_ context.Context, userID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	delete(r.totp, userID)
+	for k, ch := range r.challenges {
+		if ch.userID == userID {
+			delete(r.challenges, k)
+		}
+	}
+	return nil
+}
+
+func (r *Repo) CreateSignInChallenge(_ context.Context, userID string, ticketHash []byte, expiresAt, createdAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Phiếu cũ của cùng người không dùng lại được: mỗi lần đăng nhập một phiếu.
+	for k, ch := range r.challenges {
+		if ch.userID == userID && (ch.consumed || !createdAt.Before(ch.expiresAt)) {
+			delete(r.challenges, k)
+		}
+	}
+	r.challenges[string(ticketHash)] = &challengeEntry{
+		userID: userID, expiresAt: expiresAt, createdAt: createdAt,
+	}
+	return nil
+}
+
+func (r *Repo) SignInChallenge(_ context.Context, ticketHash []byte) (auth.SignInChallenge, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	ch, ok := r.challenges[string(ticketHash)]
+	if !ok {
+		return auth.SignInChallenge{}, auth.ErrChallengeInvalid
+	}
+	return auth.SignInChallenge{
+		UserID: ch.userID, ExpiresAt: ch.expiresAt, Attempts: ch.attempts, CreatedAt: ch.createdAt,
+	}, nil
+}
+
+func (r *Repo) ClaimSignInChallenge(_ context.Context, ticketHash []byte, now time.Time) (auth.SignInChallenge, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	ch, ok := r.challenges[string(ticketHash)]
+	if !ok || ch.consumed || !now.Before(ch.expiresAt) || ch.attempts >= auth.MaxChallengeAttempts {
+		return auth.SignInChallenge{}, auth.ErrChallengeInvalid
+	}
+	ch.attempts++
+	return auth.SignInChallenge{
+		UserID: ch.userID, ExpiresAt: ch.expiresAt, Attempts: ch.attempts, CreatedAt: ch.createdAt,
+	}, nil
+}
+
+func (r *Repo) ConsumeSignInChallenge(_ context.Context, ticketHash []byte, _ time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	ch, ok := r.challenges[string(ticketHash)]
+	if !ok || ch.consumed {
+		return false, nil
+	}
+	ch.consumed = true
+	return true, nil
 }
 
 var _ auth.Repo = (*Repo)(nil)

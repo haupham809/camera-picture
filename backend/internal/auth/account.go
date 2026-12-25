@@ -27,6 +27,8 @@ var (
 	// ErrIdentityTaken: danh tính Apple/Google này đã thuộc về một tài khoản khác.
 	ErrIdentityTaken      = errors.New("danh tính đã liên kết với tài khoản khác")
 	ErrLinkRequiresSignIn = errors.New("email đã tồn tại với phương thức đăng nhập khác")
+	// ErrMFARequired: mật khẩu đúng nhưng tài khoản đã bật TOTP; không có token.
+	ErrMFARequired = errors.New("cần xác thực hai lớp")
 )
 
 type User struct {
@@ -73,6 +75,27 @@ type Repo interface {
 	// chỉ này". key đã băm; xem signInKeys.
 	RememberClient(ctx context.Context, key []byte, at time.Time) error
 	ClientKnown(ctx context.Context, key []byte, since time.Time) (bool, error)
+
+	// TOTPConfigured cho biết tầng lưu trữ mã hoá được bí mật TOTP. Sai thì mọi
+	// thao tác TOTP trả ErrTOTPNotConfigured thay vì ghi bí mật dạng thô.
+	TOTPConfigured() bool
+	TOTP(ctx context.Context, userID string) (TOTPRecord, error)
+	SavePendingTOTP(ctx context.Context, userID, secret string, at time.Time) error
+	ConfirmTOTP(ctx context.Context, userID string, step int64, at time.Time, codes []BackupCodeHash) error
+	// AdvanceTOTPStep đặt bước đã dùng nếu bước đó mới hơn bước đã ghi (so sánh
+	// và gán nguyên tử), trả false khi request khác vừa dùng mất bước này.
+	AdvanceTOTPStep(ctx context.Context, userID string, step int64, at time.Time) (bool, error)
+	ReplaceBackupCodes(ctx context.Context, userID string, codes []BackupCodeHash, at time.Time) error
+	BackupCodes(ctx context.Context, userID string) ([]BackupCode, error)
+	ConsumeBackupCode(ctx context.Context, userID string, id int64, at time.Time) (bool, error)
+	DeleteTOTP(ctx context.Context, userID string) error
+
+	CreateSignInChallenge(ctx context.Context, userID string, ticketHash []byte, expiresAt, createdAt time.Time) error
+	SignInChallenge(ctx context.Context, ticketHash []byte) (SignInChallenge, error)
+	// ClaimSignInChallenge kiểm tra hạn, đã dùng, số lượt rồi tăng lượt trong một
+	// thao tác, để nhiều request song song không cùng lọt qua trần lượt thử.
+	ClaimSignInChallenge(ctx context.Context, ticketHash []byte, now time.Time) (SignInChallenge, error)
+	ConsumeSignInChallenge(ctx context.Context, ticketHash []byte, at time.Time) (bool, error)
 }
 
 type Service struct {
@@ -115,6 +138,11 @@ func init() {
 }
 
 // SignInWithOIDC đăng nhập bằng Apple hoặc Google.
+//
+// TOTP KHÔNG áp cho đường này. Apple/Google đã tự làm xác thực hai lớp (hoặc
+// passkey) ở phía họ; bắt thêm mã TOTP chỉ khoá chủ tài khoản ra ngoài khi họ
+// không cài app xác thực, mà không chặn được kẻ đã chiếm được tài khoản Apple/Google.
+// TOTP chỉ gác đường mật khẩu — nơi một chuỗi bị lộ là vào được ngay.
 //
 // firstAuthName là cạm bẫy riêng của Apple: Apple CHỈ trả tên người dùng ở lần
 // uỷ quyền ĐẦU TIÊN, và chỉ trả cho client, không nằm trong ID token. Các lần sau
@@ -293,33 +321,79 @@ func (s *Service) SignUpWithPassword(ctx context.Context, email, password, name,
 	return token, user, nil
 }
 
-// SignInWithPassword trả cùng một chuỗi kết quả cho email có thật và email chưa đăng
-// ký, kể cả khi bị giới hạn tốc độ: bộ đếm tính theo email người gọi GÕ VÀO, trước khi
-// tra xem nó có tồn tại không.
-func (s *Service) SignInWithPassword(ctx context.Context, email, password, clientIP string) (string, User, error) {
+// SignInResult là kết quả một lượt đăng nhập mật khẩu: hoặc có token phiên, hoặc
+// phải xác thực thêm một yếu tố (MFA khác nil).
+type SignInResult struct {
+	Token string
+	User  User
+	MFA   *MFAChallenge
+}
+
+// MFAChallenge là phiếu ngắn hạn cấp sau khi mật khẩu đúng, để đổi lấy phiên sau
+// khi nộp mã TOTP hoặc mã dự phòng.
+type MFAChallenge struct {
+	Ticket  string
+	Methods []string
+}
+
+// SignIn kiểm tra mật khẩu rồi quyết định có cấp phiên hay không.
+//
+// Trả cùng một chuỗi kết quả cho email có thật và email chưa đăng ký, kể cả khi
+// bị giới hạn tốc độ: bộ đếm tính theo email người gọi GÕ VÀO, trước khi tra xem
+// nó có tồn tại không. Tài khoản bật TOTP chỉ bị lộ khi mật khẩu đã đúng.
+func (s *Service) SignIn(ctx context.Context, email, password, clientIP string) (SignInResult, error) {
 	email = normalizeEmail(email)
 
 	attempt, err := s.admitSignIn(ctx, email, clientIP)
 	if err != nil {
-		return "", User{}, err
+		return SignInResult{}, err
 	}
 	user, err := s.checkPassword(ctx, email, password)
 	if errors.Is(err, ErrWrongCredentials) {
-		return "", User{}, err
+		return SignInResult{}, err
 	}
 	// Đúng mật khẩu, hoặc máy chủ chưa kịp kiểm tra: không phải một lượt đoán sai.
 	attempt.refund()
 	if err != nil {
-		return "", User{}, err
+		return SignInResult{}, err
+	}
+
+	rec, terr := s.repo.TOTP(ctx, user.ID)
+	if terr == nil && rec.Confirmed {
+		ticket, err := s.newChallenge(ctx, user.ID)
+		if err != nil {
+			return SignInResult{}, err
+		}
+		return SignInResult{User: user, MFA: &MFAChallenge{
+			Ticket: ticket, Methods: []string{"totp", "backup_code"},
+		}}, nil
+	}
+	if terr != nil && !errors.Is(terr, ErrTOTPNotFound) {
+		// Có bản ghi TOTP nhưng không giải mã được (mất khoá): từ chối chứ không
+		// bỏ qua lớp thứ hai.
+		return SignInResult{}, terr
 	}
 
 	token, err := s.issueSession(ctx, user.ID)
 	if err != nil {
-		return "", User{}, err
+		return SignInResult{}, err
 	}
 	s.limits.forget(signInKeys(email, clientIP).pair)
 	s.rememberClient(ctx, email, clientIP)
-	return token, user, nil
+	return SignInResult{Token: token, User: user}, nil
+}
+
+// SignInWithPassword giữ lại chữ ký cũ cho tài khoản không bật TOTP. Tài khoản
+// đã bật trả ErrMFARequired và KHÔNG có token; dùng SignIn để lấy phiếu MFA.
+func (s *Service) SignInWithPassword(ctx context.Context, email, password, clientIP string) (string, User, error) {
+	res, err := s.SignIn(ctx, email, password, clientIP)
+	if err != nil {
+		return "", User{}, err
+	}
+	if res.MFA != nil {
+		return "", res.User, ErrMFARequired
+	}
+	return res.Token, res.User, nil
 }
 
 // noUserID không thuộc về ai. Xem checkPassword.
