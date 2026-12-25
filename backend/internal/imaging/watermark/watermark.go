@@ -1,4 +1,4 @@
-// Package watermark đóng dấu chữ lên ảnh.
+// Package watermark đóng dấu chữ và logo studio lên ảnh.
 //
 // Phông được nhúng vào binary thay vì lấy của hệ điều hành: container chạy server
 // thường không có phông nào, và phông mặc định hay thiếu chữ có dấu tiếng Việt.
