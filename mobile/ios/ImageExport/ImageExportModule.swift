@@ -1,5 +1,7 @@
 import Foundation
+import PhotosUI
 import React
+import UIKit
 
 /// Ghi ảnh đã chỉnh ra file trong vùng của app.
 ///
@@ -17,6 +19,73 @@ final class ImageExportModule: NSObject {
 
     /// Không cần khởi tạo trên main queue: module này không đụng UIKit.
     @objc static func requiresMainQueueSetup() -> Bool { false }
+
+    /// PHPicker giữ delegate yếu; giữ cả hai tới lúc ảnh được đọc xong.
+    fileprivate static var activePicker: (picker: PHPickerViewController, delegate: PickerDelegate)?
+
+    fileprivate static func finishPicker() {
+        activePicker = nil
+    }
+
+    /// Chọn một ảnh logo từ thư viện, trả về base64 PNG đã thu nhỏ (hoặc nil khi huỷ).
+    ///
+    /// PHPickerViewController chạy ngoài tiến trình nên không cần xin quyền truy cập
+    /// thư viện ảnh. Ảnh thu về tối đa 1024 px và mã hoá lại: ảnh 12MP không cần
+    /// thiết cho một logo, còn server chỉ nhận tối đa 2 MB. Vì vậy logo đi qua cầu
+    /// JS dưới dạng base64 trong JSON — React Native không dựng được Blob từ
+    /// ArrayBuffer để gửi bằng fetch.
+    ///
+    /// Đối ứng phía JavaScript: mobile/src/features/share/logoPicker.ts
+    @objc(pickImage:rejecter:)
+    func pickImage(resolve: @escaping RCTPromiseResolveBlock,
+                   reject: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async {
+            guard let root = Self.presentingController() else {
+                reject("noWindow", "Không mở được thư viện ảnh", nil)
+                return
+            }
+            var config = PHPickerConfiguration()
+            config.filter = .images
+            config.selectionLimit = 1
+            let picker = PHPickerViewController(configuration: config)
+            let delegate = PickerDelegate(resolve: resolve, reject: reject)
+            picker.delegate = delegate
+            Self.activePicker = (picker, delegate)
+            root.present(picker, animated: true)
+        }
+    }
+
+    private static func presentingController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+
+    /// Thu ảnh về tối đa `maxEdge` px rồi mã hoá PNG. PNG giữ alpha của logo; ảnh
+    /// chụp nhiều chi tiết có thể vượt 2 MB nên thử lại nhỏ hơn trước khi bỏ.
+    fileprivate static func encodeLogo(_ image: UIImage) -> (base64: String, mime: String)? {
+        for maxEdge in [1024.0, 640.0] {
+            let size = image.size
+            guard size.width > 0, size.height > 0 else { return nil }
+            let scale = min(1, maxEdge / max(size.width, size.height))
+            let target = CGSize(width: max(1, (size.width * scale).rounded()),
+                                height: max(1, (size.height * scale).rounded()))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: target))
+            }
+            if let data = resized.pngData(), data.count <= 2 << 20 {
+                return (data.base64EncodedString(), "image/png")
+            }
+        }
+        return nil
+    }
 
     /// Thư mục chứa ảnh xuất.
     ///
@@ -209,6 +278,48 @@ final class ImageExportModule: NSObject {
             resolve(nil)
         } catch {
             reject("removeFailed", error.localizedDescription, error)
+        }
+    }
+}
+
+/// Nhận kết quả từ PHPickerViewController. Ảnh đọc bất đồng bộ nên việc mã hoá
+/// chạy lại trên main queue — UIKit không phải lúc nào cũng an toàn ở luồng khác.
+private final class PickerDelegate: NSObject, PHPickerViewControllerDelegate {
+    private let resolve: RCTPromiseResolveBlock
+    private let reject: RCTPromiseRejectBlock
+
+    init(resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        self.resolve = resolve
+        self.reject = reject
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider,
+              provider.canLoadObject(ofClass: UIImage.self) else {
+            ImageExportModule.finishPicker()
+            resolve(nil) // huỷ chọn: không phải lỗi
+            return
+        }
+        let resolve = self.resolve
+        let reject = self.reject
+        provider.loadObject(ofClass: UIImage.self) { object, error in
+            DispatchQueue.main.async {
+                ImageExportModule.finishPicker()
+                if let error {
+                    reject("loadFailed", "Không đọc được ảnh: \(error.localizedDescription)", error)
+                    return
+                }
+                guard let image = object as? UIImage else {
+                    reject("loadFailed", "Tệp đã chọn không phải ảnh", nil)
+                    return
+                }
+                guard let encoded = ImageExportModule.encodeLogo(image) else {
+                    reject("tooLarge", "Ảnh logo quá lớn. Hãy chọn ảnh nhỏ hơn.", nil)
+                    return
+                }
+                resolve(["base64": encoded.base64, "mime": encoded.mime])
+            }
         }
     }
 }

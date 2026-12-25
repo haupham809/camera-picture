@@ -40,6 +40,8 @@ type RenderOptions struct {
 	Quality  int
 	// Watermark phải đã qua watermark.Clean. Rỗng là không đóng dấu.
 	Watermark string
+	// WatermarkLogo là logo studio đóng lên ảnh album; nil là không đóng.
+	WatermarkLogo *Logo
 	// Orientation dùng khi JPEG nguồn không tự ghi hướng: JPEG nhúng trong RAW thường
 	// để thẻ đó ở file RAW. 0 là không biết.
 	Orientation int
@@ -107,6 +109,18 @@ func Render(ctx context.Context, src []byte, opt RenderOptions, lim Limits) (Ren
 	}
 
 	// Sau khi xoay: dấu phải nằm ở góc người xem thấy, không phải góc của cảm biến.
+	// Logo vẽ trước, chữ vẽ sau nên khi người dùng chọn góc phải dưới cho cả hai thì
+	// chữ nằm trên logo. Giải mã logo mỗi lần dựng chứ không giữ cache: một logo
+	// 2048 px đã giải mã là 16 MB, còn giải mã lại chỉ vài ms so với cả ảnh.
+	if opt.WatermarkLogo != nil {
+		logo, err := png.Decode(bytes.NewReader(opt.WatermarkLogo.PNG))
+		if err != nil {
+			return Rendered{}, Permanent("logo đóng dấu bị hỏng", err)
+		}
+		if err := watermark.DrawLogo(dst, logo, opt.WatermarkLogo.Position, opt.WatermarkLogo.Scale, opt.WatermarkLogo.Opacity); err != nil {
+			return Rendered{}, Permanent("không vẽ được logo đóng dấu", err)
+		}
+	}
 	if err := watermark.Draw(dst, opt.Watermark); err != nil {
 		return Rendered{}, err
 	}

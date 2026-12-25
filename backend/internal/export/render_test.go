@@ -14,6 +14,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/imaging/adjust"
 	"github.com/hauph/camera/backend/internal/imaging/lut"
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 )
 
 func encodeJPEG(t testing.TB, img image.Image) []byte {
@@ -325,5 +326,55 @@ func BenchmarkRender24MP(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestRenderLogo(t *testing.T) {
+	src := encodeJPEG(t, solid(200, 200, color.RGBA{100, 100, 100, 255}))
+	logo := solid(80, 40, color.RGBA{255, 0, 0, 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, logo); err != nil {
+		t.Fatal(err)
+	}
+	norm, err := watermark.NormalizeLogo(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt := RenderOptions{
+		Watermark: "© Studio", WatermarkLogo: &Logo{
+			PNG: norm.PNG, SHA256: norm.SHA256, Position: watermark.PosTopLeft, Scale: 0.5, Opacity: 1,
+		},
+	}
+	if !(Payload{WatermarkLogo: &Logo{}}).Changes() {
+		t.Error("payload có logo phải cần dựng")
+	}
+	_, img := mustRender(t, src, opt)
+	if !near(img.At(50, 50), color.RGBA{255, 0, 0, 255}, 12) {
+		t.Errorf("góc trái trên không có logo đỏ: %v", img.At(50, 50))
+	}
+	if !near(img.At(50, 150), color.RGBA{100, 100, 100, 255}, 10) {
+		t.Errorf("góc trái dưới bị đổi: %v", img.At(50, 150))
+	}
+	text := false
+	for x := 100; x < 200 && !text; x++ {
+		for y := 180; y < 200; y++ {
+			if r, _, _, _ := img.At(x, y).RGBA(); r>>8 > 170 {
+				text = true
+			}
+		}
+	}
+	if !text {
+		t.Error("mất chữ đóng dấu khi có logo")
+	}
+
+	// Logo hỏng là lỗi chứ không lặng lẽ bỏ qua.
+	bad := opt
+	bad.WatermarkLogo = &Logo{PNG: []byte("khong phai png"), Position: watermark.PosCenter, Scale: 0.2, Opacity: 1}
+	if _, err := Render(context.Background(), src, bad, DefaultLimits()); err == nil {
+		t.Error("PNG hỏng không báo lỗi")
+	}
+	bad.WatermarkLogo = &Logo{PNG: norm.PNG, Position: watermark.Position("giua"), Scale: 0.2, Opacity: 1}
+	if _, err := Render(context.Background(), src, bad, DefaultLimits()); err == nil {
+		t.Error("vị trí lạ không báo lỗi")
 	}
 }

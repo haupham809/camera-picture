@@ -1,7 +1,9 @@
 package gallery
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/migrate"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/store"
@@ -565,6 +568,174 @@ func TestRepoHitIsAtomicAndWindowed(t *testing.T) {
 		}
 		if c, _, _ := r.Hit(ctx, s.ID, "k", t0.Add(time.Minute), time.Minute); c != 1 {
 			t.Errorf("ResetHits không có tác dụng: %d", c)
+		}
+	})
+}
+
+func testLogo(seed byte, size, w, h int, at time.Time) WatermarkLogo {
+	raw := bytes.Repeat([]byte{seed}, size)
+	sum := sha256.Sum256(raw)
+	return WatermarkLogo{PNG: raw, SHA256: sum[:], Width: w, Height: h, UpdatedAt: at}
+}
+
+func TestRepoWatermarkLogo(t *testing.T) {
+	eachRepo(t, func(t *testing.T, f fixture) {
+		ctx := context.Background()
+		r, u, other := f.repo(), f.user(t), f.user(t)
+		if _, err := r.WatermarkLogo(ctx, u); !errors.Is(err, ErrNotFound) {
+			t.Errorf("chưa có logo: %v, muốn ErrNotFound", err)
+		}
+		for _, bad := range []string{"rac", ""} {
+			if _, err := r.WatermarkLogo(ctx, bad); !errors.Is(err, ErrNotFound) {
+				t.Errorf("id rác %q: %v", bad, err)
+			}
+			if err := r.PutWatermarkLogo(ctx, bad, testLogo(1, 10, 1, 1, t0), 1000); !errors.Is(err, ErrNotFound) {
+				t.Errorf("đặt logo cho id rác %q: %v", bad, err)
+			}
+		}
+
+		a := testLogo(1, 120, 40, 20, t0)
+		if err := r.PutWatermarkLogo(ctx, u, a, 1000); err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.WatermarkLogo(ctx, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got.PNG, a.PNG) || !bytes.Equal(got.SHA256, a.SHA256) || got.Width != 40 ||
+			got.Height != 20 || !got.UpdatedAt.Equal(t0) {
+			t.Errorf("đọc lại sai: w=%d h=%d at=%v", got.Width, got.Height, got.UpdatedAt)
+		}
+		// Người khác không thấy, và xoá của người khác không đụng tới logo này.
+		if _, err := r.WatermarkLogo(ctx, other); !errors.Is(err, ErrNotFound) {
+			t.Errorf("người lạ đọc được logo: %v", err)
+		}
+		if err := r.DeleteWatermarkLogo(ctx, other); err != nil {
+			t.Fatal(err)
+		}
+		if got, err = r.WatermarkLogo(ctx, u); err != nil || !bytes.Equal(got.PNG, a.PNG) {
+			t.Errorf("người lạ xoá mất logo: %v", err)
+		}
+
+		b := testLogo(2, 200, 64, 32, t0.Add(time.Minute))
+		if err := r.PutWatermarkLogo(ctx, u, b, 1000); err != nil {
+			t.Fatalf("thay logo: %v", err)
+		}
+		if got, err = r.WatermarkLogo(ctx, u); err != nil || !bytes.Equal(got.PNG, b.PNG) ||
+			!bytes.Equal(got.SHA256, b.SHA256) || got.Width != 64 || !got.UpdatedAt.Equal(t0.Add(time.Minute)) {
+			t.Errorf("thay logo không có tác dụng: %v %+v", err, got)
+		}
+
+		// Trần tổng byte mỗi người: vượt thì từ chối và giữ bản cũ.
+		if err := r.PutWatermarkLogo(ctx, u, testLogo(3, 900, 1, 1, t0), 800); !errors.Is(err, ErrLimit) {
+			t.Errorf("vượt trần: %v, muốn ErrLimit", err)
+		}
+		if got, err = r.WatermarkLogo(ctx, u); err != nil || !bytes.Equal(got.PNG, b.PNG) {
+			t.Errorf("vượt trần vẫn ghi đè: %v", err)
+		}
+		if err := r.PutWatermarkLogo(ctx, u, testLogo(4, 500, 1, 1, t0), 800); err != nil {
+			t.Errorf("thay bằng bản nhỏ hơn trong trần: %v", err)
+		}
+
+		// Khách nhận bản sao: sửa kết quả không được sửa dữ liệu đã lưu.
+		got, _ = r.WatermarkLogo(ctx, u)
+		got.PNG[0] ^= 0xff
+		again, _ := r.WatermarkLogo(ctx, u)
+		if again.PNG[0] == got.PNG[0] {
+			t.Error("trả về con trỏ vào dữ liệu nội bộ")
+		}
+
+		for range 2 {
+			if err := r.DeleteWatermarkLogo(ctx, u); err != nil {
+				t.Fatalf("xoá phải idempotent: %v", err)
+			}
+		}
+		if _, err := r.WatermarkLogo(ctx, u); !errors.Is(err, ErrNotFound) {
+			t.Errorf("sau khi xoá vẫn còn: %v", err)
+		}
+	})
+}
+
+func TestRepoShareLogoSnapshot(t *testing.T) {
+	eachRepo(t, func(t *testing.T, f fixture) {
+		ctx := context.Background()
+		r, u := f.repo(), f.user(t)
+		sess := f.session(t, u)
+		a, b := testLogo(11, 64, 32, 16, t0), testLogo(22, 96, 48, 24, t0.Add(time.Minute))
+		if err := r.PutWatermarkLogo(ctx, u, a, 1<<20); err != nil {
+			t.Fatal(err)
+		}
+		withA := newShare(u, sess)
+		withA.Logo = &ShareLogo{Position: watermark.PosTopRight, Scale: 0.3, Opacity: 0.6, SHA256: a.SHA256, PNG: a.PNG}
+		mustCreate(t, r, withA)
+		plain := newShare(u, sess)
+		mustCreate(t, r, plain)
+
+		// Đổi rồi xoá logo tài khoản: link cũ phải giữ nguyên ảnh đã chụp.
+		if err := r.PutWatermarkLogo(ctx, u, b, 1<<20); err != nil {
+			t.Fatal(err)
+		}
+		withB := newShare(u, sess)
+		withB.Logo = &ShareLogo{Position: watermark.PosCenter, Scale: 0.1, Opacity: 0.2, SHA256: b.SHA256, PNG: b.PNG}
+		mustCreate(t, r, withB)
+		if err := r.DeleteWatermarkLogo(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+
+		check := func(sh Share, want WatermarkLogo, pos watermark.Position, scale, opacity float64) {
+			t.Helper()
+			active, err := r.ActiveShare(ctx, sh.TokenHash, t0)
+			if err != nil {
+				t.Fatalf("ActiveShare: %v", err)
+			}
+			if active.Logo == nil || active.Logo.Position != pos || active.Logo.Scale != scale ||
+				active.Logo.Opacity != opacity || !bytes.Equal(active.Logo.SHA256, want.SHA256) || active.Logo.PNG != nil {
+				t.Errorf("metadata logo của link: %+v, muốn pos=%s scale=%v opacity=%v sha=%x", active.Logo, pos, scale, opacity, want.SHA256)
+			}
+			snap, err := r.ShareLogo(ctx, sh.ID)
+			if err != nil {
+				t.Fatalf("ShareLogo: %v", err)
+			}
+			if !bytes.Equal(snap.PNG, want.PNG) || !bytes.Equal(snap.SHA256, want.SHA256) ||
+				snap.Position != pos || snap.Scale != scale || snap.Opacity != opacity {
+				t.Errorf("logo đã chụp vào link sai: pos=%s scale=%v opacity=%v", snap.Position, snap.Scale, snap.Opacity)
+			}
+			snap.PNG[0] ^= 0xff // bản sao, không phải dữ liệu đã lưu
+		}
+		check(withA, a, watermark.PosTopRight, 0.3, 0.6)
+		check(withB, b, watermark.PosCenter, 0.1, 0.2)
+
+		// Danh sách link mang metadata (không kèm PNG) cho từng link.
+		list, err := r.SharesOfSession(ctx, u, sess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != 3 {
+			t.Fatalf("danh sách có %d link", len(list))
+		}
+		for _, v := range list {
+			switch v.ID {
+			case withA.ID:
+				if v.Logo == nil || v.Logo.Position != watermark.PosTopRight || v.Logo.PNG != nil || !bytes.Equal(v.Logo.SHA256, a.SHA256) {
+					t.Errorf("danh sách: link A %+v", v.Logo)
+				}
+			case withB.ID:
+				if v.Logo == nil || v.Logo.Position != watermark.PosCenter || v.Logo.PNG != nil || !bytes.Equal(v.Logo.SHA256, b.SHA256) {
+					t.Errorf("danh sách: link B %+v", v.Logo)
+				}
+			case plain.ID:
+				if v.Logo != nil {
+					t.Errorf("link không logo có metadata: %+v", v.Logo)
+				}
+			}
+		}
+		if active, err := r.ActiveShare(ctx, plain.TokenHash, t0); err != nil || active.Logo != nil {
+			t.Errorf("link không logo: %+v %v", active.Logo, err)
+		}
+		for _, id := range []string{plain.ID, ids.New(), "rac"} {
+			if _, err := r.ShareLogo(ctx, id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("ShareLogo(%q): %v, muốn ErrNotFound", id, err)
+			}
 		}
 	})
 }

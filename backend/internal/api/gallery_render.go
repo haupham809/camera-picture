@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 	"time"
 
@@ -37,10 +38,13 @@ const (
 // có người xoá mỗi khi họ kéo slider. Khoá cache chứa cả nội dung chỉnh sửa nên sửa
 // xong là khách thấy bản mới, không cần báo huỷ.
 type galleryRenderer struct {
-	store    store.Store
-	files    export.Objects
-	ref      refFunc
-	draw     func(ctx context.Context, userID, key string, p export.Payload) (export.Rendered, error)
+	store store.Store
+	files export.Objects
+	ref   refFunc
+	draw  func(ctx context.Context, userID, key string, p export.Payload) (export.Rendered, error)
+	// logo đọc ảnh logo đã chụp vào link; chỉ gọi khi ảnh phải dựng thật, không gọi
+	// cho ảnh đã nằm trong cache.
+	logo     func(ctx context.Context, shareID string) (gallery.ShareLogo, error)
 	slots    chan struct{} // dựng ảnh: tốn CPU
 	fetches  chan struct{} // chỉ đọc file: chờ mạng
 	bulk     chan struct{} // xem onceBulk
@@ -90,6 +94,9 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 		return nil, err
 	}
 	p := export.Payload{Quality: galleryQuality, Watermark: req.Watermark}
+	if req.Logo != nil {
+		p.WatermarkLogo = &export.Logo{Position: req.Logo.Position, Scale: req.Logo.Scale, Opacity: req.Logo.Opacity}
+	}
 	if req.Graded {
 		e, err := g.store.GetEdit(ctx, req.ImageID)
 		if err != nil {
@@ -111,13 +118,31 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 	if err != nil {
 		return nil, err
 	}
-	// Revision của ảnh đổi khi file bị thay, kể cả khi thay vào đúng khoá cũ.
-	key := fmt.Sprintf("%s|%s|%d|%s", src, req.Tier, im.Revision, raw)
+	// Revision của ảnh đổi khi file bị thay, kể cả khi thay vào đúng khoá cũ. Logo
+	// nằm ngoài JSON của payload nên khoá phải mang riêng SHA và tham số của nó.
+	key := fmt.Sprintf("%s|%s|%d|%s|%s", src, req.Tier, im.Revision, raw, logoKey(req.Logo))
 	once := g.once
 	if req.Bulk {
 		once = g.onceBulk
 	}
 	return once(ctx, key, func(ctx context.Context) ([]byte, error) {
+		if p.WatermarkLogo != nil {
+			// Đọc PNG ở đây chứ không ở gallery: ảnh đã có trong cache thì không cần.
+			// Thiếu hoặc lệch logo là lỗi, tuyệt đối không lùi về ảnh không logo.
+			if g.logo == nil {
+				return nil, errors.New("album chưa nối tới kho logo studio")
+			}
+			snap, err := g.logo(ctx, req.ShareID)
+			if err != nil {
+				return nil, galleryErr(err)
+			}
+			if len(snap.PNG) == 0 || !bytes.Equal(snap.SHA256, req.Logo.SHA256) {
+				return nil, errors.New("logo đã chụp vào link không khớp")
+			}
+			logo := *p.WatermarkLogo
+			logo.PNG, logo.SHA256 = snap.PNG, snap.SHA256
+			p.WatermarkLogo = &logo
+		}
 		out, err := g.draw(ctx, req.OwnerID, src, p)
 		if errors.Is(err, export.ErrPresetGone) {
 			// Như app: preset đã xoá thì hiện ảnh với phần chỉnh còn lại, vì một ô ảnh
@@ -166,6 +191,15 @@ func (g *galleryRenderer) fetch(ctx context.Context, ownerID, imageID string, ti
 		}
 		return data, nil
 	})
+}
+
+// logoKey phần khoá cache dành cho logo: SHA ảnh và từng tham số định vị.
+func logoKey(l *gallery.ShareLogo) string {
+	if l == nil {
+		return ""
+	}
+	return fmt.Sprintf("logo:%x:%s:%s:%s", l.SHA256, l.Position,
+		strconv.FormatFloat(l.Scale, 'g', -1, 64), strconv.FormatFloat(l.Opacity, 'g', -1, 64))
 }
 
 func galleryErr(err error) error {

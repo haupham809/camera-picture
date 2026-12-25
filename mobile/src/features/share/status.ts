@@ -1,4 +1,4 @@
-import type { ShareSummary } from '../api';
+import type { ShareSummary, WatermarkLogoOptions, WatermarkLogoPosition } from '../api';
 
 export type ShareState = 'active' | 'expired' | 'revoked';
 
@@ -36,11 +36,70 @@ export function shareTraits(share: ShareSummary): string {
 }
 
 /** Nói rõ khách cầm về file nào, trước khi bật: phát file ra rồi thì không thu lại được. */
-export function downloadHint(allow: boolean, watermark: string): string {
+export function downloadHint(allow: boolean, watermark: string, hasLogo = false): string {
   if (!allow) return 'Khách chỉ xem được trên trình duyệt.';
+  if (hasLogo) {
+    return watermark.trim()
+      ? 'Khách tải từng ảnh hoặc cả album, đúng bản đang xem và có logo cùng chữ đóng dấu. Không phải file gốc.'
+      : 'Khách tải từng ảnh hoặc cả album, đúng bản đang xem và có logo đóng dấu. Không phải file gốc.';
+  }
   return watermark.trim()
     ? 'Khách tải từng ảnh hoặc cả album, đúng bản đang xem và có chữ đóng dấu. Không phải file gốc.'
     : 'Khách tải từng ảnh hoặc cả album, đúng bản đang xem và không có chữ đóng dấu. Không phải file gốc.';
+}
+
+/** Khớp `MinLogoScale`/`MinLogoOpacity` và mặc định của backend/internal/imaging/watermark. */
+export const LOGO_POSITIONS: readonly { value: WatermarkLogoPosition; label: string }[] = [
+  { value: 'top-left', label: 'Trên trái' },
+  { value: 'top-right', label: 'Trên phải' },
+  { value: 'bottom-left', label: 'Dưới trái' },
+  { value: 'bottom-right', label: 'Dưới phải' },
+  { value: 'center', label: 'Giữa' },
+];
+
+export const LOGO_SIZES: readonly { value: number; label: string }[] = [
+  { value: 0.15, label: 'Nhỏ' },
+  { value: 0.22, label: 'Vừa' },
+  { value: 0.4, label: 'Lớn' },
+];
+
+export const LOGO_OPACITIES: readonly { value: number; label: string }[] = [
+  { value: 0.5, label: 'Mờ' },
+  { value: 0.85, label: 'Vừa' },
+  { value: 1, label: 'Rõ' },
+];
+
+export const DEFAULT_LOGO: WatermarkLogoOptions = { position: 'bottom-left', scale: 0.22, opacity: 0.85 };
+
+/** Link có logo đóng lên ảnh hay không (server trả `hasLogo` và/hoặc `watermarkLogo`). */
+export function shareHasLogo(share: Pick<ShareSummary, 'hasLogo' | 'watermarkLogo'>): boolean {
+  return !!(share.hasLogo || share.watermarkLogo);
+}
+
+/** Ảnh logo để hiện xem trước từ chuỗi base64 máy chủ trả về. */
+export function logoDataUrl(pngBase64: string): string {
+  return `data:image/png;base64,${pngBase64}`;
+}
+
+/** Nói trước vì sao chưa tạo được link khi bật logo mà chưa tải ảnh lên. */
+export function logoProblem(enabled: boolean, hasLogo: boolean): string | null {
+  return enabled && !hasLogo ? 'Chưa có logo. Hãy chọn ảnh logo trước khi đóng lên ảnh.' : null;
+}
+
+/** Trường `watermarkLogo` gửi lên máy chủ; vắng khi tắt logo hoặc chưa có logo. */
+export function logoCreateOptions(
+  enabled: boolean,
+  hasLogo: boolean,
+  choice: WatermarkLogoOptions,
+): WatermarkLogoOptions | undefined {
+  return enabled && hasLogo ? { ...choice } : undefined;
+}
+
+/** Chữ đóng dấu luôn ở góc dưới phải; nói rõ khi hai thứ sẽ chồng nhau. */
+export function logoPlacementHint(position: WatermarkLogoPosition): string {
+  return position === 'bottom-right'
+    ? 'Chữ đóng dấu cũng ở góc dưới phải nên hai thứ sẽ chồng lên nhau.'
+    : 'Chữ đóng dấu vẫn ở góc dưới phải, tách khỏi logo.';
 }
 
 /** Khớp `minPasswordRunes` của backend/internal/gallery. */

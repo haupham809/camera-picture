@@ -1,6 +1,7 @@
 package gallery
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -41,10 +42,38 @@ type MemRepo struct {
 	src    ImageSource
 	mu     sync.Mutex
 	shares map[string]*memShare
+	logos  map[string]WatermarkLogo // theo userID
 }
 
 func NewMemRepo(src ImageSource) *MemRepo {
-	return &MemRepo{src: src, shares: map[string]*memShare{}}
+	return &MemRepo{src: src, shares: map[string]*memShare{}, logos: map[string]WatermarkLogo{}}
+}
+
+func cloneShareLogo(l *ShareLogo) *ShareLogo {
+	if l == nil {
+		return nil
+	}
+	c := *l
+	c.SHA256 = bytes.Clone(l.SHA256)
+	if l.PNG != nil {
+		c.PNG = bytes.Clone(l.PNG)
+	}
+	return &c
+}
+
+// metaShareLogo giống bản Postgres đọc lại: có thông tin định vị, không kèm PNG.
+func metaShareLogo(l *ShareLogo) *ShareLogo {
+	c := cloneShareLogo(l)
+	if c != nil {
+		c.PNG = nil
+	}
+	return c
+}
+
+func cloneLogo(l WatermarkLogo) WatermarkLogo {
+	l.PNG = bytes.Clone(l.PNG)
+	l.SHA256 = bytes.Clone(l.SHA256)
+	return l
 }
 
 func (m *MemRepo) ownsSession(ctx context.Context, ownerID, sessionID string) error {
@@ -70,8 +99,10 @@ func (m *MemRepo) CreateShare(ctx context.Context, s Share, maxActive int) error
 	if n >= maxActive {
 		return ErrLimit
 	}
+	cp := s
+	cp.Logo = cloneShareLogo(s.Logo)
 	m.shares[s.ID] = &memShare{
-		Share: s, favs: map[favKey]bool{},
+		Share: cp, favs: map[favKey]bool{},
 		viewers: map[string]time.Time{}, hits: map[string]*memHits{},
 	}
 	return nil
@@ -93,6 +124,7 @@ func (m *MemRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string
 			continue
 		}
 		sum := ShareSummary{Share: s.Share}
+		sum.Logo = metaShareLogo(s.Logo)
 		for _, r := range recs {
 			if r.visible(s.Share) {
 				sum.Photos++
@@ -165,7 +197,9 @@ func (m *MemRepo) ActiveShare(_ context.Context, tokenHash []byte, now time.Time
 	defer m.mu.Unlock()
 	for _, s := range m.shares {
 		if slices.Equal(s.TokenHash, tokenHash) && s.active(now) {
-			return s.Share, nil
+			out := s.Share
+			out.Logo = metaShareLogo(s.Logo)
+			return out, nil
 		}
 	}
 	return Share{}, ErrNotFound
@@ -404,6 +438,53 @@ func (m *MemRepo) ResetHits(_ context.Context, shareID, key string) error {
 		delete(s.hits, key)
 	}
 	return nil
+}
+
+func (m *MemRepo) WatermarkLogo(_ context.Context, ownerID string) (WatermarkLogo, error) {
+	if !validID(ownerID) {
+		return WatermarkLogo{}, ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l, ok := m.logos[ownerID]
+	if !ok {
+		return WatermarkLogo{}, ErrNotFound
+	}
+	return cloneLogo(l), nil
+}
+
+func (m *MemRepo) PutWatermarkLogo(_ context.Context, ownerID string, l WatermarkLogo, maxTotal int) error {
+	if !validID(ownerID) {
+		return ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Mỗi người một logo: thay bản cũ nghĩa là tổng byte của người đó bằng đúng bản mới.
+	if len(l.PNG) > maxTotal {
+		return ErrLimit
+	}
+	m.logos[ownerID] = cloneLogo(l)
+	return nil
+}
+
+func (m *MemRepo) DeleteWatermarkLogo(_ context.Context, ownerID string) error {
+	if !validID(ownerID) {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.logos, ownerID)
+	return nil
+}
+
+func (m *MemRepo) ShareLogo(_ context.Context, shareID string) (ShareLogo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[shareID]
+	if s == nil || s.Logo == nil {
+		return ShareLogo{}, ErrNotFound
+	}
+	return *cloneShareLogo(s.Logo), nil
 }
 
 var _ Repo = (*MemRepo)(nil)

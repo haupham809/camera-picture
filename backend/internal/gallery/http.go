@@ -81,6 +81,11 @@ type RenderRequest struct {
 	// Graded=false thì chỉ đóng dấu, giữ màu gốc.
 	Graded    bool
 	Watermark string
+	// Logo là logo đã chụp vào link, chỉ có thông tin định vị (PNG để trống). Bên
+	// dựng đọc ảnh qua Repo.ShareLogo lúc thật sự dựng, để ảnh trong cache không
+	// phải kéo bytea từ cơ sở dữ liệu. ShareID là link chứa ảnh logo đó.
+	Logo    *ShareLogo
+	ShareID string
 	// Bulk: dựng hàng loạt cho ZIP, không được chiếm chỗ của khách đang xem.
 	Bulk bool
 }
@@ -161,6 +166,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/shares", h.owner(h.listShares))
 	mux.HandleFunc("DELETE /v1/shares/{shareID}", h.owner(h.revokeShare))
 	mux.HandleFunc("GET /v1/shares/{shareID}/feedback", h.owner(h.feedback))
+	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(h.getLogo))
+	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(h.putLogo))
+	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(h.deleteLogo))
 
 	mux.HandleFunc("GET /g/{token}", h.public(h.page))
 	mux.HandleFunc("GET /g/{token}/info", h.public(h.info))
@@ -196,15 +204,16 @@ func (h *Handler) owner(next func(w http.ResponseWriter, r *http.Request, userID
 }
 
 type createRequest struct {
-	Title         string `json:"title"`
-	ExpiresInDays *int   `json:"expiresInDays"`
-	Password      string `json:"password"`
-	MinRating     int    `json:"minRating"`
-	FlaggedOnly   bool   `json:"flaggedOnly"`
-	ShowFilenames bool   `json:"showFilenames"`
-	Graded        bool   `json:"graded"`
-	Watermark     string `json:"watermark"`
-	AllowDownload bool   `json:"allowDownload"`
+	Title         string                `json:"title"`
+	ExpiresInDays *int                  `json:"expiresInDays"`
+	Password      string                `json:"password"`
+	MinRating     int                   `json:"minRating"`
+	FlaggedOnly   bool                  `json:"flaggedOnly"`
+	ShowFilenames bool                  `json:"showFilenames"`
+	Graded        bool                  `json:"graded"`
+	Watermark     string                `json:"watermark"`
+	AllowDownload bool                  `json:"allowDownload"`
+	WatermarkLogo *watermarkLogoRequest `json:"watermarkLogo"`
 }
 
 type createResponse struct {
@@ -231,22 +240,24 @@ func (h *Handler) createShare(w http.ResponseWriter, r *http.Request, uid string
 }
 
 type sharePayload struct {
-	ID             string     `json:"id"`
-	Title          string     `json:"title"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	ExpiresAt      time.Time  `json:"expiresAt"`
-	RevokedAt      *time.Time `json:"revokedAt,omitempty"`
-	Active         bool       `json:"active"`
-	HasPassword    bool       `json:"hasPassword"`
-	MinRating      int        `json:"minRating"`
-	FlaggedOnly    bool       `json:"flaggedOnly"`
-	ShowFilenames  bool       `json:"showFilenames"`
-	Graded         bool       `json:"graded"`
-	Watermark      string     `json:"watermark,omitempty"`
-	AllowDownload  bool       `json:"allowDownload"`
-	PhotoCount     int        `json:"photoCount"`
-	FavouriteCount int        `json:"favouriteCount"`
-	CommentCount   int        `json:"commentCount"`
+	ID             string       `json:"id"`
+	Title          string       `json:"title"`
+	CreatedAt      time.Time    `json:"createdAt"`
+	ExpiresAt      time.Time    `json:"expiresAt"`
+	RevokedAt      *time.Time   `json:"revokedAt,omitempty"`
+	Active         bool         `json:"active"`
+	HasPassword    bool         `json:"hasPassword"`
+	MinRating      int          `json:"minRating"`
+	FlaggedOnly    bool         `json:"flaggedOnly"`
+	ShowFilenames  bool         `json:"showFilenames"`
+	Graded         bool         `json:"graded"`
+	Watermark      string       `json:"watermark,omitempty"`
+	HasLogo        bool         `json:"hasLogo"`
+	WatermarkLogo  *logoPayload `json:"watermarkLogo,omitempty"`
+	AllowDownload  bool         `json:"allowDownload"`
+	PhotoCount     int          `json:"photoCount"`
+	FavouriteCount int          `json:"favouriteCount"`
+	CommentCount   int          `json:"commentCount"`
 }
 
 func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string) error {
@@ -260,8 +271,9 @@ func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string)
 			ID: s.ID, Title: s.Title, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt, RevokedAt: s.RevokedAt,
 			Active: s.active(h.d.Now()), HasPassword: len(s.PasswordHash) > 0,
 			MinRating: s.MinRating, FlaggedOnly: s.FlaggedOnly, ShowFilenames: s.ShowFilenames,
-			Graded: s.Graded, Watermark: s.Watermark, AllowDownload: s.AllowDownload,
-			PhotoCount: s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
+			Graded: s.Graded, Watermark: s.Watermark, HasLogo: s.Logo != nil, WatermarkLogo: toLogoPayload(s.Logo),
+			AllowDownload: s.AllowDownload,
+			PhotoCount:    s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
 		})
 	}
 	respond(w, http.StatusOK, map[string]any{"shares": out})
@@ -500,7 +512,8 @@ func (h *Handler) image(w http.ResponseWriter, r *http.Request) error {
 // rendered trả ảnh đã áp màu và đóng dấu theo link, hoặc nil khi link và ảnh không có gì
 // để áp. Xem và tải đều đi qua đây để hai đường không bao giờ cho ra ảnh khác nhau.
 func (h *Handler) rendered(ctx context.Context, sh Share, p Photo, tier protocol.AssetTier, bulk bool) ([]byte, error) {
-	if !sh.Graded && sh.Watermark == "" {
+	marked := sh.Watermark != "" || sh.Logo != nil
+	if !sh.Graded && !marked {
 		return nil, nil
 	}
 	if h.d.Render == nil {
@@ -508,10 +521,14 @@ func (h *Handler) rendered(ctx context.Context, sh Share, p Photo, tier protocol
 		// chưa đóng dấu cho khách.
 		return nil, ErrUnavailable
 	}
-	data, err := h.d.Render(ctx, RenderRequest{
+	req := RenderRequest{
 		OwnerID: sh.OwnerID, ImageID: p.ID, Tier: tier, Graded: sh.Graded, Watermark: sh.Watermark, Bulk: bulk,
-	})
-	if err == nil && data == nil && sh.Watermark != "" {
+	}
+	if sh.Logo != nil {
+		req.Logo, req.ShareID = sh.Logo, sh.ID
+	}
+	data, err := h.d.Render(ctx, req)
+	if err == nil && data == nil && marked {
 		return nil, errors.New("Render không trả ảnh nào cho link có đóng dấu")
 	}
 	return data, err

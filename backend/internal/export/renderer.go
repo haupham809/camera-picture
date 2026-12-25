@@ -32,10 +32,11 @@ func (r Renderer) Render(ctx context.Context, userID, key string, p Payload) (Re
 // render tách riêng cách lấy file nguồn: read trả JPEG và hướng ảnh dự phòng.
 func (r Renderer) render(ctx context.Context, userID string, p Payload, read func() ([]byte, int, error)) (Rendered, error) {
 	opt := RenderOptions{
-		Adjust:    adjust.FromOverrides(p.Overrides),
-		LongEdge:  p.LongEdge,
-		Quality:   p.Quality,
-		Watermark: p.Watermark,
+		Adjust:        adjust.FromOverrides(p.Overrides),
+		LongEdge:      p.LongEdge,
+		Quality:       p.Quality,
+		Watermark:     p.Watermark,
+		WatermarkLogo: p.WatermarkLogo,
 	}
 	if p.PresetID != "" && opt.Adjust.Amount > 0 {
 		if r.LUTs == nil {
@@ -95,5 +96,5 @@ func (r Renderer) readAll(rc io.Reader) ([]byte, error) {
 // Changes báo payload có làm ảnh khác bản gốc không. Không thì khỏi kết xuất.
 func (p Payload) Changes() bool {
 	a := adjust.FromOverrides(p.Overrides)
-	return p.Watermark != "" || !a.IsNeutral() || (p.PresetID != "" && a.Amount > 0)
+	return p.Watermark != "" || p.WatermarkLogo != nil || !a.IsNeutral() || (p.PresetID != "" && a.Amount > 0)
 }
