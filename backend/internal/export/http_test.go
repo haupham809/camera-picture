@@ -163,3 +163,21 @@ func TestExportSessionHTTP(t *testing.T) {
 		t.Errorf("buổi của người khác: %d", code)
 	}
 }
+
+func TestWatermarkOption(t *testing.T) {
+	var o options
+	o.Watermark = " © Ảnh Việt "
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if p := o.payload(Image{}); p.Watermark != "© Ảnh Việt" || !p.Changes() {
+		t.Errorf("payload = %+v", p)
+	}
+	o.Watermark = "📷"
+	if err := o.validate(); err == nil {
+		t.Error("ký tự phông không có phải bị từ chối trước khi xếp hàng")
+	}
+	if (Payload{Quality: 90}).Changes() || (Payload{PresetID: "x", Overrides: map[string]any{"amount": 0.0}}).Changes() {
+		t.Error("không có gì để áp mà báo là có")
+	}
+}

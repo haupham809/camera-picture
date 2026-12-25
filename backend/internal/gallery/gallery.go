@@ -42,9 +42,13 @@ type Share struct {
 	MinRating     int
 	FlaggedOnly   bool
 	ShowFilenames bool
-	ExpiresAt     time.Time
-	CreatedAt     time.Time
-	RevokedAt     *time.Time
+	// Graded: khách thấy ảnh đã áp preset và chỉnh màu, không phải màu gốc của máy.
+	Graded bool
+	// Watermark là chữ đóng lên mọi ảnh khách xem. Rỗng là không đóng.
+	Watermark string
+	ExpiresAt time.Time
+	CreatedAt time.Time
+	RevokedAt *time.Time
 }
 
 func (s Share) active(now time.Time) bool {

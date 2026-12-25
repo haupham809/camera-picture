@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -75,11 +76,13 @@ func (h *Handler) route(next func(w http.ResponseWriter, r *http.Request, userID
 type options struct {
 	LongEdge *int `json:"longEdge"`
 	Quality  *int `json:"quality"`
+	// Watermark là chữ đóng dấu ở góc phải dưới.
+	Watermark string `json:"watermark"`
 }
 
 // payload kiểm tra tuỳ chọn và chụp lại chỉnh sửa hiện tại của ảnh.
 func (o options) payload(im Image) Payload {
-	p := Payload{PresetID: im.PresetID, Overrides: im.Overrides, Quality: defaultQuality}
+	p := Payload{PresetID: im.PresetID, Overrides: im.Overrides, Quality: defaultQuality, Watermark: o.Watermark}
 	if o.LongEdge != nil {
 		p.LongEdge = *o.LongEdge
 	}
@@ -89,7 +92,13 @@ func (o options) payload(im Image) Payload {
 	return p
 }
 
-func (o options) validate() error {
+// validate kiểm tra và chuẩn hoá tuỳ chọn.
+func (o *options) validate() error {
+	text, err := watermark.Clean(o.Watermark)
+	if err != nil {
+		return err
+	}
+	o.Watermark = text
 	if o.LongEdge != nil && (*o.LongEdge < minLongEdge || *o.LongEdge > maxLongEdge) {
 		return fmt.Errorf("longEdge phải từ %d tới %d; bỏ trống để giữ nguyên cỡ", minLongEdge, maxLongEdge)
 	}

@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -67,6 +68,8 @@ type service struct {
 	repo Repo
 	now  func() time.Time
 	cost int
+	// canRender: có Deps.Render.
+	canRender bool
 }
 
 type createInput struct {
@@ -76,6 +79,8 @@ type createInput struct {
 	MinRating     int
 	FlaggedOnly   bool
 	ShowFilenames bool
+	Graded        bool
+	Watermark     string
 }
 
 // createShare trả kèm token thô. Đây là lần DUY NHẤT nó tồn tại phía server.
@@ -96,6 +101,15 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 	}
 	if in.MinRating < 0 || in.MinRating > 5 {
 		return Share{}, "", fmt.Errorf("%w: minRating phải trong khoảng 0..5", ErrInvalid)
+	}
+
+	mark, err := watermark.Clean(in.Watermark)
+	if err != nil {
+		return Share{}, "", fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	// Từ chối thay vì lờ đi: chủ album tưởng ảnh đã đóng dấu là hậu quả nặng nhất.
+	if (in.Graded || mark != "") && !s.canRender {
+		return Share{}, "", fmt.Errorf("%w: máy chủ này không áp màu và đóng dấu cho album được", ErrInvalid)
 	}
 
 	var pwHash []byte
@@ -120,6 +134,7 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		ID: ids.New(), SessionID: sessionID, OwnerID: ownerID, Title: title,
 		TokenHash: hashToken(token), PasswordHash: pwHash,
 		MinRating: in.MinRating, FlaggedOnly: in.FlaggedOnly, ShowFilenames: in.ShowFilenames,
+		Graded: in.Graded, Watermark: mark,
 		CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour),
 	}
 	if err := s.repo.CreateShare(ctx, sh, maxActiveShares); err != nil {

@@ -104,9 +104,14 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 }
 
 // SetGallery bật album cho khách. d chỉ cần các trường thuộc về cấu hình và repo.
-func (s *Server) SetGallery(d gallery.Deps) error {
+//
+// objects là nil thì album chỉ hiện màu gốc, không đóng dấu.
+func (s *Server) SetGallery(d gallery.Deps, objects ObjectStore) error {
 	d.RequireAuth, d.UserID, d.Log = s.requireAuth, currentUserID, s.log
 	d.DownloadURL = s.galleryURL
+	if objects != nil {
+		d.Render = newGalleryRenderer(s.store, exportObjects{objects, s.store}, exportLUTs{s.presets}).render
+	}
 	h, err := gallery.New(d)
 	if err != nil {
 		return err
@@ -149,16 +154,41 @@ func (l exportLookup) Image(ctx context.Context, userID, imageID string) (export
 	if err != nil {
 		return export.Image{}, exportErr(err)
 	}
-	all, err := l.SessionImages(ctx, userID, sessionID)
+	sess, err := l.store.GetSession(ctx, sessionID)
 	if err != nil {
-		return export.Image{}, err
+		return export.Image{}, exportErr(err)
 	}
-	for _, im := range all {
-		if im.ID == imageID {
-			return im, nil
+	if sess.UserID != userID {
+		return export.Image{}, export.ErrNotFound
+	}
+	im, err := l.store.GetImage(ctx, imageID)
+	if err != nil {
+		return export.Image{}, exportErr(err)
+	}
+	if im.Deleted {
+		return export.Image{}, export.ErrNotFound
+	}
+	e, err := l.store.GetEdit(ctx, imageID)
+	if err != nil {
+		return export.Image{}, exportErr(err)
+	}
+	return exportImage(sessionID, im, e), nil
+}
+
+func exportImage(sessionID string, im protocol.ImageRecord, e protocol.EditRecord) export.Image {
+	x := export.Image{
+		ID: im.ID, SessionID: sessionID, Format: im.Format, IsRaw: im.IsRaw,
+		Assets:   map[protocol.AssetTier]string{},
+		PresetID: e.PresetID, Overrides: e.Overrides,
+		Rating: e.Rating, Flagged: e.Flagged, Rejected: e.Rejected,
+	}
+	for tier, a := range im.Assets {
+		// Chỉ file trên hạ tầng của ta là server mở được.
+		if a.Provider == string(storage.ProviderManaged) {
+			x.Assets[tier] = a.StorageKey
 		}
 	}
-	return export.Image{}, export.ErrNotFound
+	return x
 }
 
 func (l exportLookup) SessionImages(ctx context.Context, userID, sessionID string) ([]export.Image, error) {
@@ -202,20 +232,7 @@ func (l exportLookup) SessionImages(ctx context.Context, userID, sessionID strin
 		if im.Deleted {
 			continue
 		}
-		e := edits[id]
-		x := export.Image{
-			ID: id, SessionID: sessionID, Format: im.Format, IsRaw: im.IsRaw,
-			Assets:   map[protocol.AssetTier]string{},
-			PresetID: e.PresetID, Overrides: e.Overrides,
-			Rating: e.Rating, Flagged: e.Flagged, Rejected: e.Rejected,
-		}
-		for tier, a := range im.Assets {
-			// Chỉ file trên hạ tầng của ta là server mở được.
-			if a.Provider == string(storage.ProviderManaged) {
-				x.Assets[tier] = a.StorageKey
-			}
-		}
-		out = append(out, x)
+		out = append(out, exportImage(sessionID, im, edits[id]))
 	}
 	return out, nil
 }

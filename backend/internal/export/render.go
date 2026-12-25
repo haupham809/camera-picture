@@ -13,6 +13,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/imaging/adjust"
 	"github.com/hauph/camera/backend/internal/imaging/lut"
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 )
 
 // Limits chặn "bom giải nén": file vài KB khai kích thước hàng tỷ pixel.
@@ -36,6 +37,8 @@ type RenderOptions struct {
 	LUT      *lut.Cube
 	LongEdge int
 	Quality  int
+	// Watermark phải đã qua watermark.Clean. Rỗng là không đóng dấu.
+	Watermark string
 }
 
 // Rendered là file JPEG kết quả.
@@ -97,6 +100,11 @@ func Render(ctx context.Context, src []byte, opt RenderOptions, lim Limits) (Ren
 			o := place.offset(x, y, dst.Stride)
 			dst.Pix[o], dst.Pix[o+1], dst.Pix[o+2], dst.Pix[o+3] = r, g, bl, 255
 		}
+	}
+
+	// Sau khi xoay: dấu phải nằm ở góc người xem thấy, không phải góc của cảm biến.
+	if err := watermark.Draw(dst, opt.Watermark); err != nil {
+		return Rendered{}, err
 	}
 
 	var buf bytes.Buffer

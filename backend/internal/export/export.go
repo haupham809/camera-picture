@@ -63,6 +63,8 @@ type Payload struct {
 	// LongEdge = 0 nghĩa là giữ nguyên kích thước.
 	LongEdge int `json:"longEdge,omitempty"`
 	Quality  int `json:"quality"`
+	// Watermark đã được kiểm tra lúc nhận việc.
+	Watermark string `json:"watermark,omitempty"`
 }
 
 // Result là nội dung cột jobs.result khi xong.

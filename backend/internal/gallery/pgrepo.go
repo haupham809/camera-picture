@@ -16,11 +16,12 @@ type PGRepo struct{ pool *pgxpool.Pool }
 func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool} }
 
 const shareCols = `s.id, s.session_id, s.owner_id, s.title, s.token_hash, s.password_hash,
-	s.min_rating, s.flagged_only, s.show_filenames, s.expires_at, s.created_at, s.revoked_at`
+	s.min_rating, s.flagged_only, s.show_filenames, s.graded, s.watermark,
+	s.expires_at, s.created_at, s.revoked_at`
 
 func shareDest(s *Share) []any {
 	return []any{&s.ID, &s.SessionID, &s.OwnerID, &s.Title, &s.TokenHash, &s.PasswordHash,
-		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.ExpiresAt, &s.CreatedAt, &s.RevokedAt}
+		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.Graded, &s.Watermark, &s.ExpiresAt, &s.CreatedAt, &s.RevokedAt}
 }
 
 func (s *Share) utc() {
@@ -78,10 +79,10 @@ func (r *PGRepo) CreateShare(ctx context.Context, s Share, maxActive int) error 
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO gallery_shares (id, session_id, owner_id, title, token_hash, password_hash,
-			                            min_rating, flagged_only, show_filenames, expires_at, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			                            min_rating, flagged_only, show_filenames, graded, watermark, expires_at, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 			s.ID, s.SessionID, s.OwnerID, s.Title, s.TokenHash, s.PasswordHash,
-			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.ExpiresAt, s.CreatedAt); err != nil {
+			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.ExpiresAt, s.CreatedAt); err != nil {
 			return fmt.Errorf("tạo link: %w", err)
 		}
 		// Dọn rác tiện thể: tạo link là việc hiếm, và hai bảng này không có lịch dọn

@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -48,6 +49,8 @@ type env struct {
 	ip   string
 	urls []string // "ownerID imageID tier" mỗi lần DownloadURL được gọi
 	dl   func(tier protocol.AssetTier) (string, error)
+	// render nil nghĩa là "ảnh này không có gì để áp".
+	render func(RenderRequest) ([]byte, error)
 }
 
 // newEnv dựng server HTTP thật. Danh tính chủ album lấy từ header X-User: việc xác
@@ -70,6 +73,14 @@ func newEnv(t *testing.T, f fixture) *env {
 				return e.dl(tier)
 			}
 			return storageOrigin + "/obj?sig=1", nil
+		},
+		Render: func(_ context.Context, req RenderRequest) ([]byte, error) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.render == nil {
+				return nil, nil
+			}
+			return e.render(req)
 		},
 		PublicBaseURL: e.srv.URL,
 		ImageOrigins:  []string{storageOrigin},
@@ -672,5 +683,93 @@ func TestNewRejectsBadConfig(t *testing.T) {
 	bad.DownloadURL = nil
 	if _, err := New(bad); err == nil {
 		t.Error("thiếu DownloadURL được chấp nhận")
+	}
+}
+
+// TestRenderedImages: khi link có áp màu hoặc đóng dấu, mọi đường hỏng đều phải kết
+// thúc bằng "không có ảnh", không bao giờ bằng ảnh gốc chưa đóng dấu.
+func TestRenderedImages(t *testing.T) {
+	eachRepo(t, func(t *testing.T, f fixture) {
+		e := newEnv(t, f)
+		img := f.photo(t, e.sess, photoSpec{})
+		owner := e.as(e.owner)
+		open := func(body string) string {
+			r := owner.do("POST", "/v1/sessions/"+e.sess+"/shares", body)
+			if r.status != 201 {
+				t.Fatalf("tạo link %s: %d %s", body, r.status, r.body)
+			}
+			var v struct{ Token string }
+			r.into(t, &v)
+			return "/g/" + v.Token + "/photos/" + img + "/image/preview"
+		}
+		plain := open(`{}`)
+		graded := open(`{"graded":true}`)
+		marked := open(`{"watermark":"  © Ảnh Việt "}`)
+
+		var got []RenderRequest
+		e.render = func(r RenderRequest) ([]byte, error) { got = append(got, r); return []byte("JPEG"), nil }
+		if r := e.guest().do("GET", plain, ""); r.status != 302 || len(got) != 0 {
+			t.Errorf("link thường: %d, dựng %d lần", r.status, len(got))
+		}
+		for _, p := range []string{graded, marked} {
+			r := e.guest().do("GET", p, "")
+			if r.status != 200 || r.body != "JPEG" || r.header.Get("Content-Type") != "image/jpeg" ||
+				r.header.Get("Cache-Control") != "no-store" {
+				t.Errorf("%d %q %v", r.status, r.body, r.header)
+			}
+		}
+		want := []RenderRequest{
+			{OwnerID: e.owner, ImageID: img, Tier: protocol.TierPreview, Graded: true},
+			{OwnerID: e.owner, ImageID: img, Tier: protocol.TierPreview, Watermark: "© Ảnh Việt"},
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("yêu cầu dựng = %+v, muốn %+v", got, want)
+		}
+
+		e.urls = nil
+		for _, fail := range []struct {
+			err  error
+			code int
+		}{{ErrUnavailable, 404}, {errors.New("hỏng"), 500}} {
+			e.render = func(RenderRequest) ([]byte, error) { return nil, fail.err }
+			if r := e.guest().do("GET", marked, ""); r.status != fail.code || r.header.Get("Location") != "" {
+				t.Errorf("%v: %d %q", fail.err, r.status, r.header.Get("Location"))
+			}
+		}
+		if len(e.urls) != 0 {
+			t.Errorf("dựng hỏng mà vẫn cấp URL ảnh gốc: %v", e.urls)
+		}
+
+		var list struct {
+			Shares []struct {
+				Graded    bool
+				Watermark string
+			}
+		}
+		owner.do("GET", "/v1/sessions/"+e.sess+"/shares", "").into(t, &list)
+		g, m := 0, 0
+		for _, s := range list.Shares {
+			if s.Graded {
+				g++
+			}
+			if s.Watermark == "© Ảnh Việt" {
+				m++
+			}
+		}
+		if g != 1 || m != 1 {
+			t.Errorf("danh sách link: %+v", list.Shares)
+		}
+		if r := owner.do("POST", "/v1/sessions/"+e.sess+"/shares", `{"watermark":"📷"}`); r.status != 400 {
+			t.Errorf("ký tự phông không có: %d %s", r.status, r.body)
+		}
+	})
+}
+
+func TestShareNeedsRenderer(t *testing.T) {
+	s := &service{now: time.Now, cost: bcrypt.MinCost}
+	for _, in := range []createInput{{Graded: true}, {Watermark: "x"}} {
+		if _, _, err := s.createShare(context.Background(), ids.New(), ids.New(), in); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v: %v, muốn ErrInvalid", in, err)
+		}
 	}
 }

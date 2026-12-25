@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"runtime/debug"
 	"sync"
 	"time"
 
-	"github.com/hauph/camera/backend/internal/imaging/adjust"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -237,32 +235,7 @@ func (w *Worker) render(ctx context.Context, job Job) (json.RawMessage, error) {
 		return nil, Permanent(im.noSourceMessage(), nil)
 	}
 
-	opt := RenderOptions{
-		Adjust:   adjust.FromOverrides(job.Payload.Overrides),
-		LongEdge: job.Payload.LongEdge,
-		Quality:  job.Payload.Quality,
-	}
-	if id := job.Payload.PresetID; id != "" && opt.Adjust.Amount > 0 {
-		if w.cfg.LUTs == nil {
-			return nil, Permanent("máy chủ chưa bật preset nên không kết xuất được ảnh này", nil)
-		}
-		hald, err := w.cfg.LUTs.HaldPNG(ctx, job.UserID, id)
-		if errors.Is(err, ErrNotFound) {
-			return nil, Permanent("preset của ảnh này đã bị xoá — hãy chọn preset khác rồi xuất lại", err)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("đọc preset: %w", err)
-		}
-		if opt.LUT, err = cubeFromHald(hald); err != nil {
-			return nil, Permanent("preset của ảnh này bị hỏng", err)
-		}
-	}
-
-	src, err := w.read(ctx, job.UserID, key)
-	if err != nil {
-		return nil, err
-	}
-	out, err := Render(ctx, src, opt, w.cfg.Limits)
+	out, err := w.cfg.renderer().Render(ctx, job.UserID, key, job.Payload)
 	if err != nil {
 		return nil, err
 	}
@@ -288,19 +261,6 @@ func (w *Worker) render(ctx context.Context, job Job) (json.RawMessage, error) {
 	})
 }
 
-func (w *Worker) read(ctx context.Context, userID, key string) ([]byte, error) {
-	rc, err := w.cfg.Objects.Open(ctx, userID, key)
-	if errors.Is(err, ErrNotFound) {
-		return nil, Permanent("không tìm thấy file nguồn trên máy chủ", err)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("mở file nguồn: %w", err)
-	}
-	defer rc.Close()
-	// Đọc dư một byte để Render nhận ra file vượt giới hạn thay vì xử lý bản bị cắt.
-	data, err := io.ReadAll(io.LimitReader(rc, w.cfg.Limits.MaxBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("đọc file nguồn: %w", err)
-	}
-	return data, nil
+func (c Config) renderer() Renderer {
+	return Renderer{Objects: c.Objects, LUTs: c.LUTs, Limits: c.Limits}
 }

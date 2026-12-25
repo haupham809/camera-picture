@@ -40,6 +40,11 @@ type Deps struct {
 	// ErrUnavailable khi nơi lưu trữ không làm được (Google Drive đòi header).
 	DownloadURL func(ctx context.Context, ownerID, imageID string, tier protocol.AssetTier) (string, error)
 
+	// Render trả JPEG đã áp chỉnh sửa và đóng dấu. data nil nghĩa là ảnh này không có
+	// gì để áp, cứ dùng DownloadURL. Hàm này là nil thì link có màu hoặc đóng dấu bị từ
+	// chối lúc tạo.
+	Render func(ctx context.Context, req RenderRequest) (data []byte, err error)
+
 	// PublicBaseURL là địa chỉ khách mở, ví dụ "https://anh.example.com". Lấy từ cấu
 	// hình chứ KHÔNG suy ra từ header Host: Host do người gọi đặt, suy ra từ nó là
 	// cho phép tạo link trỏ về tên miền của kẻ khác.
@@ -58,6 +63,14 @@ type Deps struct {
 	RequireAuth func(http.HandlerFunc) http.HandlerFunc
 	UserID      func(context.Context) (string, bool)
 	Log         *slog.Logger
+}
+
+type RenderRequest struct {
+	OwnerID, ImageID string
+	Tier             protocol.AssetTier
+	// Graded=false thì chỉ đóng dấu, giữ màu gốc.
+	Graded    bool
+	Watermark string
 }
 
 type Handler struct {
@@ -106,7 +119,7 @@ func New(d Deps) (*Handler, error) {
 	if h.d.ClientIP == nil {
 		h.d.ClientIP = remoteIP
 	}
-	h.svc = &service{repo: d.Repo, now: h.d.Now, cost: bcryptCost}
+	h.svc = &service{repo: d.Repo, now: h.d.Now, cost: bcryptCost, canRender: d.Render != nil}
 	return h, nil
 }
 
@@ -172,6 +185,8 @@ type createRequest struct {
 	MinRating     int    `json:"minRating"`
 	FlaggedOnly   bool   `json:"flaggedOnly"`
 	ShowFilenames bool   `json:"showFilenames"`
+	Graded        bool   `json:"graded"`
+	Watermark     string `json:"watermark"`
 }
 
 type createResponse struct {
@@ -208,6 +223,8 @@ type sharePayload struct {
 	MinRating      int        `json:"minRating"`
 	FlaggedOnly    bool       `json:"flaggedOnly"`
 	ShowFilenames  bool       `json:"showFilenames"`
+	Graded         bool       `json:"graded"`
+	Watermark      string     `json:"watermark,omitempty"`
 	PhotoCount     int        `json:"photoCount"`
 	FavouriteCount int        `json:"favouriteCount"`
 	CommentCount   int        `json:"commentCount"`
@@ -224,6 +241,7 @@ func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string)
 			ID: s.ID, Title: s.Title, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt, RevokedAt: s.RevokedAt,
 			Active: s.active(h.d.Now()), HasPassword: len(s.PasswordHash) > 0,
 			MinRating: s.MinRating, FlaggedOnly: s.FlaggedOnly, ShowFilenames: s.ShowFilenames,
+			Graded: s.Graded, Watermark: s.Watermark,
 			PhotoCount: s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
 		})
 	}
@@ -425,7 +443,27 @@ func (h *Handler) image(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	raw, err := h.d.DownloadURL(r.Context(), sh.OwnerID, p.ID, pickTier(p, tier))
+	tier = pickTier(p, tier)
+	if sh.Graded || sh.Watermark != "" {
+		if h.d.Render == nil {
+			// Link tạo từ lúc server còn bật tính năng. Trả ảnh gốc ở đây là phát ảnh
+			// chưa đóng dấu cho khách.
+			return ErrUnavailable
+		}
+		data, err := h.d.Render(r.Context(), RenderRequest{
+			OwnerID: sh.OwnerID, ImageID: p.ID, Tier: tier, Graded: sh.Graded, Watermark: sh.Watermark,
+		})
+		if err != nil {
+			return err
+		}
+		if data != nil {
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			_, _ = w.Write(data)
+			return nil
+		}
+	}
+	raw, err := h.d.DownloadURL(r.Context(), sh.OwnerID, p.ID, tier)
 	if err != nil {
 		return err
 	}

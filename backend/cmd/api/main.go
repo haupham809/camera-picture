@@ -343,7 +343,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		if h := env("CLIENT_IP_HEADER", ""); h != "" {
 			d.ClientIP = func(r *http.Request) string { return clientIP(r, h) }
 		}
-		if err := srv.SetGallery(d); err != nil {
+		if err := srv.SetGallery(d, managed); err != nil {
 			return nil, cleanup, err
 		}
 	} else if base == "" {
