@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -66,6 +67,19 @@ type Payload struct {
 	Quality  int `json:"quality"`
 	// Watermark đã được kiểm tra lúc nhận việc.
 	Watermark string `json:"watermark,omitempty"`
+	// WatermarkLogo là logo đóng dấu album. Nằm ngoài JSON của việc xuất: tính năng
+	// chỉ dùng cho album, và ảnh logo có thể tới vài MB — không chỗ nào cần nhét nó
+	// vào payload lưu trong hàng đợi.
+	WatermarkLogo *Logo `json:"-"`
+}
+
+// Logo là logo đã chuẩn hoá (PNG) kèm vị trí đóng lên ảnh album.
+type Logo struct {
+	PNG      []byte
+	SHA256   []byte
+	Position watermark.Position
+	Scale    float64
+	Opacity  float64
 }
 
 // Result là nội dung cột jobs.result khi xong.
