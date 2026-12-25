@@ -546,6 +546,7 @@ function Shell({
               presets={[...presets.presets]}
               presetId={session.presetId}
               amount={session.amount}
+              updates={sync.feed}
               tools={{
                 filter,
                 onFilterChange: setFilter,
