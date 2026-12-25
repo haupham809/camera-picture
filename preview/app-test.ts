@@ -664,7 +664,7 @@ async function deviceExportTests() {
     imageId: 'a', filename: 'DSC_1.NEF', uri: 'asset://a/preview', presetId: 'p1',
     preset: { id: 'p1', name: 'Ấm', lutUri: 'data:lut' }, amount: 0.6, adjustments: { ...NEUTRAL, exposure: 1 },
   };
-  const setup = (over: { provider?: 'device' | 'managed' | 'google_drive'; status?: number; share?: () => Promise<unknown> } = {}) => {
+  const setup = (over: { provider?: 'device' | 'managed' | 'google_drive'; status?: number; share?: () => Promise<unknown>; downloadFails?: boolean } = {}) => {
     const log: string[] = [];
     const provider = over.provider ?? 'managed';
     const confirmed: Array<{ storageKey: string; tier: string; width?: number }> = [];
@@ -672,7 +672,11 @@ async function deviceExportTests() {
     const deps: DeviceExportDeps = {
       files: {
         writeJPEG: async (_b, name) => (log.push(`ghi ${name}`), `file:///x/${name}`),
-        download: async (url, _h, name) => (log.push(`tải ${url}`), `file:///x/${name}`),
+        download: async (url, headers, name) => {
+          log.push(`tải ${url}${headers.Authorization ? ' có token' : ''}`);
+          if (over.downloadFails) throw new Error('HTTP 500');
+          return `file:///x/${name}`;
+        },
         uploadFile: async (_u, _url, _m, headers) => {
           uploads.push(headers);
           return { status: over.status ?? 200, body: '{"id":"drive-1"}' };
@@ -686,6 +690,7 @@ async function deviceExportTests() {
         }),
         confirmAsset: async (_id, x) => void confirmed.push(x),
         storageOptions: async () => ({ options: [], selected: provider }),
+        sessionXmpSource: (id, adjustments) => ({ url: `https://api/${id}/${adjustments}`, headers: { Authorization: 'Bearer t' } }),
       },
       resolveUri: async uri => (uri ? 'https://kho/preview.jpg' : null),
       render: async (uri, lut, amount, a) => {
@@ -741,6 +746,15 @@ async function deviceExportTests() {
     await it.saveExported('a', 'DSC_1.NEF');
     check('file máy chủ đã xuất: tải về, chia sẻ, dọn', log.join('|') ===
       'tải https://kho/a.jpg|chia sẻ file:///x/DSC_1.jpg|xoá file:///x/DSC_1.jpg', log);
+  }
+  {
+    const { it, log } = setup();
+    await it.saveSidecars('s1', 'Minh & Lan', true);
+    check('gói XMP: tải kèm token, chia sẻ, dọn', log.join('|') ===
+      'tải https://api/s1/true có token|chia sẻ file:///x/Minh & Lan XMP.zip|xoá file:///x/Minh & Lan XMP.zip', log);
+    const broken = setup({ downloadFails: true });
+    const text = await textOf(broken.it.saveSidecars('s1', '', false));
+    check('gói XMP hỏng thì báo lý do và không mở bảng chia sẻ', text.includes('XMP') && text.includes('500') && broken.log.length === 1, text);
   }
 }
 

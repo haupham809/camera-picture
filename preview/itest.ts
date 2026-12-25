@@ -413,6 +413,15 @@ async function main() {
     reopened.getSnapshot().edits.get(firstId)?.rating === 4,
     reopened.getSnapshot().editError?.message,
   );
+
+  // --- sidecar XMP ---
+  console.log('\nSidecar XMP');
+  const xmp = c.sessionXmpSource(session.ID, true);
+  const packed = await fetch(xmp.url, { headers: xmp.headers });
+  const zipBytes = Buffer.from(await packed.arrayBuffer());
+  check('gói XMP tải được bằng địa chỉ client dựng', packed.status === 200 && zipBytes.toString('latin1', 0, 2) === 'PK', `HTTP ${packed.status}`);
+  check('thiếu token thì bị từ chối', (await fetch(xmp.url)).status === 401);
+
   // Preset tự lưu: chỉ có bộ chỉnh màu, không có LUT.
   const own = await c.createBasicPreset('Cưới ấm', { exposure: 1.5, temperature: 0.35 });
   check('lưu bộ chỉnh màu thành preset', !!own.id && own.basic?.exposure === 1.5, JSON.stringify(own));
