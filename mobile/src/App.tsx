@@ -64,8 +64,7 @@ export interface AppProps {
   baseUrl?: string;
   /**
    * Nơi giữ token phiên. Mặc định nằm trong RAM: tắt app là phải đăng nhập lại.
-   * Bản phát hành phải truyền `persistentTokenStore(...)` nối với Keychain /
-   * Keystore — xem ví dụ ở api/client.ts.
+   * Trên máy thật, index.js truyền vào bản dùng Keychain (platform/sessionTokens.ts).
    */
   tokens?: AppTokenStore;
   /** Đường capture. Mặc định lấy của nền tảng; `null` là không có tether. */
