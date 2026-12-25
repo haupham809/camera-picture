@@ -34,7 +34,10 @@ func lockLiveImage(ctx context.Context, tx pgx.Tx, imageID string) (sessionID, u
 		return "", "", false, err
 	}
 	if err = tx.QueryRow(ctx, `SELECT user_id FROM sessions WHERE id = $1 FOR UPDATE`, sessionID).
-		Scan(&userID); err != nil {
+		Scan(&userID); errors.Is(err, pgx.ErrNoRows) {
+		// Cả buổi chụp vừa bị xoá giữa hai câu lệnh.
+		return "", "", false, store.ErrNotFound
+	} else if err != nil {
 		return "", "", false, fmt.Errorf("khoá buổi chụp: %w", err)
 	}
 	if err = tx.QueryRow(ctx, `SELECT deleted_at IS NULL FROM images WHERE id = $1`, imageID).
@@ -334,5 +337,50 @@ func (s *Store) SoftDeleteImage(ctx context.Context, imageID string) error {
 			`UPDATE images SET deleted_at = $2, revision = $3, updated_at = $2 WHERE id = $1`,
 			imageID, now, last)
 		return err
+	})
+}
+
+// DeleteSession dựa vào ON DELETE CASCADE cho mọi bảng con. Phần phải tự làm là file và
+// dung lượng, và phải làm TRƯỚC khi xoá: sau đó không còn dòng nào biết file nằm ở đâu.
+func (s *Store) DeleteSession(ctx context.Context, sessionID string) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		var userID string
+		err := tx.QueryRow(ctx, `SELECT user_id FROM sessions WHERE id = $1 FOR UPDATE`, sessionID).Scan(&userID)
+		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("khoá buổi chụp: %w", err)
+		}
+		if _, err := lockUsage(ctx, tx, userID); err != nil {
+			return err
+		}
+
+		// Một câu lệnh cho cả buổi: vài nghìn ảnh mà xoá từng cái thì giữ khoá hàng chục
+		// giây. ORDER BY để hai giao dịch cùng ghi storage_gc không khoá chéo nhau.
+		var freed int64
+		if err := tx.QueryRow(ctx, `
+			WITH gone AS (
+				SELECT a.storage_key, a.byte_size
+				FROM image_assets a JOIN images i ON i.id = a.image_id
+				WHERE i.session_id = $1 AND a.provider = $2
+			), queued AS (
+				INSERT INTO storage_gc (provider, storage_key, user_id, not_before)
+				SELECT DISTINCT $2, storage_key, $3::uuid, $4::timestamptz FROM gone ORDER BY storage_key
+				ON CONFLICT (provider, storage_key) DO UPDATE SET
+					not_before = EXCLUDED.not_before, attempts = 0
+			)
+			SELECT COALESCE(sum(byte_size), 0)::bigint FROM gone`,
+			sessionID, string(storage.ProviderManaged), userID, s.now().Add(store.ObjectGCDelay)).
+			Scan(&freed); err != nil {
+			return fmt.Errorf("lên lịch xoá file của buổi chụp: %w", err)
+		}
+		if err := addUsage(ctx, tx, userID, -freed); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, sessionID); err != nil {
+			return fmt.Errorf("xoá buổi chụp: %w", err)
+		}
+		return nil
 	})
 }

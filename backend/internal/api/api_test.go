@@ -341,6 +341,8 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"GET", "/v1/sessions", nil},
 		{"POST", "/v1/auth/link", map[string]any{"provider": "google", "idToken": "x", "nonce": "n"}},
 		{"DELETE", "/v1/images/bat-ky", nil},
+		{"PATCH", "/v1/sessions/bat-ky", map[string]any{"name": "x"}},
+		{"DELETE", "/v1/sessions/bat-ky", nil},
 		{"GET", "/v1/me", nil},
 		{"POST", "/v1/auth/signout-everywhere", nil},
 		{"GET", "/v1/storage/options", nil},
@@ -399,6 +401,8 @@ func TestCannotAccessOtherUsersData(t *testing.T) {
 			protocol.UploadURLRequest{Tier: protocol.TierThumb, ByteSize: 1}},
 		{"xin URL tải ảnh người khác", "GET", "/v1/images/" + imgID + "/assets/original/download-url", nil},
 		{"xoá ảnh người khác", "DELETE", "/v1/images/" + imgID, nil},
+		{"đổi tên buổi chụp người khác", "PATCH", "/v1/sessions/" + sid, map[string]any{"name": "x"}},
+		{"xoá buổi chụp người khác", "DELETE", "/v1/sessions/" + sid, nil},
 	}
 
 	for _, a := range attempts {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/culling"
@@ -76,6 +77,8 @@ func (s *Server) Routes() http.Handler {
 	// liệu người dùng — TestEveryProtectedRouteRequiresAuth kiểm tra từng route.
 	mux.HandleFunc("GET /v1/sessions", s.requireAuth(s.listSessions))
 	mux.HandleFunc("POST /v1/sessions", s.requireAuth(s.createSession))
+	mux.HandleFunc("PATCH /v1/sessions/{sessionID}", s.requireAuth(s.renameSession))
+	mux.HandleFunc("DELETE /v1/sessions/{sessionID}", s.requireAuth(s.deleteSession))
 	mux.HandleFunc("POST /v1/sessions/{sessionID}/images/batch", s.requireAuth(s.batchImages))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
@@ -124,6 +127,45 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusCreated, sess)
 }
 
+const maxSearchBytes = 200
+
+type renameSessionRequest struct {
+	Name       string `json:"name"`
+	ClientName string `json:"clientName"`
+}
+
+func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
+	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+		return
+	}
+	var req renameSessionRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	req.Name, req.ClientName = strings.TrimSpace(req.Name), strings.TrimSpace(req.ClientName)
+	if req.Name == "" || strings.Contains(req.Name+req.ClientName, "\x00") {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "tên buổi chụp không hợp lệ")
+		return
+	}
+	sess, err := s.store.RenameSession(r.Context(), r.PathValue("sessionID"), req.Name, req.ClientName)
+	if err != nil {
+		s.failStore(w, err, "RenameSession")
+		return
+	}
+	respond(w, http.StatusOK, sess)
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+		return
+	}
+	if err := s.store.DeleteSession(r.Context(), r.PathValue("sessionID")); err != nil {
+		s.failStore(w, err, "DeleteSession")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type listSessionsResponse struct {
 	Sessions []store.SessionSummary `json:"sessions"`
 	// NextBefore rỗng nghĩa là đã hết.
@@ -147,8 +189,14 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(query) > maxSearchBytes || !utf8.ValidString(query) || strings.Contains(query, "\x00") {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "từ khoá tìm kiếm không hợp lệ")
+		return
+	}
+
 	n := store.ClampSessionLimit(int(min(limit, store.MaxSessionLimit)))
-	list, err := s.store.ListSessions(r.Context(), user.ID, n, before)
+	list, err := s.store.ListSessions(r.Context(), user.ID, query, n, before)
 	if err != nil {
 		s.failStore(w, err, "ListSessions")
 		return

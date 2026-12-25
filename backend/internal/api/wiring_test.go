@@ -117,7 +117,7 @@ func TestCORS(t *testing.T) {
 
 	pre := call("OPTIONS", "http://localhost:5173")
 	if pre.Code != 204 || pre.Header().Get("Access-Control-Allow-Origin") != "http://localhost:5173" ||
-		pre.Header().Get("Access-Control-Allow-Methods") != "GET, POST, PUT, DELETE" ||
+		pre.Header().Get("Access-Control-Allow-Methods") != "GET, POST, PUT, PATCH, DELETE" ||
 		pre.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" {
 		t.Errorf("preflight: %d %v", pre.Code, pre.Header())
 	}

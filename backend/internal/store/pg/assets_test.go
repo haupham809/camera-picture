@@ -109,7 +109,7 @@ func TestLinkIdentityNeverChangesOwner(t *testing.T) {
 func TestListSessionsBadCursor(t *testing.T) {
 	s := newStore(t)
 	user := s.(*pgStore).TestUserID(t)
-	_, err := s.ListSessions(context.Background(), user, 10, &store.SessionCursor{StartedAt: time.Now(), ID: "khong-phai-uuid"})
+	_, err := s.ListSessions(context.Background(), user, "", 10, &store.SessionCursor{StartedAt: time.Now(), ID: "khong-phai-uuid"})
 	if !errors.Is(err, store.ErrInvalidCursor) {
 		t.Errorf("lỗi = %v, muốn ErrInvalidCursor", err)
 	}

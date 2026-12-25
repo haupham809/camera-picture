@@ -52,6 +52,10 @@ func Run(t *testing.T, newStore Factory) {
 		{"OverQuotaUserCanShrink", testOverQuotaUserCanShrink},
 		{"DeleteFreesUsage", testDeleteFreesUsage},
 		{"PurgeNeverTouchesLiveObjects", testPurgeNeverTouchesLiveObjects},
+		{"SearchSessions", testSearchSessions},
+		{"RenameSession", testRenameSession},
+		{"DeleteSession", testDeleteSession},
+		{"GetEdit", testGetEdit},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

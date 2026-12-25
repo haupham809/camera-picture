@@ -95,7 +95,7 @@ func testListSessionsPagination(t *testing.T, s store.Store) {
 		if round > 10 {
 			t.Fatal("phân trang không hội tụ")
 		}
-		page, err := s.ListSessions(ctx, user, 2, before)
+		page, err := s.ListSessions(ctx, user, "", 2, before)
 		if err != nil {
 			t.Fatalf("ListSessions: %v", err)
 		}
@@ -132,7 +132,7 @@ func testListSessionsCountsLiveImages(t *testing.T, s store.Store) {
 		t.Fatalf("SoftDeleteImage: %v", err)
 	}
 
-	list, err := s.ListSessions(ctx, user, 0, nil)
+	list, err := s.ListSessions(ctx, user, "", 0, nil)
 	if err != nil {
 		t.Fatalf("ListSessions: %v", err)
 	}

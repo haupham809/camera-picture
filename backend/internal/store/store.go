@@ -107,9 +107,19 @@ type DeleteObjectFunc func(ctx context.Context, p storage.ProviderID, userID, ke
 
 type Store interface {
 	// ListSessions trả các buổi chụp của người dùng, mới nhất trước.
-	ListSessions(ctx context.Context, userID string, limit int, before *SessionCursor) ([]SessionSummary, error)
+	//
+	// query lọc theo tên buổi chụp và tên khách, theo từng từ, không phân biệt hoa thường
+	// và dấu (xem SearchWords). Rỗng là không lọc.
+	ListSessions(ctx context.Context, userID, query string, limit int, before *SessionCursor) ([]SessionSummary, error)
 	CreateSession(ctx context.Context, userID, name, clientName string, startedAt time.Time) (Session, error)
 	GetSession(ctx context.Context, sessionID string) (Session, error)
+	RenameSession(ctx context.Context, sessionID, name, clientName string) (Session, error)
+	// DeleteSession xoá HẲN buổi chụp cùng ảnh, chỉnh sửa và link chia sẻ của nó, trả
+	// lại dung lượng ngay và lên lịch xoá file managed.
+	//
+	// Khác xoá từng ảnh, ở đây không cần giữ bia mộ: client đang mở buổi chụp này sẽ
+	// nhận 404 cho cả buổi. File trong Drive của người dùng không bị đụng tới.
+	DeleteSession(ctx context.Context, sessionID string) error
 
 	// BatchUpsertImages ghi metadata một lô ảnh. PHẢI idempotent theo ClientID:
 	// buổi chụp thật hay rớt mạng và client buộc phải retry mù.
@@ -146,6 +156,8 @@ type Store interface {
 	PurgeObjects(ctx context.Context, limit int, del DeleteObjectFunc) (int, error)
 
 	GetImage(ctx context.Context, imageID string) (protocol.ImageRecord, error)
+	// GetEdit trả bản ghi rỗng (Revision 0) khi ảnh chưa từng được chỉnh.
+	GetEdit(ctx context.Context, imageID string) (protocol.EditRecord, error)
 	// SessionOfImage cần cho việc phân quyền và cấp phát revision.
 	SessionOfImage(ctx context.Context, imageID string) (string, error)
 

@@ -78,7 +78,7 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (store.Session
 //
 // So sánh cả BỘ hai cột một lần để Postgres dùng được chỉ mục, và để hai buổi chụp
 // trùng giờ không bị lặp hay bỏ sót ở ranh giới trang.
-func (s *Store) ListSessions(ctx context.Context, userID string, limit int, before *store.SessionCursor) ([]store.SessionSummary, error) {
+func (s *Store) ListSessions(ctx context.Context, userID, query string, limit int, before *store.SessionCursor) ([]store.SessionSummary, error) {
 	var at *time.Time
 	var id *string
 	if before != nil {
@@ -93,12 +93,15 @@ func (s *Store) ListSessions(ctx context.Context, userID string, limit int, befo
 		FROM (
 			SELECT * FROM sessions
 			WHERE user_id = $1
+			  AND NOT EXISTS (
+			      SELECT 1 FROM unnest($5::text[]) AS word
+			      WHERE strpos(`+foldSQL("name || ' ' || COALESCE(client_name, '')")+`, word) = 0)
 			  AND ($2::timestamptz IS NULL OR (started_at, id) < ($2::timestamptz, $3::uuid))
 			ORDER BY started_at DESC, id DESC
 			LIMIT $4
 		) p
 		ORDER BY p.started_at DESC, p.id DESC`,
-		userID, at, id, store.ClampSessionLimit(limit))
+		userID, at, id, store.ClampSessionLimit(limit), store.SearchWords(query))
 	if err != nil {
 		return nil, listSessionsError(err)
 	}
@@ -121,6 +124,29 @@ func (s *Store) ListSessions(ctx context.Context, userID string, limit int, befo
 		return nil, listSessionsError(err)
 	}
 	return out, nil
+}
+
+// foldSQL là bản SQL của store.FoldText.
+//
+// Bỏ dấu TRƯỚC rồi mới hạ chữ thường: lower() của Postgres phụ thuộc locale của cơ sở
+// dữ liệu, và với locale C nó bỏ qua mọi chữ có dấu.
+func foldSQL(expr string) string {
+	return `lower(translate(regexp_replace(normalize(` + expr + `, NFD), '[\u0300-\u036f]', '', 'g'), 'đĐ', 'dd'))`
+}
+
+func (s *Store) RenameSession(ctx context.Context, sessionID, name, clientName string) (store.Session, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET name = $2, client_name = $3 WHERE id = $1`,
+		sessionID, name, nullIfEmpty(clientName))
+	if err != nil {
+		if isInvalidUUID(err) {
+			return store.Session{}, store.ErrNotFound
+		}
+		return store.Session{}, fmt.Errorf("đổi tên buổi chụp: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.Session{}, store.ErrNotFound
+	}
+	return s.GetSession(ctx, sessionID)
 }
 
 // listSessionsError: userID lấy từ phiên đăng nhập nên luôn đúng định dạng — UUID
@@ -633,6 +659,30 @@ func (s *Store) GetImage(ctx context.Context, imageID string) (protocol.ImageRec
 		return protocol.ImageRecord{}, err
 	}
 	return imgs[0], nil
+}
+
+func (s *Store) GetEdit(ctx context.Context, imageID string) (protocol.EditRecord, error) {
+	rec := protocol.EditRecord{ImageID: imageID}
+	var updatedAt *time.Time
+	// LEFT JOIN để phân biệt "ảnh chưa chỉnh" với "không có ảnh này".
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(e.preset_id::text, ''), e.overrides, COALESCE(e.rating, 0),
+		       COALESCE(e.flagged, false), COALESCE(e.rejected, false), COALESCE(e.revision, 0),
+		       e.updated_at, COALESCE(e.updated_by_device, '')
+		FROM images i LEFT JOIN image_edits e ON e.image_id = i.id
+		WHERE i.id = $1`, imageID).
+		Scan(&rec.PresetID, &rec.Overrides, &rec.Rating, &rec.Flagged, &rec.Rejected,
+			&rec.Revision, &updatedAt, &rec.UpdatedByDevice)
+	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
+		return protocol.EditRecord{}, store.ErrNotFound
+	}
+	if err != nil {
+		return protocol.EditRecord{}, fmt.Errorf("đọc chỉnh sửa: %w", err)
+	}
+	if updatedAt != nil {
+		rec.UpdatedAt = *updatedAt
+	}
+	return rec, nil
 }
 
 func (s *Store) SessionOfImage(ctx context.Context, imageID string) (string, error) {

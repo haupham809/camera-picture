@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -126,13 +127,26 @@ func (s *Store) CreateSession(_ context.Context, userID, name, clientName string
 	return *sess, nil
 }
 
-func (s *Store) ListSessions(_ context.Context, userID string, limit int, before *store.SessionCursor) ([]store.SessionSummary, error) {
+func matchesAll(text string, words []string) bool {
+	for _, w := range words {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) ListSessions(_ context.Context, userID, query string, limit int, before *store.SessionCursor) ([]store.SessionSummary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	words := store.SearchWords(query)
 	out := []store.SessionSummary{}
 	for _, sess := range s.sessions {
 		if sess.UserID != userID {
+			continue
+		}
+		if !matchesAll(store.FoldText(sess.Name+" "+sess.ClientName), words) {
 			continue
 		}
 		if before != nil && !newer(before.StartedAt, before.ID, sess.StartedAt, sess.ID) {
@@ -177,6 +191,43 @@ func (s *Store) GetSession(_ context.Context, sessionID string) (store.Session, 
 		return store.Session{}, store.ErrNotFound
 	}
 	return *sess, nil
+}
+
+func (s *Store) RenameSession(_ context.Context, sessionID, name, clientName string) (store.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return store.Session{}, store.ErrNotFound
+	}
+	sess.Name, sess.ClientName = name, clientName
+	return *sess, nil
+}
+
+func (s *Store) DeleteSession(_ context.Context, sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	for id, row := range s.images {
+		if row.sessionID != sessionID {
+			continue
+		}
+		for _, a := range row.rec.Assets {
+			if a.Provider == string(storage.ProviderManaged) {
+				s.deferDelete(storage.ProviderManaged, sess.UserID, a.StorageKey, s.now().Add(store.ObjectGCDelay))
+			}
+		}
+		delete(s.byClient, clientKey(sessionID, row.rec.ClientID))
+		delete(s.edits, id)
+		delete(s.images, id)
+	}
+	delete(s.sessions, sessionID)
+	return nil
 }
 
 func (s *Store) BatchUpsertImages(_ context.Context, sessionID string, in []protocol.ImageInput) (store.BatchResult, error) {
@@ -491,6 +542,19 @@ func (s *Store) GetImage(_ context.Context, imageID string) (protocol.ImageRecor
 		return protocol.ImageRecord{}, store.ErrNotFound
 	}
 	return cloneImage(row.rec), nil
+}
+
+func (s *Store) GetEdit(_ context.Context, imageID string) (protocol.EditRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.images[imageID]; !ok {
+		return protocol.EditRecord{}, store.ErrNotFound
+	}
+	if e, ok := s.edits[imageID]; ok {
+		return cloneEdit(*e), nil
+	}
+	return protocol.EditRecord{ImageID: imageID}, nil
 }
 
 func (s *Store) SessionOfImage(_ context.Context, imageID string) (string, error) {
