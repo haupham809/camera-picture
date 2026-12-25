@@ -1027,6 +1027,8 @@ async function restTests() {
   check('link_required có hướng dẫn riêng', errorText(err('link_required'), 'oidc').includes('liên kết'));
   check('401 lúc đăng nhập khác 401 giữa chừng', errorText(err('unauthorized'), 'signin') !== errorText(err('unauthorized')));
   check('thông báo của server không lọt ra ngoài', !errorText(err('internal')).includes('RAW'));
+  check('bị giới hạn lượt thử có câu riêng', errorText(err('rate_limited')).includes('quá nhiều lần'));
+  check('máy chủ bận có câu riêng', errorText(err('busy')).includes('bận'));
 
   const cb = parseDriveCallback(' https://a.b/cb?state=s%2B1&code=4%2FabC&scope=x#frag ');
   check('đọc được code và state', cb?.kind === 'ok' && cb.code === '4/abC' && cb.state === 's+1', cb);

@@ -232,6 +232,12 @@ Bốn quyết định đáng biết:
 - **Token phiên dạng mờ, không phải JWT.** JWT không thu hồi được, nên "đăng xuất
   khỏi mọi thiết bị" sau khi mất máy sẽ không có tác dụng thật.
 
+Đăng nhập bằng mật khẩu có giới hạn lượt đoán sai theo địa chỉ, theo tài khoản và
+theo cặp địa chỉ–tài khoản (cửa sổ 15 phút); đăng ký giới hạn theo địa chỉ. Quá
+ngưỡng trả `429` kèm `Retry-After` và mã `rate_limited`; hàng đợi băm mật khẩu đầy
+trả `503` kèm mã `busy`. Đứng sau reverse proxy phải đặt `CLIENT_IP_HEADER`, nếu
+không mọi người dùng bị tính chung một địa chỉ và khoá lẫn nhau.
+
 Người dùng chọn nơi lưu ảnh: `device`, `managed`, `google_drive`, `icloud`. Mỗi
 lựa chọn khai báo **khả năng** của nó, và UI rẽ nhánh theo khả năng chứ không
 theo tên — `icloud` chẳng hạn không cho kết xuất RAW phía máy chủ, và điều đó
