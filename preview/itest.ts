@@ -99,6 +99,21 @@ function jpegSize(b: Buffer): { width: number; height: number } | null {
   return null;
 }
 
+/** Vỏ TIFF tối thiểu như NEF: IFD0 ghi hướng ảnh và trỏ tới tấm JPEG nhúng. */
+function fakeNef(jpeg: Buffer, orientation: number): Buffer {
+  const head = Buffer.alloc(8 + 2 + 3 * 12 + 4);
+  head.write('II*\0', 'latin1');
+  head.writeUInt32LE(8, 4);
+  head.writeUInt16LE(3, 8);
+  [[0x0112, 3, orientation], [0x0201, 4, head.length], [0x0202, 4, jpeg.length]].forEach(([tag, type, value], i) => {
+    head.writeUInt16LE(tag!, 10 + i * 12);
+    head.writeUInt16LE(type!, 12 + i * 12);
+    head.writeUInt32LE(1, 14 + i * 12);
+    head.writeUInt32LE(value!, 18 + i * 12);
+  });
+  return Buffer.concat([head, jpeg]);
+}
+
 /** Xuất ảnh, gợi ý chọn ảnh và album cho khách, trên ảnh JPEG thật. */
 async function featureTests(c: ApiClient) {
   const api = createFeaturesApi((m, p, b) => c.request(m, p, b));
@@ -162,6 +177,19 @@ async function featureTests(c: ApiClient) {
   const batch = await pollJobs(api.getJob, all.jobIds, { initialDelayMs: 100, stallTimeoutMs: 20_000 });
   check('mọi việc của buổi chụp đều xong', batch.outcome === 'finished' && batch.jobs.every(j => j.status === 'done'),
     JSON.stringify(batch.jobs));
+
+  // RAW gốc đã lên máy chủ nhưng không có preview: dựng từ JPEG nhúng, xoay theo IFD0.
+  const nef = fakeNef(jpeg, 6);
+  const rawTicket = await c.requestUpload(id(2), { tier: 'original', byteSize: nef.length });
+  const rawPut = await fetch(rawTicket.url, { method: rawTicket.method, headers: rawTicket.headers, body: new Uint8Array(nef) });
+  if (!rawPut.ok) throw new Error(`tải RAW lên hỏng: HTTP ${rawPut.status}`);
+  await c.confirmAsset(id(2), { tier: 'original', storageKey: rawTicket.storageKey, byteSize: nef.length });
+  const fromRaw = await renderOf(id(2));
+  const [stored, turned] = [jpegSize(jpeg)!, jpegSize(fromRaw.bytes)];
+  check('ảnh chỉ có RAW xuất được từ JPEG nhúng, và ghi rõ nguồn',
+    fromRaw.job.status === 'done' && fromRaw.job.result?.sourceTier === 'embedded', JSON.stringify(fromRaw.job));
+  check('JPEG nhúng được xoay theo hướng ghi trong RAW',
+    !!turned && (turned.width > turned.height) === (stored.height > stored.width), JSON.stringify({ stored, turned }));
 
   await c.deletePreset(invert.id);
   const rated = await sync.putEdit(id(1), { rating: 5 });
