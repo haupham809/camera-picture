@@ -30,7 +30,18 @@ const (
 
 	// MaxExposure là biên của exposure, tính bằng EV.
 	MaxExposure = 3.0
+
+	// HSLHueRange là số độ xoay tông màu tối đa khi hue = 1.
+	HSLHueRange = 30.0
+	// HSLGreyFloor..HSLGreyFull: dưới độ bão hoà HSL này thì trọng số tác động
+	// bằng 0, từ mức kia trở lên là đủ, ở giữa tăng tuyến tính. Sát xám thì tông
+	// màu không ổn định — nhiễu 1/255 đủ xoay nó 180°.
+	HSLGreyFloor = 0.05
+	HSLGreyFull  = 0.15
 )
+
+// hslBands là tâm 8 dải màu theo góc màu (độ), PHẢI khớp với HSL_BANDS trong adjust.ts.
+var hslBands = [8]float64{0, 30, 60, 120, 180, 240, 280, 320}
 
 // Adjustments là các giá trị người dùng kéo trên slider.
 //
@@ -45,6 +56,32 @@ type Adjustments struct {
 	Saturation  float64 `json:"saturation"`
 	Highlights  float64 `json:"highlights"`
 	Shadows     float64 `json:"shadows"`
+
+	// Bộ pha màu HSL: 8 dải, mỗi dải ba thanh tông màu / độ đậm / độ sáng.
+	HSLRedHue     float64 `json:"hslRedHue"`
+	HSLRedSat     float64 `json:"hslRedSat"`
+	HSLRedLum     float64 `json:"hslRedLum"`
+	HSLOrangeHue  float64 `json:"hslOrangeHue"`
+	HSLOrangeSat  float64 `json:"hslOrangeSat"`
+	HSLOrangeLum  float64 `json:"hslOrangeLum"`
+	HSLYellowHue  float64 `json:"hslYellowHue"`
+	HSLYellowSat  float64 `json:"hslYellowSat"`
+	HSLYellowLum  float64 `json:"hslYellowLum"`
+	HSLGreenHue   float64 `json:"hslGreenHue"`
+	HSLGreenSat   float64 `json:"hslGreenSat"`
+	HSLGreenLum   float64 `json:"hslGreenLum"`
+	HSLAquaHue    float64 `json:"hslAquaHue"`
+	HSLAquaSat    float64 `json:"hslAquaSat"`
+	HSLAquaLum    float64 `json:"hslAquaLum"`
+	HSLBlueHue    float64 `json:"hslBlueHue"`
+	HSLBlueSat    float64 `json:"hslBlueSat"`
+	HSLBlueLum    float64 `json:"hslBlueLum"`
+	HSLPurpleHue  float64 `json:"hslPurpleHue"`
+	HSLPurpleSat  float64 `json:"hslPurpleSat"`
+	HSLPurpleLum  float64 `json:"hslPurpleLum"`
+	HSLMagentaHue float64 `json:"hslMagentaHue"`
+	HSLMagentaSat float64 `json:"hslMagentaSat"`
+	HSLMagentaLum float64 `json:"hslMagentaLum"`
 }
 
 // Neutral là trạng thái chưa chỉnh gì.
@@ -87,6 +124,31 @@ func FromOverrides(m map[string]any) Adjustments {
 		Saturation:  get("saturation", -1, 1, 0),
 		Highlights:  get("highlights", -1, 1, 0),
 		Shadows:     get("shadows", -1, 1, 0),
+
+		HSLRedHue:     get("hslRedHue", -1, 1, 0),
+		HSLRedSat:     get("hslRedSat", -1, 1, 0),
+		HSLRedLum:     get("hslRedLum", -1, 1, 0),
+		HSLOrangeHue:  get("hslOrangeHue", -1, 1, 0),
+		HSLOrangeSat:  get("hslOrangeSat", -1, 1, 0),
+		HSLOrangeLum:  get("hslOrangeLum", -1, 1, 0),
+		HSLYellowHue:  get("hslYellowHue", -1, 1, 0),
+		HSLYellowSat:  get("hslYellowSat", -1, 1, 0),
+		HSLYellowLum:  get("hslYellowLum", -1, 1, 0),
+		HSLGreenHue:   get("hslGreenHue", -1, 1, 0),
+		HSLGreenSat:   get("hslGreenSat", -1, 1, 0),
+		HSLGreenLum:   get("hslGreenLum", -1, 1, 0),
+		HSLAquaHue:    get("hslAquaHue", -1, 1, 0),
+		HSLAquaSat:    get("hslAquaSat", -1, 1, 0),
+		HSLAquaLum:    get("hslAquaLum", -1, 1, 0),
+		HSLBlueHue:    get("hslBlueHue", -1, 1, 0),
+		HSLBlueSat:    get("hslBlueSat", -1, 1, 0),
+		HSLBlueLum:    get("hslBlueLum", -1, 1, 0),
+		HSLPurpleHue:  get("hslPurpleHue", -1, 1, 0),
+		HSLPurpleSat:  get("hslPurpleSat", -1, 1, 0),
+		HSLPurpleLum:  get("hslPurpleLum", -1, 1, 0),
+		HSLMagentaHue: get("hslMagentaHue", -1, 1, 0),
+		HSLMagentaSat: get("hslMagentaSat", -1, 1, 0),
+		HSLMagentaLum: get("hslMagentaLum", -1, 1, 0),
 	}
 }
 
@@ -99,7 +161,37 @@ func Limit(key string) float64 {
 	case "contrast", "temperature", "tint", "saturation", "highlights", "shadows":
 		return 1
 	}
+	if _, ok := hslKeySet[key]; ok {
+		return 1
+	}
 	return 0
+}
+
+// hslKeySet là đủ 24 khoá overrides của bộ HSL; Limit và look.Check dùng chung.
+var hslKeySet = map[string]struct{}{
+	"hslRedHue": {}, "hslRedSat": {}, "hslRedLum": {},
+	"hslOrangeHue": {}, "hslOrangeSat": {}, "hslOrangeLum": {},
+	"hslYellowHue": {}, "hslYellowSat": {}, "hslYellowLum": {},
+	"hslGreenHue": {}, "hslGreenSat": {}, "hslGreenLum": {},
+	"hslAquaHue": {}, "hslAquaSat": {}, "hslAquaLum": {},
+	"hslBlueHue": {}, "hslBlueSat": {}, "hslBlueLum": {},
+	"hslPurpleHue": {}, "hslPurpleSat": {}, "hslPurpleLum": {},
+	"hslMagentaHue": {}, "hslMagentaSat": {}, "hslMagentaLum": {},
+}
+
+// hslShifts gom 24 giá trị HSL thành mảng [dải][kênh] để phần tính màu không phải
+// rẽ nhánh theo từng trường.
+func (a Adjustments) hslShifts() [8][3]float64 {
+	return [8][3]float64{
+		{a.HSLRedHue, a.HSLRedSat, a.HSLRedLum},
+		{a.HSLOrangeHue, a.HSLOrangeSat, a.HSLOrangeLum},
+		{a.HSLYellowHue, a.HSLYellowSat, a.HSLYellowLum},
+		{a.HSLGreenHue, a.HSLGreenSat, a.HSLGreenLum},
+		{a.HSLAquaHue, a.HSLAquaSat, a.HSLAquaLum},
+		{a.HSLBlueHue, a.HSLBlueSat, a.HSLBlueLum},
+		{a.HSLPurpleHue, a.HSLPurpleSat, a.HSLPurpleLum},
+		{a.HSLMagentaHue, a.HSLMagentaSat, a.HSLMagentaLum},
+	}
 }
 
 // IsNeutral cho biết phần chỉnh màu không làm gì. Không xét Amount: cường độ LUT
@@ -145,7 +237,11 @@ func (a Adjustments) Tone(r, g, b float64) (float64, float64, float64) {
 	g += (g - y) * a.Saturation
 	b += (b - y) * a.Saturation
 
-	return clamp01(r), clamp01(g), clamp01(b)
+	r, g, b = clamp01(r), clamp01(g), clamp01(b)
+	if shifts := a.hslShifts(); shifts != ([8][3]float64{}) {
+		r, g, b = applyHSL(r, g, b, shifts)
+	}
+	return r, g, b
 }
 
 // contrast là đường cong chữ S cố định tại 0, 0.5 và 1, nên tăng tương phản không
@@ -163,6 +259,117 @@ func (a Adjustments) Apply(r, g, b float64) (float64, float64, float64) {
 		b = Encode(Decode(b) * k[2])
 	}
 	return a.Tone(r, g, b)
+}
+
+// applyHSL là bước pha màu theo dải, trên giá trị sRGB đã mã hoá trong [0,1].
+//
+// Mỗi dải có tâm tại hslBands[i]; giữa hai tâm kề nhau, độ thuộc của màu cho hai
+// dải là hai trọng số tuyến tính cộng lại bằng 1 (hàm tam giác). Nhờ vậy một góc
+// màu luôn nhận đúng trọng số 1 cho một dải tại tâm dải đó, 0 cho mọi dải khác.
+func applyHSL(r, g, b float64, shifts [8][3]float64) (float64, float64, float64) {
+	h, s, l := rgbToHSL(r, g, b)
+	// Sát xám thì tông màu là nhiễu; giảm dần tác động về 0.
+	gate := clamp01((s - HSLGreyFloor) / (HSLGreyFull - HSLGreyFloor))
+	if gate == 0 {
+		return r, g, b
+	}
+
+	idx, next, t := hslInterval(h)
+	sh := [3]float64{}
+	for c := range sh {
+		sh[c] = (shifts[idx][c] + (shifts[next][c]-shifts[idx][c])*t) * gate
+	}
+	if sh[0] == 0 && sh[1] == 0 && sh[2] == 0 {
+		// Không dải nào tác động tới góc màu này: giữ nguyên từng bit.
+		return r, g, b
+	}
+
+	h += HSLHueRange * sh[0]
+	h -= 360 * math.Floor(h/360)
+	s = clamp01(s * (1 + sh[1]))
+	if sh[2] >= 0 {
+		l += (1 - l) * sh[2]
+	} else {
+		l *= 1 + sh[2]
+	}
+	return hslToRGB(h, s, l)
+}
+
+// hslInterval trả chỉ số dải bên trái, bên phải và trọng số (0..1) của màu có
+// tông h trong [0,360). Dải cuối nối vòng về dải đầu qua 360°.
+func hslInterval(h float64) (idx, next int, t float64) {
+	idx = len(hslBands) - 1
+	for i := 0; i < len(hslBands)-1; i++ {
+		if h < hslBands[i+1] {
+			idx = i
+			break
+		}
+	}
+	next = (idx + 1) % len(hslBands)
+	hi := 360.0
+	if next != 0 {
+		hi = hslBands[next]
+	}
+	return idx, next, (h - hslBands[idx]) / (hi - hslBands[idx])
+}
+
+func rgbToHSL(r, g, b float64) (h, s, l float64) {
+	mx := math.Max(r, math.Max(g, b))
+	mn := math.Min(r, math.Min(g, b))
+	l = (mx + mn) / 2
+	d := mx - mn
+	if d == 0 {
+		return 0, 0, l
+	}
+	if denom := 1 - math.Abs(2*l-1); denom != 0 {
+		s = d / denom
+	}
+	var hh float64
+	if mx == r {
+		hh = (g - b) / d
+		if hh < 0 {
+			hh += 6
+		}
+	} else if mx == g {
+		hh = (b-r)/d + 2
+	} else {
+		hh = (r-g)/d + 4
+	}
+	h = hh * 60
+	if h >= 360 {
+		h -= 360
+	}
+	return h, s, l
+}
+
+func hslToRGB(h, s, l float64) (float64, float64, float64) {
+	if s == 0 {
+		return clamp01(l), clamp01(l), clamp01(l)
+	}
+	q := l * (1 + s)
+	if l >= 0.5 {
+		q = l + s - l*s
+	}
+	p := 2*l - q
+	hk := h / 360
+	r := hue2rgb(p, q, hk+1.0/3.0)
+	g := hue2rgb(p, q, hk)
+	b := hue2rgb(p, q, hk-1.0/3.0)
+	return clamp01(r), clamp01(g), clamp01(b)
+}
+
+func hue2rgb(p, q, t float64) float64 {
+	t -= math.Floor(t)
+	if t < 1.0/6.0 {
+		return p + (q-p)*6*t
+	}
+	if t < 0.5 {
+		return q
+	}
+	if t < 2.0/3.0 {
+		return p + (q-p)*(2.0/3.0-t)*6
+	}
+	return p
 }
 
 // Decode chuyển sRGB sang tuyến tính.

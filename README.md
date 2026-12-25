@@ -48,7 +48,7 @@ mobile/src/capture/     Hợp đồng capture — ranh giới quan trọng nhấ
   index.ts              Xử lý trường hợp Android chưa có tether
 mobile/src/color/       Áp LUT và chỉnh màu trên GPU
   haldLut.ts            Shader SkSL + factory runtime effect
-  adjust.ts             Bảy tham số chỉnh tay, công thức ở docs/adjustments.md
+  adjust.ts             Bảy thanh chỉnh tay + bộ HSL 8 dải, công thức ở docs/adjustments.md
   LutImage.tsx          Component hiển thị ảnh đã áp LUT
 mobile/src/account/     Hợp đồng xác thực + lựa chọn lưu trữ
 mobile/src/ui/          Hệ thiết kế: màu, khoảng cách, thành phần dùng chung
@@ -108,9 +108,10 @@ nhìn thấy được. Quy ước layout và lý do từng dòng công thức:
 
 ## Chỉnh màu
 
-Bảng màu (LUT) là **look** dùng chung; bảy thanh trượt là **hiệu chỉnh riêng của từng
-tấm**: phơi sáng, tương phản, bão hoà, nhiệt độ, sắc, vùng sáng, vùng tối. Hiệu chỉnh
-chạy trước, LUT phủ lên sau. Công thức và đơn vị: [docs/adjustments.md](docs/adjustments.md).
+Bảng màu (LUT) là **look** dùng chung; bảy thanh trượt và bộ pha màu HSL (8 dải màu ×
+tông màu / độ đậm / độ sáng) là **hiệu chỉnh riêng của từng tấm**: phơi sáng, tương
+phản, bão hoà, nhiệt độ, sắc, vùng sáng, vùng tối. Hiệu chỉnh chạy trước, LUT phủ lên
+sau. Công thức và đơn vị: [docs/adjustments.md](docs/adjustments.md).
 
 Trên thiết bị tất cả nằm trong một shader Skia; mạng chỉ bị chạm khi **nhả tay**. Máy
 chủ có bản Go của cùng công thức (`internal/imaging/adjust`), và cả hai bị ép khớp
