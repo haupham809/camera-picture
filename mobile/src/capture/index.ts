@@ -1,8 +1,10 @@
-import { Platform } from 'react-native';
+import { NativeEventEmitter, Platform } from 'react-native';
 import NativeCaptureSource from './NativeCaptureSource';
+import { createNativeCaptureSource } from './createNativeCaptureSource';
 import type { CaptureSource } from './types';
 
 export * from './types';
+export { CAPTURE_EVENT_NAME, createNativeCaptureSource } from './createNativeCaptureSource';
 
 /**
  * Trạng thái tether của nền tảng hiện tại.
@@ -41,8 +43,9 @@ export function getTetherAvailability(): TetherAvailability {
 export function createCaptureSource(): CaptureSource | null {
   if (!NativeCaptureSource) return null;
 
-  // TODO(phase-1): implement adapter đóng/mở gói giữa Spec (kiểu nghèo, do
-  // codegen ép) và CaptureSource (kiểu giàu). Xem chú thích trong
-  // NativeCaptureSource.ts về lý do phải tách hai tầng này.
-  throw new Error('createCaptureSource: adapter chưa được implement');
+  // Tạo mới mỗi lần gọi thay vì giữ một bản dùng chung: mỗi bản có tập listener
+  // riêng và tự gỡ đăng ký native khi listener cuối cùng rời đi, nên một màn hình
+  // đóng lại không để sót đăng ký. Bản thân module native vẫn là singleton — cái
+  // được nhân bản ở đây chỉ là tầng bọc trong JavaScript, gần như không tốn gì.
+  return createNativeCaptureSource(NativeCaptureSource, new NativeEventEmitter(NativeCaptureSource));
 }

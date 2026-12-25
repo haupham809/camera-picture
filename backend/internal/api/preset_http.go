@@ -1,0 +1,219 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hauph/camera/backend/internal/preset"
+	"github.com/hauph/camera/backend/internal/protocol"
+)
+
+// SetPresets bật tính năng preset. Không gọi thì các route trả 501 not_configured.
+func (s *Server) SetPresets(repo preset.Repo) { s.presets = repo }
+
+func (s *Server) presetRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/presets", s.requireAuth(s.withPresets(s.listPresets)))
+	mux.HandleFunc("POST /v1/presets", s.requireAuth(s.withPresets(s.createPreset)))
+	mux.HandleFunc("PUT /v1/presets/{presetID}", s.requireAuth(s.withPresets(s.renamePreset)))
+	mux.HandleFunc("DELETE /v1/presets/{presetID}", s.requireAuth(s.withPresets(s.deletePreset)))
+	mux.HandleFunc("GET /v1/presets/{presetID}/lut", s.requireAuth(s.withPresets(s.presetLUT)))
+}
+
+type presetHandler func(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string)
+
+func (s *Server) withPresets(next presetHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, ok := userFrom(r.Context())
+		if !ok {
+			fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
+			return
+		}
+		if s.presets == nil {
+			fail(w, http.StatusNotImplemented, protocol.ErrCodeNotConfigured, "preset chưa được bật")
+			return
+		}
+		next(w, r, preset.NewService(s.presets, time.Now), user.ID)
+	}
+}
+
+type presetPayload struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Version   int       `json:"version"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+func toPresetPayload(p preset.Preset) presetPayload {
+	return presetPayload{p.ID, p.Name, p.Version, p.CreatedAt, p.UpdatedAt}
+}
+
+func (s *Server) listPresets(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
+	list, err := svc.List(r.Context(), userID)
+	if err != nil {
+		s.failPreset(w, err, "ListPresets")
+		return
+	}
+	// make chứ không phải nil: danh sách rỗng phải là [] trong JSON.
+	out := make([]presetPayload, 0, len(list))
+	for _, p := range list {
+		out = append(out, toPresetPayload(p))
+	}
+	respond(w, http.StatusOK, map[string]any{"presets": out})
+}
+
+type createPresetRequest struct {
+	Name string `json:"name"`
+	Cube string `json:"cube"`
+}
+
+func (s *Server) createPreset(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
+	// Không dùng decode chung vì đây là route duy nhất mà người dùng bình thường
+	// chạm trần 8MB (một .cube 65³ ghi 6 chữ số thập phân đã khoảng 7,7MB), nên
+	// thông báo phải nói được cách khắc phục.
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	var req createPresetRequest
+	if err := dec.Decode(&req); err != nil {
+		msg := err.Error()
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			msg = "file .cube quá lớn (tối đa 8MB) — hãy xuất LUT 33³ hoặc ít chữ số thập phân hơn"
+		}
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, msg)
+		return
+	}
+
+	p, err := svc.Create(r.Context(), userID, req.Name, req.Cube)
+	if err != nil {
+		s.failPreset(w, err, "CreatePreset")
+		return
+	}
+	respond(w, http.StatusCreated, toPresetPayload(p))
+}
+
+func (s *Server) renamePreset(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	p, err := svc.Rename(r.Context(), userID, r.PathValue("presetID"), req.Name)
+	if err != nil {
+		s.failPreset(w, err, "RenamePreset")
+		return
+	}
+	respond(w, http.StatusOK, toPresetPayload(p))
+}
+
+func (s *Server) deletePreset(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
+	if err := svc.Delete(r.Context(), userID, r.PathValue("presetID")); err != nil {
+		s.failPreset(w, err, "DeletePreset")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) presetLUT(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
+	id := r.PathValue("presetID")
+
+	// Hỏi dấu vân tay trước: 304 là trường hợp thường gặp và không cần đọc PNG.
+	// Quyền sở hữu được kiểm ngay trong truy vấn này, nên người ngoài đoán đúng
+	// ETag vẫn nhận 404 chứ không phải 304.
+	tag, err := svc.LUTTag(r.Context(), userID, id)
+	if err != nil {
+		s.failPreset(w, err, "PresetLUTTag")
+		return
+	}
+	if etagMatches(r.Header.Values("If-None-Match"), quoteETag(tag)) {
+		setLUTCacheHeaders(w, tag)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	l, err := svc.LUT(r.Context(), userID, id)
+	if err != nil {
+		s.failPreset(w, err, "PresetLUT")
+		return
+	}
+	setLUTCacheHeaders(w, l.SHA256)
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Length", strconv.Itoa(len(l.PNG)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(l.PNG)
+}
+
+// setLUTCacheHeaders cho phép máy người dùng giữ bản sao nhưng buộc hỏi lại mỗi
+// lần. "private" để proxy dùng chung không giữ preset của người này rồi trả cho
+// người khác; "no-cache" để preset đã xoá hay phiên đã đăng xuất có tác dụng ngay.
+func setLUTCacheHeaders(w http.ResponseWriter, sum string) {
+	w.Header().Set("ETag", quoteETag(sum))
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Add("Vary", "Authorization")
+}
+
+func quoteETag(sum string) string { return `"` + sum + `"` }
+
+// etagMatches so khớp If-None-Match theo kiểu yếu (RFC 9110 §13.1.2): proxy nén nội
+// dung thường tự thêm W/ vào ETag.
+func etagMatches(headers []string, etag string) bool {
+	for _, h := range headers {
+		for part := range strings.SplitSeq(h, ",") {
+			part = strings.TrimSpace(part)
+			if part == "*" || strings.TrimPrefix(part, "W/") == etag {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkPresetID chặn presetId không phải của người gọi trước khi ghi chỉnh sửa.
+//
+// Trả 400 chứ không phải 404: tài nguyên trên URL là ảnh và nó có tồn tại, thứ sai
+// là một trường trong body. Không kiểm ở đây thì id rác thành lỗi 500 từ Postgres,
+// còn id của người khác thì được lưu êm.
+func (s *Server) checkPresetID(w http.ResponseWriter, r *http.Request, presetID string) bool {
+	if presetID == "" {
+		return true
+	}
+	user, ok := userFrom(r.Context())
+	if !ok {
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
+		return false
+	}
+	owned := false
+	if s.presets != nil {
+		var err error
+		owned, err = s.presets.Owns(r.Context(), user.ID, presetID)
+		if err != nil {
+			s.failPreset(w, err, "OwnsPreset")
+			return false
+		}
+	}
+	if !owned {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "presetId không hợp lệ")
+		return false
+	}
+	return true
+}
+
+func (s *Server) failPreset(w http.ResponseWriter, err error, op string) {
+	switch {
+	case errors.Is(err, preset.ErrNotFound):
+		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+	case errors.Is(err, preset.ErrInvalid):
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
+	case errors.Is(err, preset.ErrLimit):
+		fail(w, http.StatusConflict, protocol.ErrCodeConflict,
+			"đã đạt tối đa "+strconv.Itoa(preset.MaxPerUser)+" preset — hãy xoá bớt trước khi thêm")
+	default:
+		s.failStore(w, err, op)
+	}
+}

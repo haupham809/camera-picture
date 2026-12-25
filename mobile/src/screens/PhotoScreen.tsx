@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   LayoutChangeEvent,
   Pressable,
@@ -6,12 +6,29 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { GradedImage } from '../color/GradedImage';
+import { AdjustPanel } from '../features/adjust/AdjustPanel';
+import { copyLook, type Look as CopiedLook } from '../features/adjust/clipboard';
+import { canRedo, canUndo } from '../features/adjust/history';
+import { CompareView } from '../features/compare/CompareView';
+import type { CullAction } from '../features/cull/selection';
+import { ChipGroup, IconButton } from '../features/widgets';
+import type { PhotoLook } from '../state/look';
+import { LookEditor } from '../state/lookEditor';
 import { Slider } from '../ui/Slider';
-import { Pill } from '../ui/components';
+import { Notice, Pill } from '../ui/components';
 import { colors, radius, spacing, typography, HIT_SIZE } from '../ui/theme';
-import type { PresetView, ShotView } from './types';
+import { exifLine, type PresetView, type ShotView } from './types';
+
+type Tab = 'preset' | 'adjust' | 'compare';
+
+const TABS: readonly { value: Tab; label: string }[] = [
+  { value: 'preset', label: 'Preset' },
+  { value: 'adjust', label: 'Chỉnh màu' },
+  { value: 'compare', label: 'So sánh' },
+];
 
 /**
  * Màn hình xem và chỉnh một ảnh. Đây là nơi giá trị của sản phẩm nằm.
@@ -26,25 +43,81 @@ import type { PresetView, ShotView } from './types';
  *
  * 3. Nút cull (sao, cờ, loại) ở cạnh dưới, trong tầm ngón cái. Người dùng lướt
  *    hàng trăm ảnh bằng một tay trong lúc tay kia cầm máy.
+ *
+ * Chỉ MỘT bảng công cụ mở mỗi lúc, và chạm lại tab đang mở thì gập nó đi: xếp chồng
+ * preset, chín thanh trượt và so sánh lên nhau thì ảnh chỉ còn là một dải hẹp.
  */
 export function PhotoScreen({
   shot,
   presets,
-  presetId,
-  onPresetChange,
-  onEdit,
+  look,
+  presetMissing,
+  onLookChange,
+  copied,
+  onCopyLook,
+  onManagePresets,
+  error,
+  onDismissError,
+  onCull,
+  position,
+  onPrevious,
+  onNext,
+  autoAdvance,
+  onAutoAdvanceChange,
+  onExport,
   onBack,
   onClientMode,
 }: {
   shot: ShotView;
   presets: PresetView[];
-  presetId: string;
-  onPresetChange: (id: string) => void;
-  /** Ghi cull. Bên nhận cập nhật lạc quan rồi mới gọi mạng — xem state/store.ts. */
-  onEdit?: (patch: { rating?: number; flagged?: boolean; rejected?: boolean }) => void;
+  /** Màu đang hiệu lực, đã tính cả màu chung của buổi chụp. */
+  look: PhotoLook;
+  /** Preset của ảnh đã bị xoá. Id vẫn được giữ, chỉ là không còn gì để áp. */
+  presetMissing?: boolean;
+  /** Bắn khi người dùng CHỐT màu, không phải ở mỗi khung hình lúc kéo. Mang theo id
+   *  vì màn hình có thể đã sang ảnh khác. */
+  onLookChange: (shotId: string, look: PhotoLook) => void;
+  /** Look đã chép, dùng chung với lưới ảnh. */
+  copied?: CopiedLook | null;
+  onCopyLook?: (look: CopiedLook) => void;
+  onManagePresets?: () => void;
+  /** Lỗi lưu gần nhất. Điểm trên màn hình đã được hoàn tác khi dòng này hiện. */
+  error?: string | null;
+  onDismissError?: () => void;
+  onCull?: (action: CullAction) => void;
+  position?: { index: number; total: number };
+  /** Bỏ trống ở đầu / cuối danh sách. */
+  onPrevious?: () => void;
+  onNext?: () => void;
+  autoAdvance?: boolean;
+  onAutoAdvanceChange?: (on: boolean) => void;
+  onExport?: () => void;
   onBack: () => void;
   onClientMode: () => void;
 }) {
+  const { height: windowHeight } = useWindowDimensions();
+  const [tab, setTab] = useState<Tab | null>('preset');
+  const [compareMode, setCompareMode] = useState<'split' | 'hold'>('split');
+
+  // Giữ một bộ chỉnh cho mỗi ảnh: sang ảnh kế rồi quay lại vẫn hoàn tác được.
+  const editors = useRef(new Map<string, LookEditor>());
+  const save = useRef(onLookChange);
+  save.current = onLookChange;
+  let editor = editors.current.get(shot.id);
+  if (!editor) {
+    const id = shot.id;
+    editor = new LookEditor(look, next => save.current(id, next));
+    editors.current.set(id, editor);
+  }
+  const edit = useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getSnapshot);
+  const current = edit.present;
+  const { presetId: _preset, ...adjustments } = current;
+
+  // Layout effect chứ không phải effect thường: phải nhận bản mới trước khi người
+  // dùng kịp thao tác tiếp, nếu không bản cũ về muộn sẽ kéo lùi thay đổi của họ.
+  const lookKey = JSON.stringify(look);
+  useLayoutEffect(() => editor.receive(look), [editor, lookKey]);
+
   // Đo vùng ảnh thay vì tính từ chiều rộng cửa sổ.
   //
   // Cách cũ (chiều cao = 0.68 × chiều rộng) cho ra một tấm ảnh nhỏ giữa màn hình
@@ -57,12 +130,22 @@ export function PhotoScreen({
     setImgBox({ width: Math.round(width), height: Math.round(height) });
   };
 
-  const [amount, setAmount] = useState(0.85);
-  const [rating, setRating] = useState(shot.rating);
-  const [flagged, setFlagged] = useState(shot.flagged);
-  const [rejected, setRejected] = useState(shot.rejected);
+  // Sao và cờ đọc thẳng từ `shot`, không giữ bản sao: tầng đồng bộ đã cập nhật
+  // lạc quan, và một bản sao ở đây sẽ không thấy lượt hoàn tác khi lưu hỏng.
+  const { rating, flagged, rejected } = shot;
 
-  const preset = presets.find(p => p.id === presetId) ?? presets[0];
+  const exif = exifLine(shot);
+
+  const preset = presets.find(p => p.id === current.presetId) ?? presets[0];
+  const hasPreset = preset !== undefined && preset !== presets[0];
+  // Chỉ đúng khi ảnh vẫn đang mang preset đã xoá, chưa vừa đổi sang cái khác.
+  const orphaned = !!presetMissing && current.presetId === look.presetId;
+  const panelHeight = Math.min(250, Math.round(windowHeight * 0.3));
+
+  const frame = { uri: shot.uri, width: imgBox.width, height: imgBox.height };
+  const graded = (
+    <GradedImage {...frame} preset={preset} amount={current.amount} adjustments={adjustments} />
+  );
 
   return (
     <View style={s.wrap}>
@@ -71,30 +154,64 @@ export function PhotoScreen({
           <Text style={s.back}>‹</Text>
         </Pressable>
         <View style={s.headerMain}>
-          <Text style={s.filename}>{shot.filename}</Text>
-          <Text style={s.exif}>
-            {shot.focal} · {shot.aperture} · {shot.shutter} · ISO {shot.iso}
+          <Text style={s.filename} numberOfLines={1}>
+            {shot.filename}
+            {position && position.index > 0 ? (
+              <Text style={s.position}>{`  ${position.index}/${position.total}`}</Text>
+            ) : null}
           </Text>
+          {exif ? <Text style={s.exif} numberOfLines={1}>{exif}</Text> : null}
         </View>
+        {onExport ? (
+          <Pressable onPress={onExport} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Xuất ảnh này">
+            <Text style={s.icon}>⤓</Text>
+          </Pressable>
+        ) : null}
         <Pressable onPress={onClientMode} style={s.iconBtn} accessibilityLabel="Chế độ khách xem">
           <Text style={s.icon}>⛶</Text>
         </Pressable>
       </View>
 
       <View style={s.imgBox} onLayout={onImgLayout}>
-        {imgBox.width > 0 ? (
-          <GradedImage
-            uri={shot.uri}
-            preset={preset}
-            amount={amount}
+        {imgBox.width === 0 ? null : tab === 'compare' ? (
+          <CompareView
+            // Đổi ảnh thì vạch về giữa: vạch để lệch hẳn một bên của ảnh trước trông
+            // như ảnh này chưa hề được chỉnh.
+            key={shot.id}
+            mode={compareMode}
             width={imgBox.width}
             height={imgBox.height}
+            before={<GradedImage {...frame} showApproximationBadge={false} />}
+            after={graded}
           />
+        ) : (
+          graded
+        )}
+
+        {tab !== 'compare' && onPrevious ? (
+          <Pressable
+            onPress={onPrevious}
+            style={[s.step, { left: 0 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Ảnh trước"
+          >
+            <Text style={s.stepText}>‹</Text>
+          </Pressable>
+        ) : null}
+        {tab !== 'compare' && onNext ? (
+          <Pressable
+            onPress={onNext}
+            style={[s.step, { right: 0 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Ảnh kế"
+          >
+            <Text style={s.stepText}>›</Text>
+          </Pressable>
         ) : null}
 
         {/* Nhãn trạng thái nằm ĐÈ lên ảnh thay vì chiếm một hàng riêng: mỗi hàng
             chrome là một phần chiều cao lấy đi của ảnh. */}
-        <View style={s.badges}>
+        <View style={s.badges} pointerEvents="none">
         {/* Trạng thái lưu trữ hiện ngay trên ảnh. "RAW trên thẻ" là trạng thái
             BÌNH THƯỜNG với phần lớn ảnh — nói rõ để người dùng không tưởng là
             đồng bộ hỏng. Xem docs/adr/0001-capture-strategy.md. */}
@@ -103,41 +220,143 @@ export function PhotoScreen({
             tone={shot.originalUploaded ? 'success' : 'warning'}
             dot
           />
-          <Pill label={shot.time} />
+          {shot.time ? <Pill label={shot.time} /> : null}
         </View>
       </View>
 
       <View style={s.controls}>
-        <Text style={s.sectionLabel}>PRESET MÀU</Text>
-        {/* Bọc trong View có overflow hidden: ScrollView ngang mà không bị kẹp
-            sẽ kéo giãn chiều rộng của cha, và mọi thứ căn theo mép phải (nút
-            chế độ khách, nút cull) bị đẩy ra ngoài khung. */}
-        <View style={s.stripClip}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
-          {presets.map(p => {
-            const active = p.id === preset?.id;
+        {error ? (
+          <View style={s.errorRow}>
+            <View style={s.grow}>
+              <Notice tone="danger">{error}</Notice>
+            </View>
+            {onDismissError ? <IconButton icon="✕" label="Đóng thông báo lỗi" onPress={onDismissError} /> : null}
+          </View>
+        ) : null}
+
+        <View style={s.tabs}>
+          {TABS.map(x => {
+            const open = x.value === tab;
             return (
-              <Pressable key={p.id} onPress={() => onPresetChange(p.id)} style={s.chipWrap}>
-                <View style={[s.chipImg, active && s.chipImgActive]}>
-                  <GradedImage
-                    uri={shot.uri}
-                    preset={p}
-                    amount={1}
-                    width={62}
-                    height={62}
-                    showApproximationBadge={false}
-                  />
-                </View>
-                <Text style={[s.chipLabel, active && s.chipLabelActive]} numberOfLines={1}>
-                  {p.name}
-                </Text>
+              <Pressable
+                key={x.value}
+                onPress={() => setTab(open ? null : x.value)}
+                role="button"
+                aria-expanded={open}
+                aria-label={x.label}
+                style={[s.tab, open && s.tabOn]}
+              >
+                <Text style={[s.tabText, open && s.tabTextOn]}>{x.label}</Text>
               </Pressable>
             );
           })}
-        </ScrollView>
+          <View style={s.grow} />
+          <IconButton icon="↶" label="Hoàn tác" onPress={() => editor.undo()} disabled={!canUndo(edit)} />
+          <IconButton icon="↷" label="Làm lại" onPress={() => editor.redo()} disabled={!canRedo(edit)} />
         </View>
 
-        <Slider label="Cường độ" value={amount} onChange={setAmount} />
+        {tab === 'preset' ? (
+          <>
+            {orphaned ? (
+              <Notice>
+                Preset của ảnh này đã bị xoá nên đang hiện màu gốc. Hãy chọn preset khác hoặc Gốc trước
+                khi xuất.
+              </Notice>
+            ) : null}
+            {/* Bọc trong View có overflow hidden: ScrollView ngang mà không bị kẹp
+                sẽ kéo giãn chiều rộng của cha, và mọi thứ căn theo mép phải (nút
+                chế độ khách, nút cull) bị đẩy ra ngoài khung. */}
+            <View style={s.stripClip}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
+                {presets.map(p => {
+                  // So với id đã lưu, không với preset đang vẽ: trong lúc danh sách chưa
+                  // về, đừng tô sáng "Gốc" như thể người dùng đã chọn nó.
+                  const active = p.id === current.presetId;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      onPress={() => editor.apply({ presetId: p.id })}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Preset ${p.name}`}
+                      style={s.chipWrap}
+                    >
+                      <View style={[s.chipImg, active && s.chipImgActive]}>
+                        <GradedImage
+                          uri={shot.uri}
+                          preset={p}
+                          amount={1}
+                          adjustments={adjustments}
+                          width={62}
+                          height={62}
+                          showApproximationBadge={false}
+                        />
+                      </View>
+                      <Text style={[s.chipLabel, active && s.chipLabelActive]} numberOfLines={1}>
+                        {p.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            <View style={s.presetFoot}>
+              {hasPreset ? (
+                <View style={s.grow}>
+                  <Slider
+                    label="Cường độ"
+                    value={current.amount}
+                    onChange={v => editor.change({ amount: v }, 'amount')}
+                    onCommit={v => {
+                      editor.change({ amount: v }, 'amount');
+                      editor.commit();
+                    }}
+                  />
+                </View>
+              ) : (
+                <View style={s.grow} />
+              )}
+              {onManagePresets ? (
+                <Pressable onPress={onManagePresets} style={s.manage} accessibilityRole="button">
+                  <Text style={s.link}>Nhập / quản lý</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </>
+        ) : null}
+
+        {tab === 'adjust' ? (
+          <View style={[s.adjust, { height: panelHeight }]}>
+            <AdjustPanel
+              value={adjustments}
+              hasPreset={hasPreset}
+              onChange={(next, gesture) => editor.change(next, gesture)}
+              onCommit={() => editor.commit()}
+              onCopy={
+                onCopyLook
+                  ? () => onCopyLook(copyLook({ presetId: orphaned ? '' : current.presetId, overrides: adjustments }))
+                  : undefined
+              }
+              onPaste={
+                copied
+                  ? () => editor.apply({ ...copied.adjustments, presetId: copied.presetId })
+                  : undefined
+              }
+            />
+          </View>
+        ) : null}
+
+        {tab === 'compare' ? (
+          <ChipGroup
+            label="Cách so sánh"
+            value={compareMode}
+            onChange={setCompareMode}
+            options={[
+              { value: 'split', label: 'Vạch kéo' },
+              { value: 'hold', label: 'Giữ để xem gốc' },
+            ]}
+          />
+        ) : null}
 
         <View style={s.cullRow}>
           <View style={s.stars}>
@@ -145,9 +364,7 @@ export function PhotoScreen({
               <Pressable
                 key={n}
                 onPress={() => {
-                  const next = rating === n ? 0 : n;
-                  setRating(next);
-                  onEdit?.({ rating: next });
+                  onCull?.({ type: 'rate', rating: rating === n ? 0 : n });
                 }}
                 style={s.star}
                 accessibilityLabel={`${n} sao`}
@@ -158,24 +375,28 @@ export function PhotoScreen({
           </View>
 
           <View style={s.cullBtns}>
+            {onAutoAdvanceChange ? (
+              <IconButton
+                icon="⇥"
+                label={autoAdvance ? 'Đang tự sang ảnh kế, chạm để tắt' : 'Tự sang ảnh kế sau khi chấm'}
+                active={!!autoAdvance}
+                onPress={() => onAutoAdvanceChange(!autoAdvance)}
+              />
+            ) : null}
             <Pressable
               onPress={() => {
-                const next = !flagged;
-                setFlagged(next);
-                if (next) setRejected(false);
-                onEdit?.({ flagged: next, rejected: next ? false : rejected });
+                onCull?.({ type: 'flag', value: !flagged });
               }}
+              accessibilityLabel="Gắn cờ"
               style={[s.cullBtn, flagged && { borderColor: colors.flagged, backgroundColor: colors.flagged + '1a' }]}
             >
               <Text style={[s.cullIcon, flagged && { color: colors.flagged }]}>⚑</Text>
             </Pressable>
             <Pressable
               onPress={() => {
-                const next = !rejected;
-                setRejected(next);
-                if (next) setFlagged(false);
-                onEdit?.({ rejected: next, flagged: next ? false : flagged });
+                onCull?.({ type: 'reject', value: !rejected });
               }}
+              accessibilityLabel="Loại"
               style={[s.cullBtn, rejected && { borderColor: colors.rejected, backgroundColor: colors.rejected + '1a' }]}
             >
               <Text style={[s.cullIcon, rejected && { color: colors.rejected }]}>✕</Text>
@@ -197,7 +418,27 @@ const s = StyleSheet.create({
   filename: { ...typography.heading, fontSize: 15 },
   exif: { ...typography.mono, marginTop: 2 },
 
-  imgBox: { flex: 1, backgroundColor: colors.canvas },
+  position: { ...typography.mono, color: colors.textMuted },
+
+  imgBox: { flex: 1, backgroundColor: colors.canvas, overflow: 'hidden' },
+  step: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -32,
+    width: HIT_SIZE,
+    height: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // Viền tối quanh chữ: mũi tên trắng biến mất trên váy cưới nếu không có nó.
+  stepText: {
+    fontSize: 34,
+    lineHeight: 38,
+    color: colors.text,
+    textShadowColor: 'rgba(0,0,0,0.9)',
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 6,
+  },
   badges: {
     position: 'absolute',
     left: spacing.lg,
@@ -211,10 +452,22 @@ const s = StyleSheet.create({
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    gap: spacing.md,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.sm,
+    gap: spacing.sm,
   },
-  sectionLabel: { ...typography.label, letterSpacing: 0.6 },
+  grow: { flex: 1 },
+  errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  tabs: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  tab: { minHeight: HIT_SIZE, paddingHorizontal: spacing.md, justifyContent: 'center', borderRadius: radius.md },
+  tabOn: { backgroundColor: colors.surfaceRaised },
+  tabText: { ...typography.label },
+  tabTextOn: { color: colors.text },
+  presetFoot: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+  manage: { minHeight: HIT_SIZE, justifyContent: 'center' },
+  // Bảng tự có lề; kéo ra sát mép để thanh trượt dài nhất có thể.
+  adjust: { marginHorizontal: -spacing.lg },
+  link: { ...typography.caption, color: colors.accent },
 
   stripClip: { overflow: 'hidden' },
   strip: { gap: spacing.md, paddingRight: spacing.lg },
@@ -233,7 +486,6 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: spacing.sm,
   },
   stars: { flexDirection: 'row' },
   star: { width: 38, height: HIT_SIZE, alignItems: 'center', justifyContent: 'center' },

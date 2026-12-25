@@ -1,0 +1,419 @@
+package gallery
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// PGRepo là bản Postgres của Repo.
+type PGRepo struct{ pool *pgxpool.Pool }
+
+func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool} }
+
+const shareCols = `s.id, s.session_id, s.owner_id, s.title, s.token_hash, s.password_hash,
+	s.min_rating, s.flagged_only, s.show_filenames, s.graded, s.watermark,
+	s.expires_at, s.created_at, s.revoked_at`
+
+func shareDest(s *Share) []any {
+	return []any{&s.ID, &s.SessionID, &s.OwnerID, &s.Title, &s.TokenHash, &s.PasswordHash,
+		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.Graded, &s.Watermark, &s.ExpiresAt, &s.CreatedAt, &s.RevokedAt}
+}
+
+func (s *Share) utc() {
+	s.ExpiresAt, s.CreatedAt = s.ExpiresAt.UTC(), s.CreatedAt.UTC()
+	if s.RevokedAt != nil {
+		t := s.RevokedAt.UTC()
+		s.RevokedAt = &t
+	}
+}
+
+// visibleFrom là định nghĩa DUY NHẤT của "ảnh khách được thấy" cho một link `s`.
+// Mọi truy vấn công khai đi qua nó, để không có đường nào quên một điều kiện.
+//
+// Không bao giờ chọn storage_key ra khỏi cơ sở dữ liệu ở package này.
+const visibleFrom = `
+	FROM images i
+	LEFT JOIN image_edits e ON e.image_id = i.id
+	CROSS JOIN LATERAL (
+		SELECT bool_or(tier = 'thumb') AS thumb, bool_or(tier = 'preview') AS preview,
+		       (array_agg(width  ORDER BY tier = 'preview' DESC) FILTER (WHERE width > 0 AND height > 0))[1] AS w,
+		       (array_agg(height ORDER BY tier = 'preview' DESC) FILTER (WHERE width > 0 AND height > 0))[1] AS h
+		FROM image_assets
+		WHERE image_id = i.id AND tier IN ('thumb', 'preview')
+		  AND provider IN ('managed', 'google_drive')
+	) a
+	WHERE i.session_id = s.session_id
+	  AND i.deleted_at IS NULL
+	  AND NOT COALESCE(e.rejected, false)
+	  AND COALESCE(e.rating, 0) >= s.min_rating
+	  AND (NOT s.flagged_only OR COALESCE(e.flagged, false))
+	  AND (a.thumb OR a.preview)`
+
+func (r *PGRepo) CreateShare(ctx context.Context, s Share, maxActive int) error {
+	if !validID(s.OwnerID) || !validID(s.SessionID) {
+		return ErrNotFound
+	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Khoá buổi chụp để đếm-rồi-chèn không bị hai request song song vượt trần.
+		var one int
+		err := tx.QueryRow(ctx, `
+			SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
+			s.SessionID, s.OwnerID).Scan(&one)
+		if err != nil {
+			return pgErr(err, "khoá buổi chụp")
+		}
+		var n int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM gallery_shares
+			WHERE session_id = $1 AND revoked_at IS NULL AND expires_at > $2`,
+			s.SessionID, s.CreatedAt).Scan(&n); err != nil {
+			return fmt.Errorf("đếm link: %w", err)
+		}
+		if n >= maxActive {
+			return ErrLimit
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO gallery_shares (id, session_id, owner_id, title, token_hash, password_hash,
+			                            min_rating, flagged_only, show_filenames, graded, watermark, expires_at, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			s.ID, s.SessionID, s.OwnerID, s.Title, s.TokenHash, s.PasswordHash,
+			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.ExpiresAt, s.CreatedAt); err != nil {
+			return fmt.Errorf("tạo link: %w", err)
+		}
+		// Dọn rác tiện thể: tạo link là việc hiếm, và hai bảng này không có lịch dọn
+		// riêng nên nếu không dọn ở đâu đó thì chúng chỉ phình ra.
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM gallery_viewer_sessions WHERE expires_at <= $1`, s.CreatedAt); err != nil {
+			return fmt.Errorf("dọn phiên xem: %w", err)
+		}
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM gallery_hits WHERE window_start <= $1`, s.CreatedAt.Add(-24*time.Hour)); err != nil {
+			return fmt.Errorf("dọn bộ đếm: %w", err)
+		}
+		return nil
+	})
+}
+
+func (r *PGRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string) ([]ShareSummary, error) {
+	if !validID(ownerID) || !validID(sessionID) {
+		return nil, ErrNotFound
+	}
+	var one int
+	if err := r.pool.QueryRow(ctx,
+		`SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2`, sessionID, ownerID).Scan(&one); err != nil {
+		return nil, pgErr(err, "đọc buổi chụp")
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT `+shareCols+`,
+		       (SELECT count(*) `+visibleFrom+`),
+		       (SELECT count(DISTINCT f.image_id) FROM gallery_favourites f
+		        JOIN images fi ON fi.id = f.image_id AND fi.deleted_at IS NULL WHERE f.share_id = s.id),
+		       (SELECT count(*) FROM gallery_comments c
+		        JOIN images ci ON ci.id = c.image_id AND ci.deleted_at IS NULL WHERE c.share_id = s.id)
+		FROM gallery_shares s
+		WHERE s.session_id = $1 AND s.owner_id = $2
+		ORDER BY s.created_at DESC, s.id DESC`, sessionID, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("liệt kê link: %w", err)
+	}
+	return collect(rows, "liệt kê link", func(v *ShareSummary) error {
+		err := rows.Scan(append(shareDest(&v.Share), &v.Photos, &v.Favourites, &v.Comments)...)
+		v.utc()
+		return err
+	})
+}
+
+func (r *PGRepo) RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error {
+	if !validID(ownerID) || !validID(shareID) {
+		return ErrNotFound
+	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE gallery_shares SET revoked_at = COALESCE(revoked_at, $3)
+			WHERE id = $1 AND owner_id = $2`, shareID, ownerID, at)
+		if err != nil {
+			return fmt.Errorf("thu hồi link: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM gallery_viewer_sessions WHERE share_id = $1`, shareID); err != nil {
+			return fmt.Errorf("xoá phiên xem: %w", err)
+		}
+		return nil
+	})
+}
+
+func (r *PGRepo) Feedback(ctx context.Context, ownerID, shareID string) (Feedback, error) {
+	if !validID(ownerID) || !validID(shareID) {
+		return Feedback{}, ErrNotFound
+	}
+	var one int
+	if err := r.pool.QueryRow(ctx,
+		`SELECT 1 FROM gallery_shares WHERE id = $1 AND owner_id = $2`, shareID, ownerID).Scan(&one); err != nil {
+		return Feedback{}, pgErr(err, "đọc link")
+	}
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT f.image_id, count(*) FROM gallery_favourites f
+		JOIN images i ON i.id = f.image_id AND i.deleted_at IS NULL
+		WHERE f.share_id = $1
+		GROUP BY f.image_id ORDER BY count(*) DESC, f.image_id`, shareID)
+	if err != nil {
+		return Feedback{}, fmt.Errorf("đọc lượt yêu thích: %w", err)
+	}
+	var fb Feedback
+	if fb.Favourites, err = collect(rows, "đọc lượt yêu thích", func(v *FavouriteCount) error {
+		return rows.Scan(&v.ImageID, &v.Count)
+	}); err != nil {
+		return Feedback{}, err
+	}
+	fb.Comments, err = r.comments(ctx, `
+		SELECT c.id, c.image_id, c.author, c.body, c.created_at FROM gallery_comments c
+		JOIN images i ON i.id = c.image_id AND i.deleted_at IS NULL
+		WHERE c.share_id = $1 ORDER BY c.created_at, c.id`, shareID)
+	return fb, err
+}
+
+func (r *PGRepo) ActiveShare(ctx context.Context, tokenHash []byte, now time.Time) (Share, error) {
+	var s Share
+	err := r.pool.QueryRow(ctx, `
+		SELECT `+shareCols+` FROM gallery_shares s
+		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`,
+		tokenHash, now).Scan(shareDest(&s)...)
+	if err != nil {
+		return Share{}, pgErr(err, "tra link")
+	}
+	s.utc()
+	return s, nil
+}
+
+const photoCols = `i.id, i.filename, i.captured_at, COALESCE(a.w, 0), COALESCE(a.h, 0),
+	COALESCE(a.thumb, false), COALESCE(a.preview, false)`
+
+func photoDest(p *Photo) []any {
+	return []any{&p.ID, &p.Filename, &p.CapturedAt, &p.Width, &p.Height, &p.HasThumb, &p.HasPreview}
+}
+
+const isFavourite = `EXISTS (SELECT 1 FROM gallery_favourites f
+	WHERE f.share_id = s.id AND f.image_id = i.id AND f.viewer = $2)`
+
+func (r *PGRepo) Photos(ctx context.Context, s Share, viewer []byte, q PhotoQuery) ([]Photo, error) {
+	var afterAt *time.Time
+	var afterID *string
+	if q.After != nil {
+		afterAt, afterID = &q.After.CapturedAt, &q.After.ID
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT p.* FROM gallery_shares s CROSS JOIN LATERAL (
+			SELECT `+photoCols+`, `+isFavourite+` AS fav,
+			       (SELECT count(*) FROM gallery_comments c WHERE c.share_id = s.id AND c.image_id = i.id)
+			`+visibleFrom+`
+			  AND ($3::timestamptz IS NULL OR (i.captured_at, i.id) > ($3::timestamptz, $4::uuid))
+			  AND (NOT $5::boolean OR `+isFavourite+`)
+			ORDER BY i.captured_at, i.id
+			LIMIT $6
+		) p
+		WHERE s.id = $1
+		ORDER BY 3, 1`,
+		s.ID, viewer, afterAt, afterID, q.FavouritesOnly, q.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("liệt kê ảnh: %w", err)
+	}
+	return collect(rows, "liệt kê ảnh", func(p *Photo) error {
+		err := rows.Scan(append(photoDest(p), &p.Favourite, &p.Comments)...)
+		p.CapturedAt = p.CapturedAt.UTC()
+		return err
+	})
+}
+
+func (r *PGRepo) CountPhotos(ctx context.Context, s Share, viewer []byte) (total, favs int, err error) {
+	err = r.pool.QueryRow(ctx, `
+		SELECT p.* FROM gallery_shares s CROSS JOIN LATERAL (
+			SELECT count(*), count(*) FILTER (WHERE `+isFavourite+`) `+visibleFrom+`
+		) p WHERE s.id = $1`, s.ID, viewer).Scan(&total, &favs)
+	if err != nil {
+		return 0, 0, pgErr(err, "đếm ảnh")
+	}
+	return total, favs, nil
+}
+
+func (r *PGRepo) Photo(ctx context.Context, s Share, imageID string) (Photo, error) {
+	if !validID(imageID) {
+		return Photo{}, ErrNotFound
+	}
+	var p Photo
+	err := r.pool.QueryRow(ctx, `
+		SELECT p.* FROM gallery_shares s CROSS JOIN LATERAL (
+			SELECT `+photoCols+visibleFrom+` AND i.id = $2
+		) p WHERE s.id = $1`, s.ID, imageID).Scan(photoDest(&p)...)
+	if err != nil {
+		return Photo{}, pgErr(err, "đọc ảnh")
+	}
+	p.CapturedAt = p.CapturedAt.UTC()
+	return p, nil
+}
+
+// lockShare tuần tự hoá đếm-rồi-chèn trong một link.
+func lockShare(ctx context.Context, tx pgx.Tx, shareID string) error {
+	var one int
+	return pgErr(tx.QueryRow(ctx,
+		`SELECT 1 FROM gallery_shares WHERE id = $1 FOR NO KEY UPDATE`, shareID).Scan(&one), "khoá link")
+}
+
+func (r *PGRepo) SetFavourite(ctx context.Context, shareID, imageID string, viewer []byte, on bool, at time.Time, max int) error {
+	if !on {
+		if _, err := r.pool.Exec(ctx, `
+			DELETE FROM gallery_favourites WHERE share_id = $1 AND image_id = $2 AND viewer = $3`,
+			shareID, imageID, viewer); err != nil {
+			return fmt.Errorf("bỏ yêu thích: %w", err)
+		}
+		return nil
+	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockShare(ctx, tx, shareID); err != nil {
+			return err
+		}
+		var n int
+		var exists bool
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*), COALESCE(bool_or(image_id = $2 AND viewer = $3), false)
+			FROM gallery_favourites WHERE share_id = $1`, shareID, imageID, viewer).Scan(&n, &exists); err != nil {
+			return fmt.Errorf("đếm yêu thích: %w", err)
+		}
+		if exists {
+			return nil
+		}
+		if n >= max {
+			return ErrLimit
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO gallery_favourites (share_id, image_id, viewer, created_at)
+			VALUES ($1, $2, $3, $4)`, shareID, imageID, viewer, at); err != nil {
+			return fmt.Errorf("lưu yêu thích: %w", err)
+		}
+		return nil
+	})
+}
+
+func (r *PGRepo) AddComment(ctx context.Context, shareID string, c Comment, max int) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockShare(ctx, tx, shareID); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(ctx,
+			`SELECT count(*) FROM gallery_comments WHERE share_id = $1`, shareID).Scan(&n); err != nil {
+			return fmt.Errorf("đếm nhận xét: %w", err)
+		}
+		if n >= max {
+			return ErrLimit
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO gallery_comments (id, share_id, image_id, author, body, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			c.ID, shareID, c.ImageID, c.Author, c.Text, c.CreatedAt); err != nil {
+			return fmt.Errorf("lưu nhận xét: %w", err)
+		}
+		return nil
+	})
+}
+
+func (r *PGRepo) Comments(ctx context.Context, shareID, imageID string) ([]Comment, error) {
+	return r.comments(ctx, `
+		SELECT id, image_id, author, body, created_at FROM gallery_comments
+		WHERE share_id = $1 AND image_id = $2 ORDER BY created_at, id`, shareID, imageID)
+}
+
+func (r *PGRepo) comments(ctx context.Context, sql string, args ...any) ([]Comment, error) {
+	rows, err := r.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, fmt.Errorf("đọc nhận xét: %w", err)
+	}
+	return collect(rows, "đọc nhận xét", func(c *Comment) error {
+		err := rows.Scan(&c.ID, &c.ImageID, &c.Author, &c.Text, &c.CreatedAt)
+		c.CreatedAt = c.CreatedAt.UTC()
+		return err
+	})
+}
+
+func (r *PGRepo) CreateViewerSession(ctx context.Context, shareID string, tokenHash []byte, exp time.Time) error {
+	if _, err := r.pool.Exec(ctx, `
+		INSERT INTO gallery_viewer_sessions (token_hash, share_id, expires_at)
+		VALUES ($1, $2, $3)`, tokenHash, shareID, exp); err != nil {
+		return fmt.Errorf("tạo phiên xem: %w", err)
+	}
+	return nil
+}
+
+func (r *PGRepo) ViewerSessionValid(ctx context.Context, shareID string, tokenHash []byte, now time.Time) (bool, error) {
+	var ok bool
+	if err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM gallery_viewer_sessions
+		               WHERE token_hash = $1 AND share_id = $2 AND expires_at > $3)`,
+		tokenHash, shareID, now).Scan(&ok); err != nil {
+		return false, fmt.Errorf("đọc phiên xem: %w", err)
+	}
+	return ok, nil
+}
+
+func (r *PGRepo) Hit(ctx context.Context, shareID, key string, now time.Time, window time.Duration) (int, time.Time, error) {
+	var n int
+	var start time.Time
+	// Một câu lệnh duy nhất: khoá dòng của ON CONFLICT chính là thứ khiến các lần
+	// thử song song phải xếp hàng.
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO gallery_hits AS h (share_id, key, window_start, count)
+		VALUES ($1, $2, $3, 1)
+		ON CONFLICT (share_id, key) DO UPDATE SET
+			count        = CASE WHEN h.window_start <= $4 THEN 1 ELSE h.count + 1 END,
+			window_start = CASE WHEN h.window_start <= $4 THEN $3 ELSE h.window_start END
+		RETURNING count, window_start`,
+		shareID, key, now, now.Add(-window)).Scan(&n, &start)
+	if err != nil {
+		return 0, time.Time{}, fmt.Errorf("tăng bộ đếm: %w", err)
+	}
+	return n, start.UTC().Add(window), nil
+}
+
+func (r *PGRepo) ResetHits(ctx context.Context, shareID, key string) error {
+	if _, err := r.pool.Exec(ctx,
+		`DELETE FROM gallery_hits WHERE share_id = $1 AND key = $2`, shareID, key); err != nil {
+		return fmt.Errorf("xoá bộ đếm: %w", err)
+	}
+	return nil
+}
+
+func collect[T any](rows pgx.Rows, op string, scan func(*T) error) ([]T, error) {
+	defer rows.Close()
+	out := []T{} // [] chứ không null khi ra JSON
+	for rows.Next() {
+		var v T
+		if err := scan(&v); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return out, nil
+}
+
+func pgErr(err error, op string) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrNotFound
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+var _ Repo = (*PGRepo)(nil)

@@ -18,6 +18,13 @@ export interface User {
   readonly name?: string;
 }
 
+/** Phương thức mà máy chủ đã bật (GET /v1/auth/providers). */
+export interface AuthProviders {
+  readonly password: boolean;
+  readonly apple: boolean;
+  readonly google: boolean;
+}
+
 export interface AuthResult {
   readonly token: string;
   readonly user: User;
@@ -53,6 +60,23 @@ export interface OIDCSignInRequest {
    * có API nào lấy lại được. Đây là lỗi rất hay gặp khi tích hợp Sign in with Apple.
    */
   readonly name?: string;
+}
+
+/**
+ * Chỗ cắm cho SDK đăng nhập native (AuthenticationServices, Google Sign-In).
+ *
+ * Bản dựng hiện tại KHÔNG kèm SDK nào. Giao diện dựa vào việc thiếu adapter này
+ * để khoá nút và nói rõ lý do, thay vì cho bấm rồi hỏng.
+ */
+export interface OidcAdapter {
+  isAvailable(provider: 'apple' | 'google'): boolean;
+  /**
+   * Mở hộp thoại của nhà cung cấp. Trả `null` khi người dùng tự đóng — đó không
+   * phải lỗi và không được hiện thông báo đỏ.
+   *
+   * Adapter chịu trách nhiệm sinh nonce mới và trả về bản GỐC (xem trên).
+   */
+  signIn(provider: 'apple' | 'google'): Promise<OIDCSignInRequest | null>;
 }
 
 /** Mã lỗi ổn định từ server. Xử lý theo mã, đừng parse chuỗi thông báo. */
@@ -161,6 +185,30 @@ export interface Entitlement {
   readonly storageBytes: number;
   /** ISO 8601. */
   readonly expiresAt: string;
+}
+
+export interface PurchaseOffer extends StorageProduct {
+  /** Giá ĐÃ định dạng theo cửa hàng, ví dụ "49.000 ₫". App không tự tính giá. */
+  readonly priceLabel: string;
+}
+
+export interface PurchaseReceipt extends RedeemPurchaseRequest {
+  /**
+   * Báo cửa hàng là đã giao hàng. CHỈ gọi sau khi server chấp nhận hoá đơn.
+   *
+   * Gọi sớm hơn thì khi server hỏng, cửa hàng coi như xong và không bao giờ giao
+   * lại giao dịch: người dùng mất tiền mà không có dung lượng.
+   */
+  finish(): Promise<void>;
+}
+
+/** Chỗ cắm cho StoreKit / Play Billing. Bản dựng hiện tại không kèm sẵn. */
+export interface PurchaseAdapter {
+  offers(): Promise<PurchaseOffer[]>;
+  /** `null` khi người dùng tự huỷ. */
+  purchase(productId: string): Promise<PurchaseReceipt | null>;
+  /** Giao dịch đã trả tiền nhưng chưa `finish`, ví dụ app bị tắt giữa chừng. */
+  unfinished(): Promise<PurchaseReceipt[]>;
 }
 
 /**

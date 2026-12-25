@@ -8,6 +8,7 @@ import {
   MipmapMode,
   type SkImage,
 } from '@shopify/react-native-skia';
+import { gradeUniforms } from './gradeShader';
 import { getLutEffect, HALD_DIM } from './haldLut';
 
 export interface LutImageProps {
@@ -43,7 +44,7 @@ export function LutImage({ image, lut, amount = 1, width, height }: LutImageProp
 
   const effect = useMemo(() => getLutEffect(), []);
   const uniforms = useMemo(
-    () => ({ amount: Math.min(1, Math.max(0, amount)) }),
+    () => gradeUniforms(null, amount, true),
     [amount],
   );
 

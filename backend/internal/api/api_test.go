@@ -119,7 +119,7 @@ func TestHealthz(t *testing.T) {
 // TestFullSyncFlow đi hết vòng đời một buổi chụp qua HTTP: tạo session, đẩy
 // metadata, kéo delta, chỉnh sửa, xác nhận asset, đồng bộ lại.
 func TestFullSyncFlow(t *testing.T) {
-	c := newAuthed(t)
+	c, fake := newManaged(t, 1<<30)
 	sid := mkSession(t, c)
 
 	images := []protocol.ImageInput{
@@ -161,13 +161,7 @@ func TestFullSyncFlow(t *testing.T) {
 		t.Fatalf("putEdit: %d %s", rec.Code, rec.Body.String())
 	}
 
-	rec = c.do(t, "POST", "/v1/images/"+imgID+"/assets/confirm",
-		protocol.ConfirmAssetRequest{
-			Tier: protocol.TierOriginal, StorageKey: "s3://b/o.nef", ByteSize: 55 << 20,
-		})
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("confirmAsset: %d %s", rec.Code, rec.Body.String())
-	}
+	uploadAsset(t, c, fake, imgID, protocol.TierOriginal, 55<<20)
 
 	// Đồng bộ tiếp: chỉ nhận thay đổi mới, không kéo lại từ đầu.
 	rec = c.do(t, "GET", fmt.Sprintf("/v1/sessions/%s/changes?since=%d", sid, ch.Revision), nil)
@@ -266,6 +260,16 @@ func TestValidation(t *testing.T) {
 			protocol.ConfirmAssetRequest{Tier: "linh-tinh", StorageKey: "k"}, 400},
 		{"storageKey rỗng", "POST", "/v1/images/" + imgID + "/assets/confirm",
 			protocol.ConfirmAssetRequest{Tier: protocol.TierThumb}, 400},
+		{"byteSize không dương", "POST", "/v1/images/" + imgID + "/assets/upload-url",
+			protocol.UploadURLRequest{Tier: protocol.TierThumb}, 400},
+		{"đang chọn device", "POST", "/v1/images/" + imgID + "/assets/upload-url",
+			protocol.UploadURLRequest{Tier: protocol.TierThumb, ByteSize: 1}, 400},
+		{"confirm khi chưa có nơi lưu trữ", "POST", "/v1/images/" + imgID + "/assets/confirm",
+			protocol.ConfirmAssetRequest{Tier: protocol.TierThumb, StorageKey: "k"}, 501},
+		{"tier chưa tải lên", "GET", "/v1/images/" + imgID + "/assets/thumb/download-url", nil, 404},
+		{"con trỏ danh sách hỏng", "GET", "/v1/sessions?before=!!!", nil, 400},
+		{"con trỏ danh sách thiếu id", "GET", "/v1/sessions?before=YWJj", nil, 400},
+		{"limit không phải số", "GET", "/v1/sessions?limit=x", nil, 400},
 		{"session thiếu name", "POST", "/v1/sessions", map[string]any{}, 400},
 	}
 	for _, tc := range cases {
@@ -332,7 +336,13 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"GET", "/v1/sessions/bat-ky/changes?since=0", nil},
 		{"PUT", "/v1/images/bat-ky/edit", protocol.PutEditRequest{}},
 		{"POST", "/v1/images/bat-ky/assets/confirm", protocol.ConfirmAssetRequest{Tier: protocol.TierThumb, StorageKey: "k"}},
+		{"POST", "/v1/images/bat-ky/assets/upload-url", protocol.UploadURLRequest{Tier: protocol.TierThumb, ByteSize: 1}},
+		{"GET", "/v1/images/bat-ky/assets/thumb/download-url", nil},
+		{"GET", "/v1/sessions", nil},
+		{"POST", "/v1/auth/link", map[string]any{"provider": "google", "idToken": "x", "nonce": "n"}},
 		{"DELETE", "/v1/images/bat-ky", nil},
+		{"PATCH", "/v1/sessions/bat-ky", map[string]any{"name": "x"}},
+		{"DELETE", "/v1/sessions/bat-ky", nil},
 		{"GET", "/v1/me", nil},
 		{"POST", "/v1/auth/signout-everywhere", nil},
 		{"GET", "/v1/storage/options", nil},
@@ -387,7 +397,12 @@ func TestCannotAccessOtherUsersData(t *testing.T) {
 		{"sửa ảnh người khác", "PUT", "/v1/images/" + imgID + "/edit", protocol.PutEditRequest{Rating: 1}},
 		{"gắn asset vào ảnh người khác", "POST", "/v1/images/" + imgID + "/assets/confirm",
 			protocol.ConfirmAssetRequest{Tier: protocol.TierThumb, StorageKey: "k"}},
+		{"xin URL tải lên cho ảnh người khác", "POST", "/v1/images/" + imgID + "/assets/upload-url",
+			protocol.UploadURLRequest{Tier: protocol.TierThumb, ByteSize: 1}},
+		{"xin URL tải ảnh người khác", "GET", "/v1/images/" + imgID + "/assets/original/download-url", nil},
 		{"xoá ảnh người khác", "DELETE", "/v1/images/" + imgID, nil},
+		{"đổi tên buổi chụp người khác", "PATCH", "/v1/sessions/" + sid, map[string]any{"name": "x"}},
+		{"xoá buổi chụp người khác", "DELETE", "/v1/sessions/" + sid, nil},
 	}
 
 	for _, a := range attempts {

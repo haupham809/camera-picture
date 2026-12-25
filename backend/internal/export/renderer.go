@@ -1,0 +1,76 @@
+package export
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/hauph/camera/backend/internal/imaging/adjust"
+)
+
+// ErrPresetGone: preset của ảnh đã bị xoá. Nằm trong một lỗi Permanent.
+var ErrPresetGone = errors.New("preset không còn")
+
+// Renderer đọc file nguồn, áp chỉnh sửa và trả JPEG. Tách khỏi Worker để album cho
+// khách hiện đúng những màu mà bản xuất sẽ có — cùng một đường tính, không phải hai.
+type Renderer struct {
+	Objects Objects
+	// LUTs là nil thì ảnh có preset sẽ HỎNG chứ không lặng lẽ bỏ LUT.
+	LUTs   LUTs
+	Limits Limits
+}
+
+// Render dựng ảnh từ file tại key với các chỉnh sửa trong p.
+func (r Renderer) Render(ctx context.Context, userID, key string, p Payload) (Rendered, error) {
+	opt := RenderOptions{
+		Adjust:    adjust.FromOverrides(p.Overrides),
+		LongEdge:  p.LongEdge,
+		Quality:   p.Quality,
+		Watermark: p.Watermark,
+	}
+	if p.PresetID != "" && opt.Adjust.Amount > 0 {
+		if r.LUTs == nil {
+			return Rendered{}, Permanent("máy chủ chưa bật preset nên không kết xuất được ảnh này", nil)
+		}
+		hald, err := r.LUTs.HaldPNG(ctx, userID, p.PresetID)
+		if errors.Is(err, ErrNotFound) {
+			return Rendered{}, Permanent("preset của ảnh này đã bị xoá — hãy chọn preset khác rồi xuất lại", ErrPresetGone)
+		}
+		if err != nil {
+			return Rendered{}, fmt.Errorf("đọc preset: %w", err)
+		}
+		if opt.LUT, err = cubeFromHald(hald); err != nil {
+			return Rendered{}, Permanent("preset của ảnh này bị hỏng", err)
+		}
+	}
+
+	src, err := r.read(ctx, userID, key)
+	if err != nil {
+		return Rendered{}, err
+	}
+	return Render(ctx, src, opt, r.Limits)
+}
+
+func (r Renderer) read(ctx context.Context, userID, key string) ([]byte, error) {
+	rc, err := r.Objects.Open(ctx, userID, key)
+	if errors.Is(err, ErrNotFound) {
+		return nil, Permanent("không tìm thấy file nguồn trên máy chủ", err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mở file nguồn: %w", err)
+	}
+	defer rc.Close()
+	// Đọc dư một byte để Render nhận ra file vượt giới hạn thay vì xử lý bản bị cắt.
+	data, err := io.ReadAll(io.LimitReader(rc, r.Limits.MaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("đọc file nguồn: %w", err)
+	}
+	return data, nil
+}
+
+// Changes báo payload có làm ảnh khác bản gốc không. Không thì khỏi kết xuất.
+func (p Payload) Changes() bool {
+	a := adjust.FromOverrides(p.Overrides)
+	return p.Watermark != "" || !a.IsNeutral() || (p.PresetID != "" && a.Amount > 0)
+}

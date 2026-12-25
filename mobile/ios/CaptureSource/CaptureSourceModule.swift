@@ -228,6 +228,10 @@ extension CaptureSourceModule: CameraBackendDelegate {
         emit(payload)
     }
 
+    func backend(_ backend: CameraBackend, didChangeSettings changed: [String: Any]) {
+        emit(["type": "settingsChanged", "changed": changed])
+    }
+
     func backend(_ backend: CameraBackend, didReceiveLiveViewFrame frame: LocalImage) {
         emit(["type": "liveViewFrame", "handle": frame.toDictionary()])
     }

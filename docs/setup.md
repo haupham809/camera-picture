@@ -16,7 +16,7 @@ Cụ thể, những thứ này đi theo repo:
 - ADR 0001–0003: vì sao chọn CascableCore, ràng buộc App Store, phương án thay thế
 - `CONTRIBUTING.md`: quy ước nhánh và commit
 - `docker-compose.yml`, cấu hình CI
-- `.env.example`: 17 biến môi trường kèm giải thích từng cái
+- `.env.example`: các biến môi trường kèm giải thích từng cái
 - Skill với nghiên cứu đã kiểm chứng
 
 ## Cần cài sẵn
@@ -45,7 +45,7 @@ cd backend && go run ./cmd/api   # migration tự chạy lúc khởi động
 Kiểm tra:
 
 ```bash
-cd backend && go test ./...      # gồm cả test tích hợp với Postgres và MinIO thật
+cd backend && go test -count=1 ./...      # gồm cả test tích hợp với Postgres và MinIO thật
 cd mobile  && npm install && npx tsc --noEmit
 cd preview && npm install && npm run dev    # xem giao diện
 ```

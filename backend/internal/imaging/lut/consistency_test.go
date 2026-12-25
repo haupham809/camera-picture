@@ -21,7 +21,7 @@ import (
 //
 // Đây là loại lỗi đắt nhất: âm thầm, không crash, chỉ lộ qua khiếu nại của khách.
 func TestConstantsMatchMobile(t *testing.T) {
-	const path = "../../../../mobile/src/color/haldLut.ts"
+	const path = "../../../../mobile/src/color/gradeShader.ts"
 
 	src, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

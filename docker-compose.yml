@@ -6,7 +6,10 @@
 
 services:
   minio:
-    image: minio/minio:latest
+    # minio/minio và bitnami/minio không còn tải được từ Docker Hub; chính việc đó
+    # đã làm CI backend hỏng từ bước khởi tạo mà không chạy test nào. Ghim phiên
+    # bản để lần sau image đổi thì là do ta đổi.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     command: server /data --console-address ":9001"
     environment:
       # Chỉ dùng cho local. Production đặt qua secret manager, không phải file này.
@@ -14,8 +17,9 @@ services:
       MINIO_ROOT_PASSWORD: devsecret123
     ports:
       # 9100/9101 thay vì 9000/9001 để không đụng dịch vụ khác đang chạy trên máy.
-      - "9100:9000"
-      - "9101:9001"
+      # Vẫn đụng thì đổi bằng biến môi trường, đừng sửa file.
+      - "${CAMERA_MINIO_PORT:-9100}:9000"
+      - "${CAMERA_MINIO_CONSOLE_PORT:-9101}:9001"
     volumes:
       - minio-data:/data
     healthcheck:
@@ -32,7 +36,10 @@ services:
       POSTGRES_DB: camera
     ports:
       # 5433 vì 5432 thường đã bị một Postgres khác chiếm trên máy dev.
-      - "5433:5432"
+      # 5433 cũng bị chiếm thì đặt CAMERA_PG_PORT rồi sửa DATABASE_URL và
+      # TEST_DATABASE_URL theo. Bỏ qua việc này thì test tích hợp TỰ BỎ QUA và
+      # `go test` vẫn báo ok.
+      - "${CAMERA_PG_PORT:-5433}:5432"
     volumes:
       - pg-data:/var/lib/postgresql/data
     healthcheck:

@@ -44,6 +44,7 @@ Máy ảnh là ổ lưu trữ; điện thoại là màn hình và bộ não.
 mobile/src/capture/     Hợp đồng capture — ranh giới quan trọng nhất
   types.ts              CaptureSource, CameraCapability, ImageHandle
   NativeCaptureSource.ts Spec Turbo Module (lớp vận chuyển, cố ý nghèo nàn)
+  createNativeCaptureSource.ts  Adapter: kiểm tra và mở gói payload native
   index.ts              Xử lý trường hợp Android chưa có tether
 mobile/src/color/       Áp LUT trên GPU
   haldLut.ts            Shader SkSL + factory runtime effect
@@ -54,6 +55,7 @@ mobile/src/screens/     Các màn hình (thuần trình bày, nhận dữ liệu
 mobile/src/api/         Client gọi backend
 mobile/src/state/       Hook nối API vào màn hình
 mobile/ios/CaptureSource/  Native module tầng capture (Swift)
+mobile/ios/SecureStore/    Giữ phiên đăng nhập trong Keychain (Swift)
 preview/                Xem giao diện trên trình duyệt (công cụ dev)
 backend/
   cmd/api/              HTTP server
@@ -104,6 +106,9 @@ idempotent**, vì phần lớn ảnh không bao giờ lên server.
 
 ```
 POST   /v1/sessions
+GET    /v1/sessions?q=                   tìm theo từng từ, không phân biệt dấu
+PATCH  /v1/sessions/{id}                 đổi tên buổi chụp và tên khách
+DELETE /v1/sessions/{id}                 xoá hẳn, kèm ảnh, chỉnh sửa và link
 POST   /v1/sessions/{id}/images/batch    đẩy metadata, idempotent theo clientId
 GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
 PUT    /v1/images/{id}/edit              chỉnh sửa không phá huỷ
@@ -124,6 +129,29 @@ Hai quyết định đáng chú ý:
 **File không đi qua Go API.** Client upload thẳng lên object storage bằng presigned
 URL rồi gọi `assets/confirm`. Cho một NEF 60MB chảy qua handler sẽ giữ goroutine và
 băng thông suốt thời gian upload.
+
+## Preset, xuất ảnh, chọn ảnh, album
+
+```
+GET|POST /v1/presets   PUT|DELETE /v1/presets/{id}   GET /v1/presets/{id}/lut
+POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
+POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
+POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
+GET  /g/{token}                            trang khách xem, không cần tài khoản
+```
+
+- **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
+  Nguồn là JPEG tốt nhất server có: với RAW thường là preview, và kết quả ghi rõ
+  `sourceTier`. Công thức chỉnh màu: [docs/adjustments.md](docs/adjustments.md).
+- **Gợi ý chọn ảnh** là phân tích ảnh cổ điển, không phải AI, và không bao giờ tự sửa
+  sao hay cờ. Ngưỡng chưa hiệu chỉnh trên buổi chụp thật.
+- **Album cho khách** chỉ lưu hash của token; link sai, hết hạn và thu hồi trông giống
+  hệt nhau. Cần `PUBLIC_BASE_URL`.
+- **Màu và chữ đóng dấu trong album** được dựng lúc khách xem, giữ trong RAM chứ không
+  ghi ra kho. Dựng hỏng thì báo lỗi; không bao giờ lùi về ảnh chưa đóng dấu. Font chữ
+  là Be Vietnam Pro, nhúng trong binary, giấy phép OFL.
+
+Cả ba cần MinIO; thiếu thì trả 501.
 
 ## Xác thực và lưu trữ
 
@@ -159,10 +187,10 @@ kéo theo kiểm định CASA tốn tiền và phải làm lại mỗi 12 tháng
 ### Hai provider đã cài
 
 **MinIO / S3 (`managed`)** — client tải lên bằng presigned URL, file không đi qua
-Go API. Một điều đã kiểm chứng bằng test với MinIO thật: **presigned PUT không
-ràng buộc kích thước.** Client khai 100 byte rồi tải lên 2MB thì S3 vẫn nhận. Nên
-kiểm hạn mức lúc cấp URL chỉ là tư vấn; cưỡng chế thật nằm ở `Confirm`, nơi server
-hỏi kích thước thật rồi xoá file nếu vượt.
+Go API. Kích thước đã khai được ký vào URL, nên tải lên sai số byte là bị từ chối.
+Hạn mức tính theo kích thước server đọc lại từ storage lúc confirm, trong cùng giao
+dịch với bản ghi asset: retry hay thay file không làm lệch con số. Xoá ảnh trả dung
+lượng ngay, file bị dọn sau khoảng một giờ.
 
 **Google Drive (`google_drive`)** — client tải thẳng lên Google qua phiên
 resumable, server không chạm vào bytes. Refresh token được **mã hoá AES-GCM và
@@ -170,8 +198,16 @@ buộc vào ngữ cảnh** (userID + provider), nên bản mã bị chép sang d
 cơ sở dữ liệu là vô dụng.
 
 ```bash
-docker compose up -d          # minio + postgres
-cd backend && go test ./...   # gồm cả test tích hợp
+docker compose up -d --wait   # minio + postgres
+cd backend && go test -count=1 ./...   # gồm cả test tích hợp
+```
+
+**`ok` chưa chắc là đã test.** Không kết nối được Postgres hay MinIO thì test tích hợp
+tự bỏ qua. Kiểm tra bằng `go test -count=1 -v ./... | grep SKIP`. Cổng 5433 đã bị chiếm:
+
+```bash
+export CAMERA_PG_PORT=5434
+export TEST_DATABASE_URL='postgres://camera:camera@127.0.0.1:5434/camera?sslmode=disable'
 ```
 
 Migration chạy tự động lúc khởi động, có advisory lock nên rolling deploy nhiều
@@ -186,6 +222,7 @@ bản sao cùng lúc vẫn an toàn.
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |
+| `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `CLIENT_IP_HEADER` | Gọi API từ trình duyệt; link album cho khách |
 | `APPLE_ROOT_CERT_FILE`, `APPLE_BUNDLE_ID`, `APPLE_ENVIRONMENT` | Xác minh hoá đơn App Store. Thiếu thì **mọi hoá đơn bị từ chối** |
 
 Thiếu nhóm nào thì endpoint tương ứng trả **501** kèm mã `not_configured`, chứ
@@ -225,6 +262,18 @@ mô phỏng được cả rớt kết nối và trường hợp không có previ
 luồng app phát triển và kiểm thử được trước khi tích hợp CascableCore. Xem
 [mobile/ios/CaptureSource/README.md](mobile/ios/CaptureSource/README.md).
 
+Tầng JavaScript của capture kiểm thử được ngay trên Windows, không cần máy ảnh:
+
+```bash
+cd preview && npm test    # capture, tether, app, chỉnh màu, tính năng nâng cao
+```
+
+Thứ hay hỏng ở ranh giới này không phải logic mà là **sự trôi dạt giữa Swift và
+TypeScript** — đổi tên trường, thêm loại sự kiện, số thành chuỗi. Loại lỗi đó
+không làm gãy build, không crash, và chỉ lộ ra khi có máy ảnh cắm vào. Vì
+`createNativeCaptureSource` nhận `Spec` và emitter qua tham số, toàn bộ phần đó
+kiểm thử được bằng đồ giả.
+
 ## Xem trước giao diện
 
 Máy phát triển là Windows nên không có iOS Simulator. `preview/` nạp **thẳng cùng
@@ -252,14 +301,16 @@ Hai điều cần biết để không hiểu nhầm bản xem trước:
 
 | Phần | Trạng thái |
 |---|---|
-| Pipeline màu | Chạy được, có test đối chiếu thiết bị/server |
-| API đồng bộ | Chạy được, có test; **store mới là bản in-memory** |
-| Giao diện mobile | ✅ 7 màn hình, xem và bấm được trên trình duyệt |
-| API client | ✅ 37 kiểm thử tích hợp với backend thật |
-| Native module capture | ✅ Bridging + MockBackend; ⚠️ CascableCore là khung sườn |
-| Hợp đồng capture | Scaffold — **chưa tether được** |
-| Lược đồ Postgres | ✅ Đã chạy và test với Postgres thật |
-| Xác thực | **Chưa có** — userID đang hardcode |
+| Pipeline màu + chỉnh màu | ✅ Test đối chiếu thiết bị/server; chưa xem trên máy thật |
+| API đồng bộ, tài khoản, asset, preset | ✅ Test với Postgres và MinIO thật |
+| Xuất ảnh, gợi ý chọn ảnh, album cho khách | ✅ Chạy trên server thật; chỉ đọc được JPEG, **không giải mã RAW** |
+| Giao diện mobile | ✅ Nối API thật, bấm được trên trình duyệt |
+| Luồng tether | ✅ Với máy ảnh giả; **chưa tether được với máy thật** |
+| Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
+| Đăng nhập Apple/Google, IAP | ⚠️ Server xong; app cần thư viện native |
+| Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |
+| Giữ đăng nhập | ⚠️ iOS: đã viết bằng Keychain, **chưa chạy trên máy thật**. Android: tắt app là phải đăng nhập lại |
+| Google Drive | ⚠️ Mới test với Google giả; ảnh trên Drive chưa hiển thị được trong app |
 
 Tầng capture chưa làm là chủ ý: 5 việc dưới đây phải xong trước, vì kết quả có thể
 thay đổi kiến trúc.
@@ -288,7 +339,7 @@ Go 1.23+ (đã kiểm thử với 1.26.7), Node 20+. Phía mobile cần
 cp .env.example .env
 openssl rand -base64 32     # dán vào STORAGE_SECRET_KEY
 docker compose up -d
-cd backend && go test ./...
+cd backend && go test -count=1 ./...
 ```
 
 Server đọc `.env` ở thư mục hiện tại hoặc thư mục cha. Biến môi trường đã đặt sẵn

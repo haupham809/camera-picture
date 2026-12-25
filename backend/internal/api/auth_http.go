@@ -121,20 +121,8 @@ func (s *Server) signInOIDC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var p auth.Provider
-	switch req.Provider {
-	case string(auth.ProviderApple):
-		p = auth.ProviderApple
-	case string(auth.ProviderGoogle):
-		p = auth.ProviderGoogle
-	default:
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "provider phải là apple hoặc google")
-		return
-	}
-	if req.IDToken == "" || req.Nonce == "" {
-		// Nonce bắt buộc: không có nó, một ID token hợp lệ bị chặn được có thể
-		// phát lại để đăng nhập dưới danh nghĩa nạn nhân.
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "cần idToken và nonce")
+	p, ok := oidcProvider(w, req.Provider, req.IDToken, req.Nonce)
+	if !ok {
 		return
 	}
 
@@ -144,6 +132,59 @@ func (s *Server) signInOIDC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, authResponse{Token: token, User: toPayload(user)})
+}
+
+// oidcProvider kiểm tra phần chung của đăng nhập và liên kết bằng ID token.
+func oidcProvider(w http.ResponseWriter, name, idToken, nonce string) (auth.Provider, bool) {
+	p := auth.Provider(name)
+	if p != auth.ProviderApple && p != auth.ProviderGoogle {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "provider phải là apple hoặc google")
+		return "", false
+	}
+	if idToken == "" || nonce == "" {
+		// Nonce bắt buộc: không có nó, một ID token hợp lệ bị chặn được có thể
+		// phát lại để đăng nhập dưới danh nghĩa nạn nhân.
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "cần idToken và nonce")
+		return "", false
+	}
+	return p, true
+}
+
+// authProviders cho màn hình đăng nhập biết nên hiện nút nào. Công khai vì được gọi
+// trước khi có phiên.
+func (s *Server) authProviders(w http.ResponseWriter, _ *http.Request) {
+	respond(w, http.StatusOK, map[string]bool{
+		"password": true,
+		"apple":    s.auth.Configured(auth.ProviderApple),
+		"google":   s.auth.Configured(auth.ProviderGoogle),
+	})
+}
+
+type linkRequest struct {
+	Provider string `json:"provider"`
+	IDToken  string `json:"idToken"`
+	Nonce    string `json:"nonce"`
+}
+
+func (s *Server) linkOIDC(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFrom(r.Context())
+	if !ok {
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
+		return
+	}
+	var req linkRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	p, ok := oidcProvider(w, req.Provider, req.IDToken, req.Nonce)
+	if !ok {
+		return
+	}
+	if err := s.auth.LinkOIDC(r.Context(), user.ID, p, req.IDToken, req.Nonce); err != nil {
+		s.failAuth(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
@@ -189,8 +230,15 @@ func (s *Server) failAuth(w http.ResponseWriter, err error) {
 		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "email hoặc mật khẩu không đúng")
 	case errors.Is(err, auth.ErrEmailTaken):
 		fail(w, http.StatusConflict, protocol.ErrCodeConflict, "email đã được dùng")
-	case errors.Is(err, auth.ErrWeakPassword):
+	case errors.Is(err, auth.ErrWeakPassword),
+		errors.Is(err, auth.ErrPasswordTooLong),
+		errors.Is(err, auth.ErrInvalidEmail):
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
+	case errors.Is(err, auth.ErrProviderNotConfigured):
+		s.notConfigured(w, "phương thức đăng nhập này")
+	case errors.Is(err, auth.ErrIdentityTaken):
+		fail(w, http.StatusConflict, protocol.ErrCodeConflict,
+			"tài khoản Apple/Google này đã liên kết với một người dùng khác")
 	case errors.Is(err, auth.ErrLinkRequiresSignIn):
 		// 409 kèm mã riêng để client hiển thị được hướng dẫn đúng: "email này đã
 		// có tài khoản, hãy đăng nhập bằng cách cũ rồi liên kết".

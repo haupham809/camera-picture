@@ -1,4 +1,5 @@
 import { Pressable, StyleSheet, Text, useWindowDimensions } from 'react-native';
+import type { Adjustments } from '../color/adjust';
 import { GradedImage } from '../color/GradedImage';
 import { spacing, typography } from '../ui/theme';
 import type { PresetView, ShotView } from './types';
@@ -19,11 +20,16 @@ export function ClientReviewScreen({
   shot,
   presets,
   presetId,
+  amount = 1,
+  adjustments,
   onExit,
 }: {
   shot: ShotView;
   presets: PresetView[];
   presetId: string;
+  /** Khách phải thấy ĐÚNG cường độ nhiếp ảnh gia vừa chỉnh, không phải 100%. */
+  amount?: number;
+  adjustments?: Adjustments;
   onExit: () => void;
 }) {
   const { width, height } = useWindowDimensions();
@@ -34,7 +40,8 @@ export function ClientReviewScreen({
       <GradedImage
         uri={shot.uri}
         preset={preset}
-        amount={1}
+        amount={amount}
+        adjustments={adjustments}
         width={width}
         height={Math.min(height * 0.82, width * 0.75)}
         showApproximationBadge={false}

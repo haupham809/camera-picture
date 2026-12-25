@@ -1,0 +1,110 @@
+import { toApiError, type ApiClient, type ApiError, type PresetRecord } from '../api/client';
+import type { PresetVisual } from '../color/GradedImageProps';
+import { ORIGINAL_PRESET_ID } from './look';
+import { Observable } from './observable';
+
+export const ORIGINAL_PRESET: PresetVisual = { id: ORIGINAL_PRESET_ID, name: 'Gốc' };
+
+export interface PresetsState {
+  /** Luôn bắt đầu bằng "Gốc". */
+  presets: readonly PresetVisual[];
+  loading: boolean;
+  /** Đã đọc danh sách ít nhất một lần. Trước đó, "không thấy preset" chưa có
+   *  nghĩa là nó đã bị xoá. */
+  loaded: boolean;
+  error: ApiError | null;
+}
+
+/** Preset của người dùng và ảnh LUT của chúng. */
+export class PresetStore extends Observable<PresetsState> {
+  private records: PresetRecord[] = [];
+  /** Theo id là đủ: nội dung màu của một preset không đổi, chỉ tên đổi được. */
+  private readonly luts = new Map<string, string>();
+  private generation = 0;
+
+  constructor(private readonly client: ApiClient) {
+    super({ presets: [ORIGINAL_PRESET], loading: false, loaded: false, error: null });
+  }
+
+  async reload(): Promise<void> {
+    const mine = ++this.generation;
+    this.set({ loading: true });
+    try {
+      const records = await this.client.listPresets();
+      if (mine !== this.generation) return;
+      this.records = records;
+      this.publish({ loading: false, loaded: true, error: null });
+    } catch (e) {
+      if (mine === this.generation) this.set({ loading: false, error: toApiError(e) });
+      return;
+    }
+    await this.loadLuts(mine);
+  }
+
+  /** Các thao tác ghi NÉM lỗi để form giữ lại thứ người dùng đã nhập. */
+  async create(name: string, cube: string): Promise<PresetRecord> {
+    const rec = await this.client.createPreset(name.trim(), cube);
+    this.records = [...this.records.filter(r => r.id !== rec.id), rec];
+    // Tăng thế hệ: một lượt reload đang bay đã đọc danh sách TRƯỚC khi có preset
+    // này, để nó ghi đè là preset vừa nhập biến mất.
+    const mine = ++this.generation;
+    this.publish({ loading: false });
+    void this.loadLuts(mine);
+    return rec;
+  }
+
+  async rename(id: string, name: string): Promise<void> {
+    const rec = await this.client.renamePreset(id, name.trim());
+    this.records = this.records.map(r => (r.id === id ? rec : r));
+    const mine = ++this.generation;
+    this.publish({ loading: false });
+    void this.loadLuts(mine);
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.client.deletePreset(id);
+    this.records = this.records.filter(r => r.id !== id);
+    const mine = ++this.generation;
+    this.publish({ loading: false });
+    void this.loadLuts(mine);
+  }
+
+  /** Tải lần lượt, không song song: đang ở buổi chụp, băng thông để dành cho ảnh. */
+  private async loadLuts(mine: number): Promise<void> {
+    for (const r of this.records) {
+      if (mine !== this.generation) return;
+      if (this.luts.has(r.id)) continue;
+      try {
+        this.luts.set(r.id, await this.client.presetLutDataUri(r.id));
+        this.publish({});
+      } catch (e) {
+        if (mine === this.generation) this.set({ error: toApiError(e) });
+        return;
+      }
+    }
+  }
+
+  private publish(patch: Partial<PresetsState>): void {
+    this.set({
+      ...patch,
+      presets: [
+        ORIGINAL_PRESET,
+        ...this.records.map(r => ({
+          id: r.id,
+          name: r.name,
+          lutUri: this.luts.get(r.id) ?? null,
+        })),
+      ],
+    });
+  }
+}
+
+/** Bắt lỗi rõ ràng trước khi gửi vài MB lên mạng. Server vẫn là bên phán quyết. */
+export function cubeProblem(text: string): string | null {
+  if (!text.trim()) return 'Dán nội dung file .cube vào ô bên trên.';
+  if (/^\s*LUT_1D_SIZE/m.test(text)) return 'Đây là LUT 1D. Cần file .cube 3D.';
+  if (!/^\s*LUT_3D_SIZE\s+\d+/m.test(text)) {
+    return 'Nội dung không giống file .cube: thiếu dòng LUT_3D_SIZE.';
+  }
+  return null;
+}

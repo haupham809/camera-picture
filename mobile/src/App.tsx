@@ -1,191 +1,756 @@
-import { useCallback, useMemo, useState } from 'react';
-import { StatusBar, StyleSheet, View } from 'react-native';
-import { ApiClient, memoryTokenStore } from './api/client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-native';
+import { ApiClient, memoryTokenStore, toApiError, type TokenStore } from './api/client';
+import type { OidcAdapter, PurchaseAdapter, User } from './account/types';
+import { createCaptureSource, type CaptureSource } from './capture';
+import { NEUTRAL } from './color/adjust';
+import { PreviewUrlsContext } from './color/previewSource';
+import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
+import type { CreateShareOptions, SessionExportOptions } from './features/api';
+import { BatchNotice } from './features/cull/BatchNotice';
+import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
+import { afterCull, nextId, position, previousId } from './features/cull/navigation';
+import { applyCull, planCull, toPatch, toRequest, type CullAction, type Selection } from './features/cull/selection';
+import { ImportScreen } from './screens/ImportScreen';
+import { ExportScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
+import { IDLE_BATCH } from './state/batchEditor';
+import { matchesExport, settleLooks } from './state/exportTracker';
 import { SignInScreen } from './screens/SignInScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { TetherScreen } from './screens/TetherScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
-import { StorageScreen } from './screens/StorageScreen';
+import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
+import { StorageScreen, type DriveActions } from './screens/StorageScreen';
 import { ClientReviewScreen } from './screens/ClientReviewScreen';
-import { useSessions, useSessionSync, useStorage } from './state/store';
-import { toShotView, type PresetView, type SessionView, type ShotView } from './screens/types';
-import { demoPresets } from './demo/fixtures';
-import { colors } from './ui/theme';
+import { providerState } from './state/authOptions';
+import { parseDriveCallback } from './state/driveLink';
+import {
+  DEFAULT_LOOK,
+  effectiveLook,
+  ORIGINAL_PRESET_ID,
+  photoLookPatch,
+  type Look,
+  type PhotoLook,
+} from './state/look';
+import { errorText } from './state/messages';
+import { backFrom, sessionIdOf, type Route } from './state/navigation';
+import { PreviewUrls, previewUriFor } from './state/previewUrls';
+import { buyStorage, restorePurchases } from './state/purchases';
+import {
+  useAuthProviders,
+  useObservable,
+  usePresets,
+  useSessions,
+  useSessionSync,
+  useSessionTools,
+  useStorage,
+} from './state/store';
+import { useTether } from './state/useTether';
+import { toShotView, type CameraView, type SessionView, type ShotView } from './screens/types';
+import { Button, EmptyState, Notice } from './ui/components';
+import { colors, spacing } from './ui/theme';
 
-type Route =
-  | { name: 'signin' }
-  | { name: 'sessions' }
-  | { name: 'tether'; sessionId: string; title: string }
-  | { name: 'photo'; shot: ShotView }
-  | { name: 'client'; shot: ShotView }
-  | { name: 'storage' };
+type AppTokenStore = TokenStore & { hydrate?: () => Promise<void> };
 
+/**
+ * Mọi thứ cần SDK native đi vào qua props và đều KHÔNG bắt buộc. Thiếu cái nào
+ * thì tính năng đó hiện "chưa bật" kèm lý do — app không giả vờ làm được.
+ *
+ * Các props này phải giữ nguyên tham chiếu giữa các lần vẽ: dựng ở ngoài
+ * component, đừng viết thẳng trong JSX.
+ */
 export interface AppProps {
   /** Địa chỉ backend. Đổi theo môi trường build. */
   baseUrl?: string;
   /**
-   * Preset màu.
-   *
-   * Tạm lấy từ dữ liệu mẫu: backend chưa có endpoint phát hành preset, và
-   * `.NP2/.NP3` của Nikon là định dạng nhị phân không có tài liệu nên không sinh
-   * được bằng code. Xem references/nikon.md trong skill.
+   * Nơi giữ token phiên. Mặc định nằm trong RAM: tắt app là phải đăng nhập lại.
+   * Trên máy thật, index.js truyền vào bản dùng Keychain (platform/sessionTokens.ts).
    */
-  presets?: PresetView[];
+  tokens?: AppTokenStore;
+  /** Đường capture. Mặc định lấy của nền tảng; `null` là không có tether. */
+  captureSource?: CaptureSource | null;
+  /** SDK Sign in with Apple / Google. */
+  oidc?: OidcAdapter | null;
+  /** StoreKit / Play Billing. */
+  purchases?: PurchaseAdapter | null;
+  /** Mở trang ngoài app. Mặc định là trình duyệt hệ thống. */
+  openUrl?: (url: string) => Promise<unknown>;
+  /** Hộp chọn file .cube. Thiếu thì người dùng dán nội dung bằng tay. */
+  pickCubeFile?: () => Promise<CubeFile | null>;
+  /** Chép chữ vào bộ nhớ tạm. Thiếu thì link chia sẻ hiện dạng chữ chọn được. */
+  copyText?: (text: string) => Promise<void>;
 }
+
+const openInBrowser = (url: string): Promise<unknown> => Linking.openURL(url);
 
 /**
  * Vỏ ứng dụng và điều hướng.
  *
- * Cố ý dùng một máy trạng thái đơn giản thay vì react-navigation. Ứng dụng có
- * năm màn hình và luồng tuyến tính; thêm một thư viện điều hướng đầy đủ là mang
- * theo native module, cấu hình riêng cho từng nền tảng, và mất khả năng xem
- * trước trên trình duyệt — đổi lấy những tính năng chưa cần đến.
+ * Cố ý dùng một máy trạng thái đơn giản (state/navigation.ts) thay vì
+ * react-navigation. Luồng tuyến tính và ít màn hình; thêm một thư viện điều hướng
+ * đầy đủ là mang theo native module, cấu hình riêng cho từng nền tảng, và mất khả
+ * năng xem trước trên trình duyệt — đổi lấy những tính năng chưa cần đến.
  *
- * Khi luồng phức tạp lên (deep link, tab, quay lại theo lịch sử), hãy thay bằng
+ * Khi luồng phức tạp lên (tab, quay lại theo lịch sử), hãy thay bằng
  * react-navigation. Đừng cố kéo dài cái này.
  */
-export function App({ baseUrl = 'http://127.0.0.1:8420', presets = demoPresets }: AppProps) {
-  const [route, setRoute] = useState<Route>({ name: 'signin' });
-  const [signedIn, setSignedIn] = useState(false);
+export function App({
+  baseUrl = 'http://127.0.0.1:8420',
+  tokens,
+  captureSource,
+  oidc = null,
+  purchases = null,
+  openUrl = openInBrowser,
+  pickCubeFile,
+  copyText,
+}: AppProps) {
+  const [route, setRoute] = useState<Route>({ name: 'boot' });
+  const [user, setUser] = useState<User | null>(null);
+  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootTick, setBootTick] = useState(0);
 
-  // Preset chọn ở màn hình ảnh phải giữ nguyên khi quay lại lưới: nhiếp ảnh gia
-  // chọn một look cho cả buổi chụp, không phải cho từng tấm.
-  const [presetId, setPresetId] = useState(presets[1]?.id ?? presets[0]?.id ?? 'none');
+  // Màu chung của buổi chụp, áp cho tấm nào chưa được chọn màu riêng: nhiếp ảnh
+  // gia chọn một look cho cả buổi rồi mới chỉnh lại từng tấm.
+  const [sessionLook, setSessionLook] = useState<Look>(DEFAULT_LOOK);
+
+  // Nằm ở đây chứ không trong màn hình lưới: mở một tấm rồi quay ra vẫn phải còn bộ
+  // lọc, và nút "ảnh kế" đi theo đúng thứ tự đang thấy trên lưới.
+  const [filter, setFilter] = useState(DEFAULT_FILTER);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [copied, setCopied] = useState<CopiedLook | null>(null);
+  const [autoAdvance, setAutoAdvance] = useState(true);
+  const resetSessionView = () => {
+    setSessionLook(DEFAULT_LOOK);
+    setFilter(DEFAULT_FILTER);
+    setSelection(null);
+  };
+
+  const [fallbackTokens] = useState(() => memoryTokenStore());
+  const [nativeSource] = useState(() =>
+    captureSource === undefined ? createCaptureSource() : null,
+  );
+  const source = captureSource === undefined ? nativeSource : captureSource;
+  const tokenStore: AppTokenStore = tokens ?? fallbackTokens;
 
   const client = useMemo(
     () =>
       new ApiClient({
         baseUrl,
-        tokens: memoryTokenStore(),
+        tokens: tokenStore,
         // Phiên hết hạn giữa chừng phải đưa người dùng về đăng nhập ngay, không
         // để họ bấm tiếp và nhận lỗi ở từng thao tác.
         onUnauthorized: () => {
-          setSignedIn(false);
+          setUser(null);
+          setSignInNotice('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
           setRoute({ name: 'signin' });
         },
       }),
-    [baseUrl],
+    [baseUrl, tokenStore],
   );
 
-  const active = signedIn ? client : null;
-  const sessions = useSessions(active);
-  const storage = useStorage(active);
+  const enter = useCallback((next: User) => {
+    setUser(next);
+    setSignInNotice(null);
+    setSessionLook(DEFAULT_LOOK);
+    // Preset trong look đã chép là của tài khoản trước.
+    setCopied(null);
+    setRoute({ name: 'sessions' });
+  }, []);
 
-  const sessionId = route.name === 'tether' ? route.sessionId : null;
+  const leave = useCallback(() => {
+    setUser(null);
+    setSignInNotice(null);
+    setRoute({ name: 'signin' });
+  }, []);
+
+  // Khôi phục phiên đã lưu. Mất mạng KHÔNG phải lý do bắt đăng nhập lại: token có
+  // thể vẫn tốt, và ở sảnh cưới không ai muốn gõ mật khẩu vì WiFi chập chờn.
+  useEffect(() => {
+    let cancelled = false;
+    setBootError(null);
+    void (async () => {
+      await tokenStore.hydrate?.();
+      if (cancelled) return;
+      if (!client.tokens.get()) {
+        setRoute({ name: 'signin' });
+        return;
+      }
+      try {
+        const me = await client.me();
+        if (!cancelled) enter(me);
+      } catch (e) {
+        // 401 thì onUnauthorized đã chuyển màn hình.
+        if (!cancelled && !toApiError(e).isUnauthorized) setBootError(errorText(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, tokenStore, enter, bootTick]);
+
+  const active = user ? client : null;
+  const sessionId = sessionIdOf(route);
+
+  const providers = useAuthProviders(
+    route.name === 'signin' || route.name === 'storage' ? client : null,
+  );
+  const sessions = useSessions(active, route.name === 'sessions');
+  const storage = useStorage(route.name === 'storage' ? active : null);
+  const presets = usePresets(active);
   const sync = useSessionSync(active, sessionId);
+  const tools = useSessionTools(active, sync.session);
+  const batch = useObservable(tools.batch, IDLE_BATCH);
+  const previewUrls = useMemo(() => (active ? new PreviewUrls(active) : null), [active]);
 
-  // Ghép ảnh với chỉnh sửa của nó thành mô hình hiển thị.
-  //
-  // Preview URI tạm lấy từ storageKey của tier `preview`. Khi tether chạy thật,
-  // ảnh đến từ CaptureSource và nằm ở bộ nhớ cục bộ của máy — lúc đó chỗ này
-  // trỏ vào đường dẫn cục bộ thay vì storage.
+  const uploaded = useMemo(
+    () => new Set(sync.images.filter(i => i.assets?.preview).map(i => i.clientId)),
+    [sync.images],
+  );
+  const onServer = useMemo(
+    () =>
+      new Set(
+        sync.images
+          .filter(i => [i.assets?.preview, i.assets?.thumb].some(a => a?.provider === 'managed'))
+          .map(i => i.id),
+      ),
+    [sync.images],
+  );
+  const tether = useTether(source, active, sessionId, {
+    alreadyUploaded: id => uploaded.has(id),
+  });
+
+  // Máy chủ vừa nhận một lô ảnh: kéo về để ảnh có id thật và chấm sao được.
+  const { sync: pull } = sync;
+  useEffect(() => {
+    if (tether.syncTick > 0) void pull();
+  }, [tether.syncTick, pull]);
+
   const shots: ShotView[] = useMemo(
     () =>
       sync.images.map(img =>
-        toShotView(img, sync.edits.get(img.id), img.assets?.preview?.storageKey ?? ''),
+        toShotView(img, sync.edits.get(img.id), previewUriFor(img, tether.localPreviews)),
       ),
-    [sync.images, sync.edits],
+    [sync.images, sync.edits, tether.localPreviews],
   );
+
+  const camera: CameraView | null = tether.camera
+    ? {
+        model: tether.camera.model,
+        transport: tether.camera.transport,
+        battery: tether.battery,
+      }
+    : null;
 
   const sessionViews: SessionView[] = useMemo(
     () =>
-      (sessions.data ?? []).map(s => ({
+      sessions.sessions.map(s => ({
         id: s.ID,
         name: s.Name,
         client: s.ClientName,
         date: new Date(s.StartedAt).toLocaleDateString('vi-VN'),
-        shots: 0,
+        shots: s.ShotCount ?? 0,
+        // Rời buổi chụp là nhả máy ảnh, nên ở màn hình danh sách không có buổi
+        // nào đang tether.
         live: false,
       })),
-    [sessions.data],
+    [sessions.sessions],
   );
 
-  const openSession = useCallback(
-    (id: string) => {
-      const found = sessionViews.find(s => s.id === id);
-      setRoute({ name: 'tether', sessionId: id, title: found?.name ?? 'Buổi chụp' });
-    },
-    [sessionViews],
-  );
+  const openSession = (id: string) => {
+    const found = sessionViews.find(s => s.id === id);
+    resetSessionView();
+    setRoute({ name: 'tether', sessionId: id, title: found?.name ?? 'Buổi chụp' });
+  };
 
-  const newSession = useCallback(async () => {
-    if (!active) return;
-    const created = await active.createSession('Buổi chụp mới');
-    sessions.reload();
+  const createSession = async (name: string, clientName: string) => {
+    const created = await client.createSession(name, clientName || undefined);
+    resetSessionView();
     setRoute({ name: 'tether', sessionId: created.ID, title: created.Name });
-  }, [active, sessions]);
+  };
+
+  const [openError, setOpenError] = useState<string | null>(null);
+  const back = () => setRoute(backFrom);
+
+  // --- Google Drive ---
+
+  const [driveStatus, setDriveStatus] = useState<DriveActions['status']>(null);
+  const { reload: reloadStorage } = storage;
+
+  const finishDrive = useCallback(
+    async (code: string, state: string) => {
+      await client.linkDrive(code, state);
+      setDriveStatus({ tone: 'info', text: 'Đã liên kết Google Drive.' });
+      reloadStorage();
+    },
+    [client, reloadStorage],
+  );
+
+  const onDeepLink = useCallback(
+    (url: string | null) => {
+      const cb = url ? parseDriveCallback(url) : null;
+      if (!cb) return;
+      setRoute({ name: 'storage' });
+      if (cb.kind === 'denied') {
+        setDriveStatus({ tone: 'danger', text: 'Bạn chưa cho phép truy cập Google Drive.' });
+        return;
+      }
+      // Không tự kiểm `state` ở đây: chỉ máy chủ biết nó được ký cho ai. App có
+      // thể vừa bị hệ điều hành tắt trong lúc người dùng ở trang Google.
+      finishDrive(cb.code, cb.state).catch(e =>
+        setDriveStatus({ tone: 'danger', text: errorText(e) }),
+      );
+    },
+    [finishDrive],
+  );
+
+  const deepLink = useRef(onDeepLink);
+  deepLink.current = onDeepLink;
+  const signedIn = user !== null;
+  const initialUrlUsed = useRef(false);
+  useEffect(() => {
+    // Chỉ nghe khi đã đăng nhập: liên kết Drive cần biết là của ai.
+    if (!signedIn) return;
+    if (!initialUrlUsed.current) {
+      initialUrlUsed.current = true;
+      Linking.getInitialURL().then(
+        url => deepLink.current(url),
+        () => {},
+      );
+    }
+    const sub = Linking.addEventListener('url', e => deepLink.current(e.url));
+    return () => sub?.remove();
+  }, [signedIn]);
+
+  const purchaseActions = useMemo(
+    () =>
+      purchases
+        ? {
+            offers: () => purchases.offers(),
+            buy: async (id: string) => {
+              const bought = await buyStorage(client, purchases, id);
+              if (bought) reloadStorage();
+              return bought;
+            },
+            restore: async () => {
+              const n = await restorePurchases(client, purchases);
+              if (n > 0) reloadStorage();
+              return n;
+            },
+          }
+        : null,
+    [purchases, client, reloadStorage],
+  );
+
+  // --- đăng nhập ---
+
+  const apple = providerState('apple', providers.data, providers.loading, oidc);
+  const google = providerState('google', providers.data, providers.loading, oidc);
+
+  // --- ảnh đang mở ---
+
+  const imageId = 'imageId' in route ? route.imageId : null;
+  const shot = imageId ? shots.find(x => x.id === imageId) : undefined;
+
+  // Chỉ kết luận "đã xoá" khi danh sách đã về; trước đó mọi preset đều trông như mất.
+  const missing = (id: string) => presets.loaded && !presets.presets.some(p => p.id === id);
+  // Màu CHUNG trỏ tới preset đã xoá thì về Gốc, để nó không được ghi lên ảnh mới. Ảnh
+  // đã gắn preset đó thì giữ nguyên id: chỉnh sáng hay chấm sao không phải là gỡ preset.
+  const session: Look = missing(sessionLook.presetId)
+    ? { ...sessionLook, presetId: ORIGINAL_PRESET_ID }
+    : sessionLook;
+  const lookOf = (id: string): PhotoLook => effectiveLook(sync.edits.get(id), session);
+  const look = shot ? lookOf(shot.id) : { ...NEUTRAL, ...session };
+
+  const saveLook = (id: string, next: PhotoLook) => {
+    const before = lookOf(id);
+    if (next.presetId !== before.presetId || next.amount !== before.amount) {
+      setSessionLook({ presetId: next.presetId, amount: next.amount });
+    }
+    void sync.putEdit(id, photoLookPatch(next));
+  };
+
+  // Ảnh đang mở có thể không khớp bộ lọc (vừa bị máy khác sửa). Khi đó đi theo cả
+  // buổi chụp, thay vì mất luôn nút trước / sau.
+  const filtered = applyFilter(shots, filter).map(x => x.id);
+  const order = imageId && !filtered.includes(imageId) ? shots.map(x => x.id) : filtered;
+  const goTo = (id: string | null) =>
+    id && route.name === 'photo' ? () => setRoute({ ...route, imageId: id }) : undefined;
+
+  const cullShot = (id: string, action: CullAction) => {
+    const [plan] = planCull([id], sync.edits, action);
+    if (!plan || route.name !== 'photo') return;
+    void sync.putEdit(id, toPatch(plan));
+    const after = applyFilter(
+      shots.map(x => (x.id === id ? { ...x, ...applyCull(toRequest(sync.edits.get(id)), action) } : x)),
+      filter,
+    ).map(x => x.id);
+    const next = afterCull(order, after, id, action, autoAdvance);
+    if (next === null) setRoute(backFrom);
+    else if (next !== id) setRoute({ ...route, imageId: next });
+  };
+
+  const cullMany = (ids: string[], action: CullAction) =>
+    void tools.batch?.apply(planCull(ids, sync.edits, action), cullLabel(action));
+
+  const editError = sync.editError
+    ? `Chưa lưu được ${shots.find(x => x.id === sync.editErrorImageId)?.filename ?? 'chỉnh sửa'}. ${errorText(sync.editError)}`
+    : null;
+  const dismissEditError = () => sync.session?.dismissEditError();
+
+  const startExport = async (ids: string[] | null, opts: SessionExportOptions) => {
+    if (!tools.exporter || !sync.session || !sessionId) return;
+    const scope = ids ?? shots.filter(x => matchesExport(x, opts)).map(x => x.id);
+    await settleLooks(sync.session, scope, session);
+    if (ids) {
+      await tools.exporter.startImages(ids, {
+        longEdge: opts.longEdge,
+        quality: opts.quality,
+        watermark: opts.watermark,
+      });
+    } else await tools.exporter.startSession(sessionId, opts);
+  };
+
+  // Màu chung của buổi chỉ nằm trên máy này. Không ghi xuống trước thì album hiện màu
+  // gốc cho mọi tấm chưa chỉnh riêng, trong khi lưới ảnh ở đây lại có màu.
+  const prepareShare = async (opts: CreateShareOptions) => {
+    if (!opts.graded || !sync.session) return;
+    const scope = shots.filter(x => matchesExport(x, opts)).map(x => x.id);
+    await settleLooks(sync.session, scope, session);
+  };
+
+  const batchNotice = (
+    <BatchNotice
+      batch={batch}
+      onUndo={() => void tools.batch?.undo()}
+      onRetry={() => void tools.batch?.retry()}
+      onDismiss={() => tools.batch?.dismiss()}
+    />
+  );
 
   return (
-    <View style={s.root}>
-      <StatusBar barStyle="light-content" />
+    <PreviewUrlsContext.Provider value={previewUrls}>
+      <View style={s.root}>
+        <StatusBar barStyle="light-content" />
 
-      {route.name === 'signin' && (
-        <SignInScreen
-          onSignedIn={() => {
-            setSignedIn(true);
-            setRoute({ name: 'sessions' });
-          }}
-        />
-      )}
+        {route.name === 'boot' && (
+          <View style={s.center}>
+            {bootError ? (
+              <>
+                <Notice tone="danger">{bootError}</Notice>
+                <Button label="Thử lại" onPress={() => setBootTick(t => t + 1)} />
+                <Button
+                  label="Đăng nhập bằng tài khoản khác"
+                  variant="ghost"
+                  onPress={() => {
+                    client.tokens.set(null);
+                    leave();
+                  }}
+                />
+              </>
+            ) : (
+              <ActivityIndicator color={colors.textMuted} />
+            )}
+          </View>
+        )}
 
-      {route.name === 'sessions' && (
-        <SessionsScreen
-          sessions={sessionViews}
-          loading={sessions.loading}
-          onOpenSession={openSession}
-          onNewSession={() => void newSession()}
-          onOpenSettings={() => setRoute({ name: 'storage' })}
-        />
-      )}
+        {route.name === 'signin' && (
+          <SignInScreen
+            apple={apple}
+            google={google}
+            notice={signInNotice}
+            onEmail={async (email, password, isSignUp) => {
+              const res = isSignUp
+                ? await client.signUp(email, password)
+                : await client.signIn(email, password);
+              enter(res.user);
+            }}
+            onOidc={async provider => {
+              const credential = await oidc?.signIn(provider);
+              if (!credential) return;
+              enter((await client.signInWithOIDC(credential)).user);
+            }}
+          />
+        )}
 
-      {route.name === 'tether' && (
-        <TetherScreen
-          title={route.title}
-          shots={shots}
-          // Chưa có tầng capture nên chưa có máy ảnh nào kết nối. Màn hình hiển
-          // thị "chưa kết nối" thay vì bịa ra một máy ảnh giả.
-          camera={null}
-          presets={presets}
-          presetId={presetId}
-          onOpenShot={shot => setRoute({ name: 'photo', shot })}
-          onBack={() => setRoute({ name: 'sessions' })}
-        />
-      )}
+        {route.name === 'sessions' && (
+          <SessionsScreen
+            sessions={sessionViews}
+            loading={sessions.loading}
+            error={sessions.error ? errorText(sessions.error) : null}
+            onRetry={sessions.reload}
+            hasMore={sessions.hasMore}
+            loadingMore={sessions.loadingMore}
+            onLoadMore={sessions.loadMore}
+            query={sessions.query}
+            onSearch={sessions.search}
+            onRename={sessions.rename}
+            onDelete={sessions.remove}
+            onOpenSession={openSession}
+            onCreateSession={createSession}
+            onOpenSettings={() => {
+              setDriveStatus(null);
+              setRoute({ name: 'storage' });
+            }}
+          />
+        )}
 
-      {route.name === 'photo' && (
-        <PhotoScreen
-          shot={route.shot}
-          presets={presets}
-          presetId={presetId}
-          onPresetChange={setPresetId}
-          onEdit={patch => void sync.putEdit(route.shot.id, patch)}
-          onBack={() => setRoute({ name: 'sessions' })}
-          onClientMode={() => setRoute({ name: 'client', shot: route.shot })}
-        />
-      )}
+        {route.name === 'tether' && (
+          <>
+            {sync.error ? (
+              <View style={s.banner}>
+                <Notice tone="danger">{errorText(sync.error)}</Notice>
+              </View>
+            ) : null}
+            {editError ? (
+              <View style={s.banner}>
+                <Notice tone="danger">{editError}</Notice>
+                <Button label="Đã hiểu" variant="ghost" onPress={dismissEditError} />
+              </View>
+            ) : null}
+            <TetherScreen
+              title={route.title}
+              shots={shots}
+              camera={camera}
+              tether={tether}
+              presets={[...presets.presets]}
+              presetId={session.presetId}
+              amount={session.amount}
+              tools={{
+                filter,
+                onFilterChange: setFilter,
+                selection,
+                onSelectionChange: setSelection,
+                batch,
+                onAction: cullMany,
+                onPasteLook: copied
+                  ? ids => void tools.batch?.apply(planPaste(copied, ids, sync.edits), 'Đã dán look cho')
+                  : undefined,
+                onUndo: () => void tools.batch?.undo(),
+                onRetry: () => void tools.batch?.retry(),
+                onDismiss: () => tools.batch?.dismiss(),
+                onExport: ids => setRoute({ ...route, name: 'export', ids }),
+                onSuggest: () => setRoute({ ...route, name: 'suggest' }),
+                onImport: () => setRoute({ ...route, name: 'import' }),
+                onShare: () => setRoute({ ...route, name: 'share' }),
+                off: tools.off,
+              }}
+              onOpenShot={opened => {
+                // Ảnh vừa chụp mà máy chủ chưa nhận thì chưa có id để lưu chỉnh sửa.
+                const known = shots.find(
+                  x => x.id === opened.id || (!!opened.clientId && x.clientId === opened.clientId),
+                );
+                if (known) {
+                  setRoute({
+                    name: 'photo',
+                    sessionId: route.sessionId,
+                    title: route.title,
+                    imageId: known.id,
+                  });
+                }
+              }}
+              onBack={back}
+            />
+          </>
+        )}
 
-      {route.name === 'client' && (
-        <ClientReviewScreen
-          shot={route.shot}
-          presets={presets}
-          presetId={presetId}
-          onExit={() => setRoute({ name: 'photo', shot: route.shot })}
-        />
-      )}
+        {(route.name === 'photo' || route.name === 'client') && !shot && (
+          <View style={s.center}>
+            <EmptyState
+              icon="◌"
+              title="Ảnh không còn trong buổi chụp"
+              body="Có thể ảnh vừa bị xoá từ một thiết bị khác."
+              action={
+                <Button
+                  label="Về lưới ảnh"
+                  onPress={() =>
+                    setRoute({ name: 'tether', sessionId: route.sessionId, title: route.title })
+                  }
+                />
+              }
+            />
+          </View>
+        )}
 
-      {route.name === 'storage' && (
-        <StorageScreen
-          options={storage.options}
-          selected={storage.selected}
-          usage={storage.usage}
-          onSelect={p => void storage.select(p)}
-          onBack={() => setRoute({ name: 'sessions' })}
-        />
-      )}
-    </View>
+        {route.name === 'photo' && shot && (
+          <PhotoScreen
+            shot={shot}
+            presets={[...presets.presets]}
+            look={look}
+            presetMissing={missing(look.presetId)}
+            onLookChange={saveLook}
+            copied={copied}
+            onCopyLook={setCopied}
+            error={editError}
+            onDismissError={dismissEditError}
+            onCull={action => cullShot(shot.id, action)}
+            position={position(order, shot.id)}
+            onPrevious={goTo(previousId(order, shot.id))}
+            onNext={goTo(nextId(order, shot.id))}
+            autoAdvance={autoAdvance}
+            onAutoAdvanceChange={setAutoAdvance}
+            onExport={
+              tools.off.export
+                ? undefined
+                : () => setRoute({ ...route, name: 'export', ids: [shot.id], imageId: shot.id })
+            }
+            onManagePresets={() => setRoute({ ...route, name: 'presets' })}
+            onBack={back}
+            onClientMode={() => setRoute({ ...route, name: 'client' })}
+          />
+        )}
+
+        {route.name === 'client' && shot && (
+          <ClientReviewScreen
+            shot={shot}
+            presets={[...presets.presets]}
+            presetId={look.presetId}
+            amount={look.amount}
+            adjustments={look}
+            onExit={back}
+          />
+        )}
+
+        {route.name === 'import' && (
+          <ImportScreen
+            title={route.title}
+            cameraId={tether.camera?.id ?? null}
+            load={tether.browseCard}
+            onImport={ids => {
+              if (tether.importItems(ids) > 0) back();
+            }}
+            error={tether.error}
+            onBack={back}
+          />
+        )}
+
+        {route.name === 'suggest' && tools.culling && (
+          <SuggestScreen
+            title={route.title}
+            shots={shots}
+            watcher={tools.culling}
+            onAction={cullMany}
+            footer={batchNotice}
+            onBack={back}
+          />
+        )}
+
+        {route.name === 'share' && tools.api && (
+          <ShareScreen
+            title={route.title}
+            shots={shots}
+            api={tools.api}
+            sessionId={route.sessionId}
+            copyText={copyText}
+            onBeforeCreate={prepareShare}
+            onServer={onServer}
+            onFlagPicks={ids => cullMany(ids, { type: 'flag', value: true })}
+            footer={batchNotice}
+            onBack={back}
+          />
+        )}
+
+        {route.name === 'export' && tools.exporter && (
+          <ExportScreen
+            title={route.title}
+            shots={shots}
+            exporter={tools.exporter}
+            ids={route.ids}
+            single={!!route.imageId}
+            onStart={startExport}
+            onOpenResult={job => {
+              if (!job.imageId) return;
+              client
+                .downloadUrl(job.imageId, 'export')
+                .then(t => openUrl(t.url))
+                .catch(e => setOpenError(errorText(e)));
+            }}
+            openError={openError}
+            onBack={() => {
+              setOpenError(null);
+              back();
+            }}
+          />
+        )}
+
+        {route.name === 'presets' && presets.store && (
+          <PresetsScreen
+            presets={presets.presets}
+            loading={presets.loading}
+            error={presets.error ? errorText(presets.error) : null}
+            onRetry={() => void presets.store?.reload()}
+            onCreate={(name, cube) => presets.store!.create(name, cube)}
+            onRename={(id, name) => presets.store!.rename(id, name)}
+            onDelete={id => presets.store!.remove(id)}
+            pickCubeFile={pickCubeFile}
+            onBack={back}
+          />
+        )}
+
+        {route.name === 'storage' && (
+          <StorageScreen
+            options={storage.options}
+            selected={storage.selected}
+            usage={storage.usage}
+            loading={storage.loading}
+            error={storage.error ? errorText(storage.error) : null}
+            onRetry={storage.reload}
+            onSelect={storage.select}
+            purchases={purchaseActions}
+            drive={{
+              open: async () => {
+                setDriveStatus(null);
+                const { url } = await client.driveAuthUrl();
+                await openUrl(url);
+              },
+              finish: finishDrive,
+              status: driveStatus,
+            }}
+            account={{
+              email: user?.email,
+              name: user?.name,
+              linkable: [
+                ...(apple.enabled ? (['apple'] as const) : []),
+                ...(google.enabled ? (['google'] as const) : []),
+              ],
+              link: async provider => {
+                const credential = await oidc?.signIn(provider);
+                if (!credential) return false;
+                await client.linkIdentity(credential);
+                return true;
+              },
+              signOut: () => {
+                // Đưa về đăng nhập ngay; máy chủ có trả lời hay không thì token
+                // cục bộ cũng đã bị xoá.
+                client.signOut().catch(() => {});
+                leave();
+              },
+              signOutEverywhere: async () => {
+                await client.signOutEverywhere();
+                leave();
+              },
+            }}
+            onBack={back}
+          />
+        )}
+      </View>
+    </PreviewUrlsContext.Provider>
   );
+}
+
+function cullLabel(action: CullAction): string {
+  switch (action.type) {
+    case 'rate':
+      return action.rating > 0 ? `Đã chấm ${action.rating} sao cho` : 'Đã xoá sao của';
+    case 'flag':
+      return action.value ? 'Đã gắn cờ' : 'Đã bỏ cờ';
+    case 'reject':
+      return action.value ? 'Đã loại' : 'Đã bỏ loại';
+  }
 }
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
+  center: { flex: 1, justifyContent: 'center', padding: spacing.xl, gap: spacing.md },
+  banner: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
 });

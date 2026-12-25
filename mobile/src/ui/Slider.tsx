@@ -17,11 +17,14 @@ import { colors, radius, spacing, typography } from './theme';
 export function Slider({
   value,
   onChange,
+  onCommit,
   label,
   format = v => `${Math.round(v * 100)}%`,
 }: {
   value: number;
   onChange: (v: number) => void;
+  /** Bắn MỘT lần khi thả tay. Chỗ đúng để lưu lên máy chủ. */
+  onCommit?: (v: number) => void;
   label?: string;
   format?: (v: number) => string;
 }) {
@@ -29,16 +32,34 @@ export function Slider({
   const widthRef = useRef(0);
   const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
+  // PanResponder chỉ dựng một lần, nên nó phải đọc callback qua ref. Bắt thẳng
+  // `onChange` là giữ mãi bản của lần vẽ đầu — kéo slider sẽ sửa tấm ảnh trước.
+  const callbacks = useRef({ onChange, onCommit });
+  callbacks.current = { onChange, onCommit };
+  const drag = useRef({ start: 0, value: 0 });
+
   const responder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
       onPanResponderGrant: e => {
-        if (widthRef.current > 0) onChange(clamp(e.nativeEvent.locationX / widthRef.current));
+        if (widthRef.current <= 0) return;
+        const v = clamp(e.nativeEvent.locationX / widthRef.current);
+        drag.current = { start: v, value: v };
+        callbacks.current.onChange(v);
       },
       onPanResponderMove: (_e, g) => {
-        if (widthRef.current > 0) onChange(clamp(g.moveX / widthRef.current));
+        if (widthRef.current <= 0) return;
+        // Tính theo quãng đã kéo. `moveX` là toạ độ MÀN HÌNH, chia thẳng cho bề
+        // rộng thanh sẽ lệch đúng bằng lề trái.
+        const v = clamp(drag.current.start + g.dx / widthRef.current);
+        drag.current.value = v;
+        callbacks.current.onChange(v);
       },
+      // Bị cướp cử chỉ (cuộc gọi đến, cuộn trang) cũng là kết thúc: giá trị đang
+      // hiện trên màn hình phải là giá trị được lưu.
+      onPanResponderRelease: () => callbacks.current.onCommit?.(drag.current.value),
+      onPanResponderTerminate: () => callbacks.current.onCommit?.(drag.current.value),
     }),
   ).current;
 

@@ -1,0 +1,955 @@
+/**
+ * Kiểm thử logic của ứng dụng — chạy trong Node, không cần backend.
+ *
+ * Phần lớn các bài ở đây dựng lại một THỨ TỰ sự kiện cụ thể: hai lệnh ghi về đích
+ * ngược nhau, máy khác ghi xen giữa, đổi buổi chụp khi mạng chưa trả lời. Những
+ * lỗi đó làm mất dữ liệu trong im lặng và gần như không tái hiện được bằng tay,
+ * nên server giả ở đây cho phép giữ từng câu trả lời lại và thả ra theo ý.
+ *
+ * Việc client khớp với server THẬT là chuyện của itest.ts.
+ *
+ * Chạy:
+ *   cd preview && npx tsx app-test.ts
+ */
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  ApiClient,
+  ApiError,
+  memoryTokenStore,
+  persistentTokenStore,
+  toApiError,
+  toBase64DataUri,
+  type EditRecord,
+  type ImageRecord,
+  type PutEditRequest,
+} from '@app/api/client';
+import { NEUTRAL } from '@app/color/adjust';
+import { cssAdjustFilter } from '@app/color/webFilter';
+import { copyLook } from '@app/features/adjust/clipboard';
+import { createFeaturesApi, type CullingReport, type Job } from '@app/features/api';
+import { planCull } from '@app/features/cull/selection';
+import { exifLine, toShotView } from '@app/screens/types';
+import { providerState } from '@app/state/authOptions';
+import { parseDriveCallback } from '@app/state/driveLink';
+import { BatchEditor } from '@app/state/batchEditor';
+import { CullingWatcher } from '@app/state/cullingReport';
+import { ExportTracker, matchesExport, settleLooks } from '@app/state/exportTracker';
+import { probeFeatures } from '@app/state/features';
+import {
+  effectiveLook,
+  lookPatch,
+  photoLookPatch,
+  savedLook,
+  unpinnedIds,
+  type PhotoLook,
+} from '@app/state/look';
+import { LookEditor } from '@app/state/lookEditor';
+import { credentialProblem, errorText } from '@app/state/messages';
+import { backFrom, sessionIdOf, type Route } from '@app/state/navigation';
+import { cubeProblem, PresetStore } from '@app/state/presets';
+import { PreviewUrls, previewUriFor } from '@app/state/previewUrls';
+import { buyStorage } from '@app/state/purchases';
+import { SessionList } from '@app/state/sessionList';
+import { SessionSync } from '@app/state/sessionSync';
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, ok: boolean, detail: unknown = '') {
+  if (ok) {
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } else {
+    failed++;
+    console.log(`  FAIL  ${name}${detail === '' ? '' : ' — ' + JSON.stringify(detail)}`);
+  }
+}
+
+async function codeOf(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+    return 'không lỗi';
+  } catch (e) {
+    return toApiError(e).code;
+  }
+}
+
+/** Đợi mọi việc đã sẵn sàng chạy xong. Không dựa vào thời gian thật. */
+async function settle() {
+  for (let i = 0; i < 5; i++) await new Promise<void>(r => setImmediate(r));
+}
+
+interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+  auth: string | null;
+}
+type Handler = (c: Call) => unknown | Promise<unknown>;
+
+class Reply {
+  constructor(
+    readonly status: number,
+    readonly body?: unknown,
+  ) {}
+}
+const fail = (status: number, code: string, message = '') => new Reply(status, { code, message });
+
+function fakeClient(handler: Handler, opts: { token?: string | null; timeoutMs?: number } = {}) {
+  const calls: Call[] = [];
+  let kicked = 0;
+  const client = new ApiClient({
+    baseUrl: 'http://x/',
+    tokens: memoryTokenStore(opts.token === undefined ? 'tok' : opts.token),
+    timeoutMs: opts.timeoutMs,
+    onUnauthorized: () => kicked++,
+    fetchImpl: (async (url: string, init: RequestInit) => {
+      const c: Call = {
+        method: init.method!,
+        path: url.replace('http://x', ''),
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+        auth: (init.headers as Record<string, string>).Authorization ?? null,
+      };
+      calls.push(c);
+      const out = await handler(c);
+      if (out instanceof Response) return out;
+      const r = out instanceof Reply ? out : new Reply(200, out);
+      return new Response(r.body === undefined ? null : JSON.stringify(r.body), {
+        status: r.status,
+      });
+    }) as unknown as typeof fetch,
+  });
+  return { client, calls, kicked: () => kicked };
+}
+
+function gate<T = void>() {
+  let open!: (v: T) => void;
+  const wait = new Promise<T>(r => (open = r));
+  return { wait, open };
+}
+
+function image(id: string, revision: number, over: Partial<ImageRecord> = {}): ImageRecord {
+  return {
+    id,
+    clientId: `c-${id}`,
+    filename: `${id}.NEF`,
+    format: 'NEF',
+    byteSize: 1,
+    capturedAt: '2026-08-26T09:00:00Z',
+    isRaw: true,
+    revision,
+    deleted: false,
+    updatedAt: '',
+    ...over,
+  };
+}
+
+/** Buổi chụp giả với bộ đếm revision như server thật: PUT ghi đè cả bản ghi. */
+class FakeSession {
+  rev = 0;
+  images: ImageRecord[] = [];
+  edits = new Map<string, EditRecord>();
+
+  addImage(id: string) {
+    this.images.push(image(id, ++this.rev));
+  }
+  put(imageId: string, r: PutEditRequest): EditRecord {
+    const e: EditRecord = {
+      imageId,
+      rating: r.rating,
+      flagged: r.flagged,
+      rejected: r.rejected,
+      presetId: r.presetId || undefined,
+      overrides: r.overrides,
+      revision: ++this.rev,
+      updatedAt: '',
+    };
+    this.edits.set(imageId, e);
+    return e;
+  }
+  changes(since: number) {
+    return {
+      images: this.images.filter(i => i.revision > since),
+      edits: [...this.edits.values()].filter(e => e.revision > since),
+      revision: this.rev,
+      hasMore: false,
+    };
+  }
+  handle: Handler = c => {
+    if (c.method === 'PUT') return this.put(c.path.split('/')[3]!, c.body as PutEditRequest);
+    return this.changes(Number(/since=(\d+)/.exec(c.path)![1]));
+  };
+}
+
+const full = (over: Partial<PutEditRequest> = {}): PutEditRequest => ({
+  rating: 0,
+  flagged: false,
+  rejected: false,
+  ...over,
+});
+
+async function syncTests() {
+  console.log('\nĐồng bộ và chỉnh sửa');
+
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    s.put('a', full({ rating: 4, presetId: 'p1', overrides: { amount: 0.5, exposure: 0.2 } }));
+    const { client } = fakeClient(s.handle);
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    await sync.putEdit('a', { flagged: true });
+    const e = s.edits.get('a')!;
+    check('gắn cờ không ghi rating 0 đè lên điểm đã chấm', e.rating === 4 && e.flagged, e);
+    check('gắn cờ giữ nguyên preset và cường độ', e.presetId === 'p1' && e.overrides?.amount === 0.5, e);
+
+    await sync.putEdit('a', { overrides: { amount: 0.9 } });
+    const o = s.edits.get('a')!.overrides!;
+    check('đổi cường độ không xoá override khác', o.amount === 0.9 && o.exposure === 0.2, o);
+  }
+
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    s.put('a', full({ rating: 5 }));
+    const { client, calls } = fakeClient(s.handle);
+    const sync = new SessionSync(client, 's');
+    await sync.putEdit('a', { flagged: true });
+    check('ghi trước lần đồng bộ đầu thì đồng bộ trước đã', calls[0]!.method === 'GET', calls[0]);
+    check('… nên điểm cũ còn nguyên', s.edits.get('a')!.rating === 5);
+  }
+
+  {
+    const { client, calls } = fakeClient(() => fail(500, 'internal'));
+    const sync = new SessionSync(client, 's');
+    await sync.putEdit('a', { flagged: true });
+    check('không đồng bộ được thì KHÔNG ghi mù', !calls.some(c => c.method === 'PUT'));
+    check('… và báo lỗi, hoàn tác', !!sync.getSnapshot().editError && !sync.getSnapshot().edits.has('a'));
+  }
+
+  {
+    // Máy khác ghi ảnh b (revision thấp hơn) giữa lúc ta đang ghi ảnh a.
+    const s = new FakeSession();
+    s.addImage('a');
+    s.addImage('b');
+    const { client } = fakeClient(s.handle);
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    s.put('b', full({ rating: 3 }));
+    await sync.putEdit('a', { rating: 1 });
+    await sync.sync();
+    check(
+      'ghi của ta không nhảy con trỏ qua thay đổi của máy khác',
+      sync.getSnapshot().edits.get('b')?.rating === 3,
+    );
+  }
+
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    const first = gate();
+    let puts = 0;
+    let most = 0;
+    let now = 0;
+    const { client, calls } = fakeClient(async c => {
+      if (c.method !== 'PUT') return s.handle(c);
+      most = Math.max(most, ++now);
+      if (puts++ === 0) await first.wait;
+      now--;
+      return s.handle(c);
+    });
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    const p1 = sync.putEdit('a', { rating: 1 });
+    const p2 = sync.putEdit('a', { rating: 2 });
+    const p3 = sync.putEdit('a', { flagged: true });
+    await settle();
+    const seen = sync.getSnapshot().edits.get('a')!;
+    check('giao diện thấy ngay mọi thay đổi còn đang gửi', seen.rating === 2 && seen.flagged, seen);
+    first.open();
+    await Promise.all([p1, p2, p3]);
+    const e = s.edits.get('a')!;
+    check('mỗi ảnh chỉ có một lệnh ghi trên đường', most === 1, most);
+    check('thay đổi dồn lại gộp thành một lệnh', calls.filter(c => c.method === 'PUT').length === 2);
+    check('kết quả cuối đúng thứ tự người dùng bấm', e.rating === 2 && e.flagged, e);
+  }
+
+  {
+    // Lệnh đầu hỏng khi lệnh sau đã xếp hàng: chỉ phần hỏng bị hoàn tác.
+    const s = new FakeSession();
+    s.addImage('a');
+    s.put('a', full({ rating: 3 }));
+    const first = gate();
+    let puts = 0;
+    const { client } = fakeClient(async c => {
+      if (c.method === 'PUT' && puts++ === 0) {
+        await first.wait;
+        return fail(500, 'internal');
+      }
+      return s.handle(c);
+    });
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    const p1 = sync.putEdit('a', { rating: 5 });
+    const p2 = sync.putEdit('a', { flagged: true });
+    await settle();
+    first.open();
+    await Promise.all([p1, p2]);
+    const e = sync.getSnapshot().edits.get('a')!;
+    check('hoàn tác không cuốn theo thay đổi bấm sau', e.rating === 3 && e.flagged, e);
+    check('server cũng nhận đúng như vậy', s.edits.get('a')!.rating === 3 && s.edits.get('a')!.flagged);
+  }
+
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    s.put('a', full({ presetId: 'da-xoa', overrides: { amount: 1 } }));
+    const { client, calls } = fakeClient(s.handle);
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    await sync.putEdit('a', { rating: 5 });
+    const e = s.edits.get('a')!;
+    check('chấm sao ảnh có preset đã xoá KHÔNG gỡ preset', e.rating === 5 && e.presetId === 'da-xoa', e);
+    check('… và chỉ gửi một lệnh', calls.filter(c => c.method === 'PUT').length === 1);
+  }
+
+  {
+    // Lướt nhanh: ảnh a hỏng, ảnh b xong ngay sau đó.
+    const s = new FakeSession();
+    s.addImage('a');
+    s.addImage('b');
+    let broken = true;
+    const { client } = fakeClient(c =>
+      c.method === 'PUT' && c.path.includes('/a/') && broken ? fail(500, 'internal') : s.handle(c),
+    );
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    const [ea, eb] = await Promise.all([sync.putEdit('a', { rating: 1 }), sync.putEdit('b', { rating: 2 })]);
+    check('putEdit trả lỗi của đúng ảnh hỏng', ea?.code === 'internal' && eb === null, [ea, eb]);
+    await sync.putEdit('b', { rating: 3 });
+    const st = sync.getSnapshot();
+    check('ảnh khác lưu xong không xoá mất thông báo lỗi', !!st.editError && st.editErrorImageId === 'a');
+    broken = false;
+    await sync.putEdit('a', { rating: 1 });
+    check('… lưu lại được chính ảnh đó thì hết lỗi', sync.getSnapshot().editError === null);
+
+    broken = true;
+    void sync.putEdit('a', { rating: 4 });
+    check('flush báo thay đổi không lưu được', (await sync.flush())?.code === 'internal');
+    check('flush khi không còn gì chờ thì yên lặng', (await sync.flush()) === null);
+  }
+
+  {
+    const s = new FakeSession();
+    s.addImage('a');
+    const g = gate();
+    let gets = 0;
+    const { client } = fakeClient(async c => {
+      const out = s.handle(c);
+      if (gets++ === 0) await g.wait;
+      return out;
+    });
+    const sync = new SessionSync(client, 's');
+    const p1 = sync.sync();
+    await settle();
+    s.addImage('b');
+    const p2 = sync.sync();
+    const p3 = sync.sync();
+    g.open();
+    await Promise.all([p1, p2, p3]);
+    check('sync gọi giữa chừng không bị bỏ', sync.getSnapshot().images.length === 2);
+    check('… và nhiều lượt gộp làm một', gets === 2, gets);
+    await sync.sync();
+    check('sync sau đó vẫn chạy', gets === 3, gets);
+  }
+
+  {
+    const slow = gate();
+    const { client } = fakeClient(async c => {
+      const id = c.path.split('/')[3]!;
+      if (id === 's1') await slow.wait;
+      return { images: [image(`cua-${id}`, 1)], edits: [], revision: 1, hasMore: false };
+    });
+    const s1 = new SessionSync(client, 's1');
+    const s2 = new SessionSync(client, 's2');
+    const p = s1.sync();
+    await s2.sync();
+    slow.open();
+    await p;
+    const ids = s2.getSnapshot().images.map(i => i.id);
+    check('kết quả về muộn không rò sang buổi chụp khác', ids.join() === 'cua-s2', ids);
+  }
+
+  {
+    const pages = [
+      { images: [image('a', 1), image('b', 2)], edits: [], revision: 2, hasMore: false },
+      { images: [image('a', 3, { deleted: true })], edits: [], revision: 3, hasMore: false },
+    ];
+    const { client } = fakeClient(() => pages.shift());
+    const sync = new SessionSync(client, 's');
+    await sync.sync();
+    await sync.sync();
+    check('ảnh bị xoá ở nơi khác biến mất khỏi lưới', sync.getSnapshot().images.map(i => i.id).join() === 'b');
+  }
+}
+
+async function clientTests() {
+  console.log('\nApiClient');
+
+  {
+    const { client } = fakeClient(() => new Promise(() => {}), { timeoutMs: 20 });
+    check('server im lặng thì hết hạn, báo network', (await codeOf(client.me())) === 'network');
+  }
+  {
+    const stuck = new Response(new ReadableStream({ start() {} }), { status: 200 });
+    const { client } = fakeClient(() => stuck, { timeoutMs: 20 });
+    check('đứt giữa chừng khi đang đọc thân cũng hết hạn', (await codeOf(client.me())) === 'network');
+  }
+  {
+    const { client, kicked } = fakeClient(() => fail(401, 'unauthorized'));
+    check('401 thường: lỗi unauthorized', (await codeOf(client.me())) === 'unauthorized');
+    check('… xoá token và đưa về đăng nhập', client.tokens.get() === null && kicked() === 1);
+  }
+  {
+    const { client, kicked } = fakeClient(() => fail(401, 'unauthorized'));
+    await codeOf(client.signIn('a@b', 'sai'));
+    await codeOf(client.linkIdentity({ provider: 'apple', idToken: 'x', nonce: 'y' }));
+    check('sai mật khẩu hoặc liên kết hỏng không đá người dùng ra', kicked() === 0 && client.tokens.get() === 'tok');
+  }
+  {
+    const g = gate();
+    const { client, kicked } = fakeClient(async () => {
+      await g.wait;
+      return fail(401, 'unauthorized');
+    });
+    const p = codeOf(client.me());
+    client.tokens.set('moi');
+    g.open();
+    await p;
+    check('401 của phiên cũ về muộn không xoá phiên mới', client.tokens.get() === 'moi' && kicked() === 0);
+  }
+  {
+    const { client, calls } = fakeClient(() => fail(500, 'internal'));
+    await codeOf(client.signOutEverywhere());
+    check('thu hồi mọi phiên hỏng thì KHÔNG giả vờ đã đăng xuất', client.tokens.get() === 'tok');
+    const p = codeOf(client.signOut());
+    check('đăng xuất thường xoá token ngay', client.tokens.get() === null);
+    await p;
+    check('… mà request vẫn mang token cũ', calls[1]!.auth === 'Bearer tok');
+  }
+  {
+    const { client } = fakeClient(() => ({ options: [{ provider: 'device', capabilities: null }], selected: '' }));
+    const o = await client.storageOptions();
+    check('capabilities null từ Go không làm sập màn hình', o.options[0]!.capabilities.length === 0 && o.selected === 'device');
+  }
+  for (const n of [0, 1, 2, 3, 20_000]) {
+    const b = Uint8Array.from({ length: n }, (_, i) => (i * 7) % 256);
+    const want = `data:image/png;base64,${Buffer.from(b).toString('base64')}`;
+    check(`base64 đúng với ${n} byte`, toBase64DataUri(b.buffer as ArrayBuffer, 'image/png') === want);
+  }
+  {
+    const disk: { v: string | null } = { v: 'cu' };
+    const make = () =>
+      persistentTokenStore({
+        read: async () => disk.v,
+        write: async t => void (await settle(), (disk.v = t)),
+        clear: async () => void (disk.v = null),
+      });
+    const t = make();
+    check('trước hydrate chưa có token', t.get() === null);
+    await t.hydrate();
+    check('hydrate nạp lại phiên đã lưu', t.get() === 'cu');
+    t.set('a');
+    t.set(null);
+    for (let i = 0; i < 4; i++) await settle();
+    check('ghi rồi xoá liền nhau: kho dừng ở trạng thái cuối', disk.v === null, disk.v);
+  }
+}
+
+async function listTests() {
+  console.log('\nDanh sách buổi chụp');
+  const row = (ID: string) => ({ ID, Name: ID, ShotCount: 7 });
+  let broken = false;
+  const { client, calls } = fakeClient(c => {
+    if (broken) return fail(500, 'internal');
+    return c.path.includes('before=')
+      ? { sessions: [row('b'), row('c')], nextBefore: '' }
+      : { sessions: [row('a'), row('b')], nextBefore: 'x/y=' };
+  });
+  const list = new SessionList(client, 2);
+  await list.reload();
+  check('trang đầu, còn nữa', list.getSnapshot().sessions.length === 2 && list.getSnapshot().hasMore);
+  await Promise.all([list.loadMore(), list.loadMore()]);
+  check('con trỏ được mã hoá trong URL', calls[1]!.path.includes('before=x%2Fy%3D'), calls[1]!.path);
+  check('cuộn bắn nhiều lần chỉ tải một trang', calls.length === 2, calls.length);
+  check('không lặp buổi chụp giữa hai trang', list.getSnapshot().sessions.map(s => s.ID).join() === 'a,b,c');
+  check('hết trang thì dừng', !list.getSnapshot().hasMore);
+  broken = true;
+  await list.reload();
+  check('tải lại hỏng: có lỗi, danh sách cũ còn', !!list.getSnapshot().error && list.getSnapshot().sessions.length === 3);
+  broken = false;
+  await list.reload();
+  check('thử lại thành công thì hết lỗi', list.getSnapshot().error === null);
+
+  console.log('\nTìm, đổi tên và xoá buổi chụp');
+  const rows = new Map([['a', 'Cưới Đức'], ['b', 'Kỷ yếu'], ['c', 'Cưới Lan']]);
+  let hold: Promise<void> | null = null;
+  let refuse: Reply | null = null;
+  const srv = fakeClient(async c => {
+    const id = c.path.split('/')[3] ?? '';
+    if (c.method !== 'GET' && refuse) return refuse;
+    if (c.method === 'PATCH') {
+      const b = c.body as { name: string; clientName: string };
+      rows.set(id, b.name);
+      return { ID: id, Name: b.name, ClientName: b.clientName };
+    }
+    if (c.method === 'DELETE') {
+      rows.delete(id);
+      return new Reply(204);
+    }
+    const q = decodeURIComponent(/q=([^&]*)/.exec(c.path)?.[1] ?? '');
+    // Chụp kết quả TRƯỚC khi chờ, như một câu truy vấn đang chạy.
+    const found = [...rows].filter(([, n]) => n.includes(q));
+    if (hold) await hold;
+    return { sessions: found.map(([ID, Name]) => ({ ID, Name, ClientName: '', ShotCount: 7 })), nextBefore: '' };
+  });
+  const s = new SessionList(srv.client, 50, 0);
+  const names = () => s.getSnapshot().sessions.map(x => x.Name).join();
+  const tick = async () => {
+    await new Promise(r => setTimeout(r, 5));
+    await settle();
+  };
+  await s.reload();
+
+  const before = srv.calls.length;
+  s.search('C');
+  s.search('Cư');
+  s.search('Cưới');
+  check('từ khoá hiện ngay, chưa chờ máy chủ', s.getSnapshot().query === 'Cưới' && s.getSnapshot().loading);
+  await tick();
+  check('gõ liền tay chỉ hỏi máy chủ một lần', srv.calls.length === before + 1, srv.calls.length - before);
+  check('tìm thấy đúng buổi', names() === 'Cưới Đức,Cưới Lan', names());
+
+  const slow = gate();
+  hold = slow.wait;
+  s.search('Kỷ');
+  await tick();
+  hold = null;
+  s.search('Lan');
+  slow.open();
+  await settle();
+  check('kết quả của từ khoá cũ về muộn không hiện ra', !names().includes('Kỷ yếu'), names());
+  await tick();
+  check('kết quả của từ khoá mới', names() === 'Cưới Lan', names());
+  s.search('');
+  await tick();
+
+  await s.rename('b', 'Kỷ yếu 12A', 'Lớp 12A');
+  const renamed = s.getSnapshot().sessions.find(x => x.ID === 'b');
+  check('đổi tên: cập nhật tại chỗ, giữ số ảnh', renamed?.Name === 'Kỷ yếu 12A' && renamed.ClientName === 'Lớp 12A' && renamed.ShotCount === 7, renamed);
+
+  refuse = fail(500, 'internal');
+  check('xoá hỏng: báo lỗi', (await codeOf(s.remove('a'))) === 'internal');
+  check('xoá hỏng: buổi chụp còn nguyên trong danh sách', names().includes('Cưới Đức'));
+  refuse = fail(404, 'not_found');
+  check('máy khác đã xoá trước thì không phải lỗi', (await codeOf(s.remove('a'))) === 'không lỗi' && !names().includes('Cưới Đức'));
+  refuse = null;
+  rows.delete('a');
+
+  const mid = gate();
+  hold = mid.wait;
+  const stale = s.reload();
+  await settle();
+  hold = null;
+  await s.remove('b');
+  mid.open();
+  await stale;
+  await settle();
+  check('danh sách tải dở không làm buổi đã xoá sống lại', names() === 'Cưới Lan', names());
+}
+
+async function presetTests() {
+  console.log('\nPreset và màu');
+  let recs = [{ id: 'p1', name: 'Ấm' }];
+  let lutCalls = 0;
+  const { client } = fakeClient(c => {
+    if (c.path.endsWith('/lut')) {
+      lutCalls++;
+      return new Response(Uint8Array.from([1, 2, 3]));
+    }
+    if (c.method === 'POST') {
+      const r = { id: 'p2', name: (c.body as { name: string }).name };
+      recs = [...recs, r];
+      return new Reply(201, r);
+    }
+    if (c.method === 'PUT') return { id: 'p1', name: (c.body as { name: string }).name };
+    if (c.method === 'DELETE') return new Reply(204);
+    return { presets: recs };
+  });
+  const store = new PresetStore(client);
+  await store.reload();
+  const names = () => store.getSnapshot().presets.map(p => p.name).join();
+  check('"Gốc" luôn đứng đầu với id rỗng', store.getSnapshot().presets[0]!.id === '' && names() === 'Gốc,Ấm');
+  check('LUT nạp thành data URI', store.getSnapshot().presets[1]!.lutUri === 'data:image/png;base64,AQID');
+  await store.create('Phim', 'x');
+  await store.rename('p1', 'Ấm hơn');
+  await settle();
+  check('nhập và đổi tên hiện ngay', names() === 'Gốc,Ấm hơn,Phim', names());
+  check('đổi tên không tải lại LUT', lutCalls === 2, lutCalls);
+  await store.remove('p1');
+  check('xoá hiện ngay', names() === 'Gốc,Phim', names());
+
+  check('.cube hợp lệ được nhận', cubeProblem('TITLE "x"\nLUT_3D_SIZE 2\n0 0 0') === null);
+  check('LUT 1D và chữ bất kỳ bị chặn', !!cubeProblem('LUT_1D_SIZE 2') && !!cubeProblem('xin chào') && !!cubeProblem(' '));
+
+  const e = (over: Partial<EditRecord>): EditRecord => ({
+    imageId: 'a', rating: 0, flagged: false, rejected: false, revision: 1, updatedAt: '', ...over,
+  });
+  check('chưa chọn màu thì không có look riêng', savedLook(e({ rating: 5 })) === null);
+  const gốc = savedLook(e(lookPatch({ presetId: '', amount: 0.4 })));
+  check('chủ ý chọn Gốc được phân biệt với chưa chọn', gốc?.presetId === '' && gốc.amount === 0.4);
+  const p = savedLook(e({ presetId: 'p1', overrides: { amount: 7 } }));
+  check('cường độ ngoài khoảng bị kẹp', p?.amount === 1);
+}
+
+async function previewTests() {
+  console.log('\nẢnh xem trước');
+  const assets = { preview: { storageKey: 'k1', byteSize: 1 } };
+  const none = new Map<string, string>();
+  check('bản cục bộ được ưu tiên', previewUriFor(image('a', 1, { assets }), new Map([['c-a', 'file:///a']])) === 'file:///a');
+  check('không có gì thì rỗng, KHÔNG phải storageKey', previewUriFor(image('a', 1), none) === '');
+  check('RAW gốc không bao giờ được đem hiển thị', previewUriFor(image('a', 1, { assets: { original: assets.preview } }), none) === '');
+  const uri = previewUriFor(image('a', 1, { assets }), none);
+
+  let now = 0;
+  let mode: 'ok' | 'headers' | 'broken' = 'ok';
+  const { client, calls } = fakeClient(() =>
+    mode === 'broken'
+      ? fail(404, 'not_found')
+      : {
+          url: `http://s3/${calls.length}`,
+          expiresAt: new Date(600_000).toISOString(),
+          ...(mode === 'headers' ? { headers: { Authorization: 'x' } } : {}),
+        },
+  );
+  const urls = new PreviewUrls(client, () => now);
+  const [u1, u2] = await Promise.all([urls.resolve(uri), urls.resolve(uri)]);
+  check('hai ô cùng ảnh chỉ xin một URL', u1 === 'http://s3/1' && u2 === u1 && calls.length === 1, [u1, u2]);
+  check('gọi đúng đường dẫn tier', calls[0]!.path === '/v1/images/a/assets/preview/download-url', calls[0]!.path);
+  now = 500_000;
+  await urls.resolve(uri);
+  check('còn hạn thì dùng lại', calls.length === 1);
+  now = 599_000;
+  await urls.resolve(uri);
+  check('sắp hết hạn thì xin mới', calls.length === 2);
+
+  mode = 'broken';
+  const other = previewUriFor(image('b', 1, { assets }), none);
+  now = 0;
+  check('lỗi thì trả null, không ném', (await urls.resolve(other)) === null);
+  await urls.resolve(other);
+  check('lỗi không bị hỏi dồn', calls.length === 3, calls.length);
+  mode = 'headers';
+  check('URL đòi header riêng thì coi như không xem được', (await urls.resolve(previewUriFor(image('d', 1, { assets }), none))) === null);
+
+  let most = 0;
+  let inflight = 0;
+  const slow = fakeClient(async () => {
+    most = Math.max(most, ++inflight);
+    await settle();
+    inflight--;
+    return { url: 'u', expiresAt: new Date(Date.now() + 1e6).toISOString() };
+  });
+  const many = new PreviewUrls(slow.client);
+  await Promise.all(Array.from({ length: 30 }, (_, i) => many.resolve(`asset://i${i}/preview?k=`)));
+  check('không quá 6 lượt xin song song, và không lượt nào kẹt', most === 6 && slow.calls.length === 30, most);
+}
+
+const NEUTRAL_LOOK: PhotoLook = { ...NEUTRAL, presetId: '', amount: 0.85 };
+
+async function lookTests() {
+  console.log('\nMàu của từng ảnh');
+  const e = (over: Partial<EditRecord>): EditRecord => ({
+    imageId: 'a', rating: 0, flagged: false, rejected: false, revision: 1, updatedAt: '', ...over,
+  });
+  const session = { presetId: 'phim', amount: 0.6 };
+  const bare = effectiveLook(e({ overrides: { exposure: 1 } }), session);
+  check('ảnh chưa chọn màu: màu chung, nhưng phơi sáng của riêng nó',
+    bare.presetId === 'phim' && bare.amount === 0.6 && bare.exposure === 1, bare);
+  const own = effectiveLook(e({ presetId: 'am', overrides: { amount: 0.3 } }), session);
+  check('ảnh có màu riêng thì bỏ qua màu chung', own.presetId === 'am' && own.amount === 0.3);
+  const copy = copyLook({ presetId: bare.presetId, overrides: { ...bare } });
+  check('chép look gồm cả màu chung đang hiện', copy.presetId === 'phim' && copy.adjustments.amount === 0.6);
+
+  const edits = new Map([['a', e({ rating: 3 })], ['b', e({ presetId: 'am' })], ['c', e(lookPatch({ presetId: '', amount: 1 }))]]);
+  check('chỉ ảnh chưa chọn màu mới cần ghi rõ trước khi xuất',
+    unpinnedIds(['a', 'b', 'c', 'd'], edits, session).join() === 'a,d');
+  check('màu chung là Gốc thì không cần ghi gì', unpinnedIds(['a'], edits, { presetId: '', amount: 1 }).length === 0);
+
+  const s = new FakeSession();
+  s.addImage('a');
+  s.addImage('b');
+  s.put('a', full({ overrides: { khoa_moi: 7 } }));
+  const { client } = fakeClient(s.handle);
+  const sync = new SessionSync(client, 's');
+  await sync.sync();
+  await sync.putEdit('a', photoLookPatch({ ...NEUTRAL_LOOK, exposure: 0.5 }));
+  const o = s.edits.get('a')!.overrides!;
+  check('lưu chỉnh màu giữ khoá lạ', o.khoa_moi === 7 && o.exposure === 0.5 && o.amount === 0.85, o);
+  check('presetId không lọt vào overrides', !('presetId' in o));
+
+  void sync.putEdit('a', { rating: 5 });
+  await settleLooks(sync, ['a', 'b'], session);
+  check('trước khi xuất: ảnh chưa chọn màu nhận màu chung', s.edits.get('b')?.presetId === 'phim', s.edits.get('b'));
+  check('… ảnh đã có màu giữ nguyên, thay đổi đang chờ đã tới nơi',
+    s.edits.get('a')!.presetId === undefined && s.edits.get('a')!.rating === 5);
+  const deaf = fakeClient(c => (c.method === 'PUT' ? fail(500, 'internal') : s.handle(c)));
+  const sync2 = new SessionSync(deaf.client, 's');
+  await sync2.sync();
+  s.edits.delete('b');
+  check('không ghi được màu thì DỪNG xuất', (await codeOf(settleLooks(sync2, ['moi'], session))) === 'internal');
+
+  console.log('\nChỉnh màu: hoàn tác và lưu');
+  const saves: PhotoLook[] = [];
+  const ed = new LookEditor(NEUTRAL_LOOK, l => saves.push(l));
+  for (let i = 1; i <= 30; i++) ed.change({ exposure: i / 30 }, 'exposure');
+  check('đang kéo thì chưa lưu gì', saves.length === 0);
+  ed.commit();
+  check('thả tay lưu đúng một lần, giá trị cuối', saves.length === 1 && saves[0]!.exposure === 1, saves);
+  ed.apply({ presetId: 'phim' });
+  ed.undo();
+  check('hoàn tác chọn preset cũng được lưu', saves.length === 3 && saves[2]!.presetId === '' && saves[2]!.exposure === 1);
+  ed.undo();
+  check('hoàn tác tiếp về trước khi kéo', saves[3]!.exposure === 0);
+  ed.redo();
+  check('làm lại cũng lưu', saves[4]!.exposure === 1);
+  ed.change({ contrast: 0.4 }, 'contrast');
+  ed.change({ contrast: 0 }, 'contrast');
+  ed.commit();
+  check('kéo đi kéo về không gửi gì', saves.length === 5);
+
+  ed.receive({ ...ed.getSnapshot().present });
+  check('bản ghi của chính mình về lại không làm mất lịch sử', ed.getSnapshot().past.length === 1);
+  ed.receive(NEUTRAL_LOOK);
+  check('lưu hỏng: ảnh về màu cũ', ed.getSnapshot().present.exposure === 0);
+  check('… và nút hoàn tác không trỏ về đúng thứ đang hiện', ed.getSnapshot().past.length === 0);
+  ed.change({ tint: 0.5 }, 'tint');
+  ed.receive({ ...NEUTRAL_LOOK, tint: -1 });
+  check('máy khác ghi giữa lúc kéo không giật thanh trượt', ed.getSnapshot().present.tint === 0.5);
+
+  check('CSS xấp xỉ: trung tính là không có filter', cssAdjustFilter(NEUTRAL) === '' && cssAdjustFilter(null) === '');
+  check('CSS xấp xỉ: tăng sáng ra brightness > 1',
+    Number(/brightness\(([\d.]+)\)/.exec(cssAdjustFilter({ ...NEUTRAL, exposure: 1 }))?.[1]) > 1);
+}
+
+async function batchTests() {
+  console.log('\nSửa hàng loạt');
+  const s = new FakeSession();
+  for (const id of ['a', 'b', 'c']) s.addImage(id);
+  s.put('a', full({ rating: 2, flagged: true }));
+  let broken = 'b';
+  const { client } = fakeClient(c =>
+    c.method === 'PUT' && c.path.includes(`/${broken}/`) ? fail(500, 'internal') : s.handle(c),
+  );
+  const sync = new SessionSync(client, 's');
+  await sync.sync();
+  const batch = new BatchEditor((id, p) => sync.putEdit(id, p));
+  const plan = planCull(['a', 'b', 'c'], sync.getSnapshot().edits, { type: 'reject', value: true });
+  const running = batch.apply(plan, 'Đã loại');
+  check('đang chạy một lô thì không nhận lô khác', (await batch.apply(plan, 'x')) === false);
+  await running;
+  const st = batch.getSnapshot();
+  check('nói rõ mấy ảnh được, mấy ảnh hỏng',
+    st.failed.length === 1 && !!st.message?.includes('2 ảnh') && !!st.message.includes('1 ảnh chưa lưu'), st.message);
+  check('hoàn tác chỉ gồm ảnh đã lưu', st.undo.map(p => p.imageId).sort().join() === 'a,c');
+  broken = '-';
+  await batch.retry();
+  check('thử lại đúng ảnh hỏng', s.edits.get('b')?.rejected === true && batch.getSnapshot().failed.length === 0);
+  await batch.undo();
+  const a = s.edits.get('a')!;
+  check('hoàn tác cả lô, kể cả phần thử lại',
+    ['a', 'b', 'c'].every(id => !s.edits.get(id)!.rejected) && a.flagged && a.rating === 2, a);
+  check('hoàn tác xong thì hết nút hoàn tác', batch.getSnapshot().undo.length === 0);
+}
+
+async function toolTests() {
+  console.log('\nXuất ảnh, gợi ý, tính năng chưa bật');
+  const now = { sleep: async () => {} };
+  const job = (id: string, status: Job['status'], imageId = id): Job => ({ id, kind: 'export', status, imageId });
+
+  {
+    const t = new ExportTracker({
+      exportImage: async id => {
+        if (id === 'raw') throw new ApiError('conflict', 'chưa có JPEG', 409);
+        if (id === 'loi') throw new ApiError('internal', '', 500);
+        return { jobId: `j-${id}`, status: 'queued' };
+      },
+      exportSession: async () => ({ jobIds: [], count: 0, skipped: 3 }),
+      getJob: async id => {
+        if (id.startsWith('khong-xep')) throw new Error('không được hỏi việc này');
+        return job(id, 'done', id.slice(2));
+      },
+    }, now);
+    await t.startImages(['x', 'raw', 'loi'], {});
+    await settle();
+    const st = t.getSnapshot();
+    check('ảnh chưa có JPEG tính là bỏ qua, không phải lỗi', st.skipped === 1);
+    check('ảnh không xếp được vẫn hiện trong danh sách',
+      st.jobs?.map(j => `${j.imageId}:${j.status}`).sort().join() === 'loi:failed,x:done', st.jobs);
+    check('theo dõi tới khi xong', st.outcome === 'finished');
+    check('mọi ảnh đều hỏng thì ném lỗi', (await codeOf(t.startImages(['loi'], {}))) === 'internal');
+    await t.startSession('s', {});
+    await settle();
+    check('xuất cả buổi mà không có ảnh nào: vẫn báo số bỏ qua', t.getSnapshot().skipped === 3 && t.getSnapshot().jobs?.length === 0);
+  }
+  {
+    let finish = false;
+    let wake = () => {};
+    const t = new ExportTracker({
+      exportImage: async id => ({ jobId: id, status: 'queued' }),
+      exportSession: async () => ({ jobIds: [], count: 0, skipped: 0 }),
+      getJob: async id => job(id, finish ? 'done' : 'running'),
+    }, { sleep: () => new Promise(r => { wake = r; }) });
+    await t.startImages(['x'], {});
+    await settle();
+    t.stop();
+    wake();
+    await settle();
+    check('dừng theo dõi được báo là đã dừng', t.getSnapshot().outcome === 'cancelled');
+    finish = true;
+    t.resume();
+    await settle();
+    check('theo dõi lại thì thấy kết quả', t.getSnapshot().outcome === 'finished' && t.getSnapshot().jobs?.[0]?.status === 'done');
+  }
+
+  check('số ảnh sẽ xuất không tính ảnh đã loại',
+    !matchesExport({ rejected: true, rating: 5, flagged: true }, {}) &&
+      matchesExport({ rejected: false, rating: 3, flagged: true }, { minRating: 3, flaggedOnly: true }) &&
+      !matchesExport({ rejected: false, rating: 2, flagged: true }, { minRating: 3 }));
+
+  {
+    const report = (done: number, pending: number): CullingReport => ({
+      status: { done, pending, failed: 0, skipped: 1 }, images: [], groups: [],
+    });
+    const answers = [report(0, 0), report(1, 2), report(3, 0)];
+    let asked = 0;
+    const w = new CullingWatcher(
+      { analyzeSession: async () => ({ queued: 3 }), getCulling: async () => answers[Math.min(asked++, 2)]! },
+      's',
+      async () => {},
+    );
+    await w.watch();
+    check('chưa phân tích thì không hiện "không có gợi ý nào"', w.getSnapshot().report === null);
+    await w.analyze();
+    const st = w.getSnapshot();
+    check('hỏi lại tới khi máy chủ đo xong', st.report?.status.done === 3 && asked === 3 && !st.analyzing, asked);
+  }
+  {
+    const off = new ApiError('not_configured', '', 501);
+    const no = new ApiError('not_found', '', 404);
+    const lost = new ApiError('network', '');
+    const found = await probeFeatures({
+      getJob: async () => { throw off; },
+      getCulling: async () => { throw no; },
+      listShares: async () => { throw lost; },
+    });
+    check('chỉ 501 mới là chưa bật; 404 và mất mạng thì không', JSON.stringify(found) === '{"export":true}', found);
+  }
+  {
+    const { client, calls } = fakeClient(() => ({ jobIds: null, count: 0 }));
+    const api = createFeaturesApi((m, p, b) => client.request(m, p, b));
+    await api.exportSession('s 1', { longEdge: 2048 });
+    check('API tính năng dùng chung token của ApiClient',
+      calls[0]!.auth === 'Bearer tok' && calls[0]!.path === '/v1/sessions/s%201/export', calls[0]);
+  }
+}
+
+async function restTests() {
+  console.log('\nĐiều hướng, đăng nhập, lưu trữ');
+  const ctx = { sessionId: 's', title: 'T' };
+  const photo: Route = { name: 'photo', imageId: 'a', ...ctx };
+  for (const name of ['photo', 'client', 'presets'] as const) {
+    check(`màn hình ${name} vẫn giữ buổi chụp`, sessionIdOf({ ...photo, name }) === 's');
+  }
+  check('từ ảnh quay về LƯỚI, không về danh sách', JSON.stringify(backFrom(photo)) === JSON.stringify({ name: 'tether', ...ctx }));
+  const fromClient = backFrom({ ...photo, name: 'client' });
+  check('từ chế độ khách quay về đúng ảnh', fromClient.name === 'photo' && fromClient.imageId === 'a');
+
+  for (const name of ['suggest', 'share'] as const) {
+    check(`bảng ${name} giữ buổi chụp và quay về lưới`,
+      sessionIdOf({ name, ...ctx }) === 's' && backFrom({ name, ...ctx }).name === 'tether');
+  }
+  const fromPhoto = backFrom({ name: 'export', ids: ['a'], imageId: 'a', ...ctx });
+  check('xuất một ảnh xong quay về đúng ảnh', fromPhoto.name === 'photo' && fromPhoto.imageId === 'a');
+  check('xuất cả buổi xong quay về lưới', backFrom({ name: 'export', ids: null, ...ctx }).name === 'tether');
+
+  const adapter = { isAvailable: () => true, signIn: async () => null };
+  const server = { password: true, apple: true, google: false };
+  check('không có SDK native thì khoá nút', !providerState('apple', server, false, null).enabled);
+  check('máy chủ chưa bật thì khoá nút, có lý do', !providerState('google', server, false, adapter).enabled && !!providerState('google', server, false, adapter).reason);
+  check('đủ cả hai thì mở nút', providerState('apple', server, false, adapter).enabled);
+
+  check('form: email sai, mật khẩu ngắn', !!credentialProblem('abc', 'x', false) && !!credentialProblem('a@b.c', 'ngan', true));
+  check('form: đăng nhập không áp luật 12 ký tự', credentialProblem('a@b.c', 'ngan', false) === null);
+  const err = (code: string) => Object.assign(new Error('RAW'), { name: 'ApiError', code });
+  check('link_required có hướng dẫn riêng', errorText(err('link_required'), 'oidc').includes('liên kết'));
+  check('401 lúc đăng nhập khác 401 giữa chừng', errorText(err('unauthorized'), 'signin') !== errorText(err('unauthorized')));
+  check('thông báo của server không lọt ra ngoài', !errorText(err('internal')).includes('RAW'));
+
+  const cb = parseDriveCallback(' https://a.b/cb?state=s%2B1&code=4%2FabC&scope=x#frag ');
+  check('đọc được code và state', cb?.kind === 'ok' && cb.code === '4/abC' && cb.state === 's+1', cb);
+  check('deep link scheme riêng cũng đọc được', parseDriveCallback('camera://drive?code=c&state=s')?.kind === 'ok');
+  check('người dùng từ chối', parseDriveCallback('x://y?error=access_denied&state=s')?.kind === 'denied');
+  check('URL khác bị bỏ qua', parseDriveCallback('x://y?code=c') === null && parseDriveCallback('http://127.0.0.1:5199/') === null);
+
+  let finished = 0;
+  let accept = false;
+  const { client } = fakeClient(() => (accept ? {} : fail(500, 'internal')));
+  const receipt = { platform: 'apple' as const, receipt: 'r', finish: async () => void finished++ };
+  const shop = { offers: async () => [], purchase: async () => receipt, unfinished: async () => [receipt] };
+  await codeOf(buyStorage(client, shop, 'x'));
+  check('server hỏng thì KHÔNG đóng giao dịch', finished === 0);
+  accept = true;
+  check('server nhận rồi mới đóng', (await buyStorage(client, shop, 'x')) && finished === 1);
+  check('huỷ mua không phải lỗi', !(await buyStorage(client, { ...shop, purchase: async () => null }, 'x')));
+
+  console.log('\nHiển thị');
+  const bare = toShotView(image('a', 1), undefined, '');
+  const tuned = toShotView(image('a', 1), { imageId: 'a', rating: 0, flagged: false, rejected: false, revision: 1, updatedAt: '', overrides: { exposure: 9 } }, '');
+  check('lưới nhận chỉnh màu đã lưu, đã kẹp khoảng', tuned.adjustments?.exposure === 3 && tuned.capturedAt === '2026-08-26T09:00:00Z');
+  check('EXIF thiếu hết thì dòng thông số rỗng', exifLine(bare) === '', exifLine(bare));
+  const some = toShotView(image('a', 1, { exif: { iso: 400, shutter: '1/250', focal: null } }), undefined, '');
+  check('EXIF thiếu một phần chỉ hiện phần có', exifLine(some) === '1/250 · ISO 400', exifLine(some));
+}
+
+function sourceTests() {
+  console.log('\nRanh giới mã nguồn');
+  const root = fileURLToPath(new URL('../mobile/src/', import.meta.url).href);
+  const bad = readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter(f => /\.tsx?$/.test(f) && !f.startsWith('demo'))
+    .filter(f => /from '[^']*demo\/fixtures'/.test(readFileSync(root + f, 'utf8')));
+  check('mã sản phẩm không import dữ liệu mẫu', bad.length === 0, bad);
+}
+
+async function main() {
+  console.log('Kiểm thử logic ứng dụng');
+  await syncTests();
+  await clientTests();
+  await listTests();
+  await presetTests();
+  await previewTests();
+  await lookTests();
+  await batchTests();
+  await toolTests();
+  await restTests();
+  sourceTests();
+  console.log(`\n${passed} đạt, ${failed} hỏng`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch(e => {
+  console.error('\nLỗi không mong đợi:', e);
+  process.exit(1);
+});

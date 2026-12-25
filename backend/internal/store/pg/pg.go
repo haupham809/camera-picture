@@ -7,8 +7,10 @@ package pg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -70,6 +72,90 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (store.Session
 		sess.ClientName = *clientName
 	}
 	return sess, nil
+}
+
+// ListSessions phân trang theo khoá (started_at, id).
+//
+// So sánh cả BỘ hai cột một lần để Postgres dùng được chỉ mục, và để hai buổi chụp
+// trùng giờ không bị lặp hay bỏ sót ở ranh giới trang.
+func (s *Store) ListSessions(ctx context.Context, userID, query string, limit int, before *store.SessionCursor) ([]store.SessionSummary, error) {
+	var at *time.Time
+	var id *string
+	if before != nil {
+		at, id = &before.StartedAt, &before.ID
+	}
+
+	// LIMIT nằm trong truy vấn con để chỉ đếm ảnh cho đúng trang đang trả về, không
+	// phải cho mọi buổi chụp người dùng từng có.
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.id, p.user_id, p.name, p.client_name, p.started_at, p.revision,
+		       (SELECT count(*) FROM images i WHERE i.session_id = p.id AND i.deleted_at IS NULL)
+		FROM (
+			SELECT * FROM sessions
+			WHERE user_id = $1
+			  AND NOT EXISTS (
+			      SELECT 1 FROM unnest($5::text[]) AS word
+			      WHERE strpos(`+foldSQL("name || ' ' || COALESCE(client_name, '')")+`, word) = 0)
+			  AND ($2::timestamptz IS NULL OR (started_at, id) < ($2::timestamptz, $3::uuid))
+			ORDER BY started_at DESC, id DESC
+			LIMIT $4
+		) p
+		ORDER BY p.started_at DESC, p.id DESC`,
+		userID, at, id, store.ClampSessionLimit(limit), store.SearchWords(query))
+	if err != nil {
+		return nil, listSessionsError(err)
+	}
+	defer rows.Close()
+
+	out := []store.SessionSummary{}
+	for rows.Next() {
+		var sess store.SessionSummary
+		var clientName *string
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.Name, &clientName,
+			&sess.StartedAt, &sess.Revision, &sess.ShotCount); err != nil {
+			return nil, fmt.Errorf("đọc dòng buổi chụp: %w", err)
+		}
+		if clientName != nil {
+			sess.ClientName = *clientName
+		}
+		out = append(out, sess)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, listSessionsError(err)
+	}
+	return out, nil
+}
+
+// foldSQL là bản SQL của store.FoldText.
+//
+// Bỏ dấu TRƯỚC rồi mới hạ chữ thường: lower() của Postgres phụ thuộc locale của cơ sở
+// dữ liệu, và với locale C nó bỏ qua mọi chữ có dấu.
+func foldSQL(expr string) string {
+	return `lower(translate(regexp_replace(normalize(` + expr + `, NFD), '[\u0300-\u036f]', '', 'g'), 'đĐ', 'dd'))`
+}
+
+func (s *Store) RenameSession(ctx context.Context, sessionID, name, clientName string) (store.Session, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET name = $2, client_name = $3 WHERE id = $1`,
+		sessionID, name, nullIfEmpty(clientName))
+	if err != nil {
+		if isInvalidUUID(err) {
+			return store.Session{}, store.ErrNotFound
+		}
+		return store.Session{}, fmt.Errorf("đổi tên buổi chụp: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.Session{}, store.ErrNotFound
+	}
+	return s.GetSession(ctx, sessionID)
+}
+
+// listSessionsError: userID lấy từ phiên đăng nhập nên luôn đúng định dạng — UUID
+// hỏng ở đây chỉ có thể đến từ con trỏ do client gửi.
+func listSessionsError(err error) error {
+	if isInvalidUUID(err) {
+		return store.ErrInvalidCursor
+	}
+	return fmt.Errorf("liệt kê buổi chụp: %w", err)
 }
 
 // allocRevisions cấp một DẢI revision liên tiếp trong một lần cập nhật.
@@ -141,14 +227,23 @@ func (s *Store) BatchUpsertImages(ctx context.Context, sessionID string, in []pr
 			isNew bool
 		}
 		var changed []pending
+		queued := map[string]int{}
 		for _, item := range in {
+			// Cùng clientId xuất hiện hai lần trong MỘT lô: lấy bản sau. Chèn cả hai
+			// sẽ vi phạm UNIQUE và làm hỏng cả lô, rồi client retry lô đó mãi mãi.
+			if i, dup := queued[item.ClientID]; dup {
+				changed[i].item = item
+				continue
+			}
 			row, ok := existing[item.ClientID]
 			if !ok {
+				queued[item.ClientID] = len(changed)
 				changed = append(changed, pending{item: item, id: ids.New(), isNew: true})
 				continue
 			}
 			res.IDs[item.ClientID] = row.id
 			if !sameImage(row, item) {
+				queued[item.ClientID] = len(changed)
 				changed = append(changed, pending{item: item, id: row.id})
 			}
 		}
@@ -168,18 +263,22 @@ func (s *Store) BatchUpsertImages(ctx context.Context, sessionID string, in []pr
 				res.Created++
 				batch.Queue(`
 					INSERT INTO images (id, session_id, client_id, filename, format,
-						byte_size, captured_at, is_raw, revision, created_at, updated_at)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)`,
+						byte_size, captured_at, is_raw, revision, created_at, updated_at,
+						camera_ref, exif)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12)`,
 					p.id, sessionID, p.item.ClientID, p.item.Filename, string(p.item.Format),
-					p.item.ByteSize, p.item.CapturedAt, p.item.IsRaw, rev, now)
+					p.item.ByteSize, p.item.CapturedAt, p.item.IsRaw, rev, now,
+					nullIfEmpty(p.item.CameraID), exifOrEmpty(p.item.EXIF))
 			} else {
 				res.Updated++
 				batch.Queue(`
 					UPDATE images SET filename=$2, format=$3, byte_size=$4,
-						captured_at=$5, is_raw=$6, revision=$7, updated_at=$8
+						captured_at=$5, is_raw=$6, revision=$7, updated_at=$8,
+						camera_ref=$9, exif=$10
 					WHERE id = $1`,
 					p.id, p.item.Filename, string(p.item.Format), p.item.ByteSize,
-					p.item.CapturedAt, p.item.IsRaw, rev, now)
+					p.item.CapturedAt, p.item.IsRaw, rev, now,
+					nullIfEmpty(p.item.CameraID), exifOrEmpty(p.item.EXIF))
 			}
 		}
 		if batch.Len() > 0 {
@@ -209,11 +308,14 @@ type imageRow struct {
 	byteSize   int64
 	capturedAt time.Time
 	isRaw      bool
+	cameraRef  string
+	exif       map[string]any
 }
 
 func existingImages(ctx context.Context, tx pgx.Tx, sessionID string, clientIDs []string) (map[string]imageRow, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT client_id, id, filename, format, byte_size, captured_at, is_raw
+		SELECT client_id, id, filename, format, byte_size, captured_at, is_raw,
+		       COALESCE(camera_ref, ''), exif
 		FROM images WHERE session_id = $1 AND client_id = ANY($2)`, sessionID, clientIDs)
 	if err != nil {
 		return nil, fmt.Errorf("đọc ảnh có sẵn: %w", err)
@@ -224,7 +326,8 @@ func existingImages(ctx context.Context, tx pgx.Tx, sessionID string, clientIDs 
 	for rows.Next() {
 		var cid string
 		var r imageRow
-		if err := rows.Scan(&cid, &r.id, &r.filename, &r.format, &r.byteSize, &r.capturedAt, &r.isRaw); err != nil {
+		if err := rows.Scan(&cid, &r.id, &r.filename, &r.format, &r.byteSize, &r.capturedAt, &r.isRaw,
+			&r.cameraRef, &r.exif); err != nil {
 			return nil, err
 		}
 		out[cid] = r
@@ -239,7 +342,36 @@ func sameImage(r imageRow, in protocol.ImageInput) bool {
 		// So sánh bằng Equal chứ không phải ==: Postgres trả về múi giờ của phiên,
 		// nên hai time.Time cùng thời điểm có thể khác Location và == sẽ sai.
 		r.capturedAt.Equal(in.CapturedAt) &&
-		r.isRaw == in.IsRaw
+		r.isRaw == in.IsRaw &&
+		r.cameraRef == in.CameraID &&
+		sameEXIF(r.exif, in.EXIF)
+}
+
+// sameEXIF so sánh sau khi đưa cả hai về dạng JSON: số nguyên trong Go và số đọc
+// lại từ jsonb khác KIỂU dù cùng giá trị, và so sánh thẳng sẽ coi mọi lần gửi lại
+// là thay đổi — đẩy revision lên mãi.
+func sameEXIF(a, b map[string]any) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(canonicalJSON(a), canonicalJSON(b))
+}
+
+func canonicalJSON(m map[string]any) any {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	var out any
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func exifOrEmpty(m map[string]any) map[string]any {
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
 }
 
 func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limit int) (protocol.ChangesResponse, error) {
@@ -262,6 +394,7 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 		WITH merged AS (
 			SELECT i.revision, 'image' AS kind, i.id AS image_id, i.client_id,
 			       i.filename, i.format, i.byte_size, i.captured_at, i.is_raw,
+			       i.camera_ref, i.exif,
 			       i.deleted_at IS NOT NULL AS deleted, i.updated_at,
 			       NULL::uuid AS preset_id, NULL::jsonb AS overrides,
 			       NULL::smallint AS rating, NULL::boolean AS flagged,
@@ -272,6 +405,7 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			UNION ALL
 
 			SELECT e.revision, 'edit', e.image_id, NULL, NULL, NULL, NULL, NULL, NULL,
+			       NULL, NULL,
 			       false, e.updated_at,
 			       e.preset_id, e.overrides, e.rating, e.flagged, e.rejected,
 			       e.updated_by_device
@@ -310,6 +444,8 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			byteSize                   *int64
 			capturedAt                 *time.Time
 			isRaw                      *bool
+			cameraRef                  *string
+			exif                       map[string]any
 			deleted                    bool
 			updatedAt                  time.Time
 			presetID                   *string
@@ -319,7 +455,7 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			device                     *string
 		)
 		if err := rows.Scan(&rev, &kind, &imageID, &clientID, &filename, &format,
-			&byteSize, &capturedAt, &isRaw, &deleted, &updatedAt,
+			&byteSize, &capturedAt, &isRaw, &cameraRef, &exif, &deleted, &updatedAt,
 			&presetID, &overrides, &rating, &flagged, &rejected, &device); err != nil {
 			return protocol.ChangesResponse{}, fmt.Errorf("đọc dòng thay đổi: %w", err)
 		}
@@ -345,6 +481,12 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			}
 			if isRaw != nil {
 				rec.IsRaw = *isRaw
+			}
+			if cameraRef != nil {
+				rec.CameraID = *cameraRef
+			}
+			if len(exif) > 0 {
+				rec.EXIF = exif
 			}
 			resp.Images = append(resp.Images, rec)
 		} else {
@@ -398,7 +540,7 @@ func (s *Store) attachAssets(ctx context.Context, imgs []protocol.ImageRecord) e
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT image_id, tier, storage_key, byte_size, width, height
+		SELECT image_id, tier, provider, storage_key, byte_size, width, height
 		FROM image_assets WHERE image_id = ANY($1)`, idList)
 	if err != nil {
 		return fmt.Errorf("đọc asset: %w", err)
@@ -407,16 +549,16 @@ func (s *Store) attachAssets(ctx context.Context, imgs []protocol.ImageRecord) e
 
 	byImage := map[string]map[protocol.AssetTier]protocol.AssetRecord{}
 	for rows.Next() {
-		var imgID, tier, key string
+		var imgID, tier, provider, key string
 		var size int64
 		var w, h *int32
-		if err := rows.Scan(&imgID, &tier, &key, &size, &w, &h); err != nil {
+		if err := rows.Scan(&imgID, &tier, &provider, &key, &size, &w, &h); err != nil {
 			return err
 		}
 		if byImage[imgID] == nil {
 			byImage[imgID] = map[protocol.AssetTier]protocol.AssetRecord{}
 		}
-		rec := protocol.AssetRecord{StorageKey: key, ByteSize: size}
+		rec := protocol.AssetRecord{Provider: provider, StorageKey: key, ByteSize: size}
 		if w != nil {
 			rec.Width = int(*w)
 		}
@@ -488,48 +630,16 @@ func (s *Store) PutEdit(ctx context.Context, imageID string, in protocol.PutEdit
 	return rec, err
 }
 
-func (s *Store) ConfirmAsset(ctx context.Context, imageID string, in protocol.ConfirmAssetRequest) error {
-	return s.inTx(ctx, func(tx pgx.Tx) error {
-		sessionID, err := sessionOfImageTx(ctx, tx, imageID)
-		if err != nil {
-			return err
-		}
-
-		_, err = tx.Exec(ctx, `
-			INSERT INTO image_assets (image_id, tier, storage_key, byte_size, width, height)
-			VALUES ($1,$2,$3,$4,$5,$6)
-			ON CONFLICT (image_id, tier) DO UPDATE SET
-				storage_key = EXCLUDED.storage_key,
-				byte_size = EXCLUDED.byte_size,
-				width = EXCLUDED.width,
-				height = EXCLUDED.height`,
-			imageID, string(in.Tier), in.StorageKey, in.ByteSize,
-			nullIfZero(in.Width), nullIfZero(in.Height))
-		if err != nil {
-			return fmt.Errorf("ghi asset: %w", err)
-		}
-
-		// Asset mới là thay đổi các client khác cần biết (ảnh đã có bản gốc trên
-		// server), nên phải cấp revision mới cho ảnh.
-		last, err := allocRevisions(ctx, tx, sessionID, 1)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE images SET revision = $2, updated_at = $3 WHERE id = $1`,
-			imageID, last, s.now())
-		return err
-	})
-}
-
 func (s *Store) GetImage(ctx context.Context, imageID string) (protocol.ImageRecord, error) {
 	var rec protocol.ImageRecord
 	var deletedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, client_id, filename, format, byte_size, captured_at, is_raw,
-		       revision, updated_at, deleted_at
+		       revision, updated_at, deleted_at, COALESCE(camera_ref, ''), exif
 		FROM images WHERE id = $1`, imageID).
 		Scan(&rec.ID, &rec.ClientID, &rec.Filename, &rec.Format, &rec.ByteSize,
-			&rec.CapturedAt, &rec.IsRaw, &rec.Revision, &rec.UpdatedAt, &deletedAt)
+			&rec.CapturedAt, &rec.IsRaw, &rec.Revision, &rec.UpdatedAt, &deletedAt,
+			&rec.CameraID, &rec.EXIF)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return protocol.ImageRecord{}, store.ErrNotFound
 	}
@@ -540,12 +650,39 @@ func (s *Store) GetImage(ctx context.Context, imageID string) (protocol.ImageRec
 		return protocol.ImageRecord{}, fmt.Errorf("đọc ảnh: %w", err)
 	}
 	rec.Deleted = deletedAt != nil
+	if len(rec.EXIF) == 0 {
+		rec.EXIF = nil
+	}
 
 	imgs := []protocol.ImageRecord{rec}
 	if err := s.attachAssets(ctx, imgs); err != nil {
 		return protocol.ImageRecord{}, err
 	}
 	return imgs[0], nil
+}
+
+func (s *Store) GetEdit(ctx context.Context, imageID string) (protocol.EditRecord, error) {
+	rec := protocol.EditRecord{ImageID: imageID}
+	var updatedAt *time.Time
+	// LEFT JOIN để phân biệt "ảnh chưa chỉnh" với "không có ảnh này".
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(e.preset_id::text, ''), e.overrides, COALESCE(e.rating, 0),
+		       COALESCE(e.flagged, false), COALESCE(e.rejected, false), COALESCE(e.revision, 0),
+		       e.updated_at, COALESCE(e.updated_by_device, '')
+		FROM images i LEFT JOIN image_edits e ON e.image_id = i.id
+		WHERE i.id = $1`, imageID).
+		Scan(&rec.PresetID, &rec.Overrides, &rec.Rating, &rec.Flagged, &rec.Rejected,
+			&rec.Revision, &updatedAt, &rec.UpdatedByDevice)
+	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
+		return protocol.EditRecord{}, store.ErrNotFound
+	}
+	if err != nil {
+		return protocol.EditRecord{}, fmt.Errorf("đọc chỉnh sửa: %w", err)
+	}
+	if updatedAt != nil {
+		rec.UpdatedAt = *updatedAt
+	}
+	return rec, nil
 }
 
 func (s *Store) SessionOfImage(ctx context.Context, imageID string) (string, error) {
@@ -576,41 +713,6 @@ func sessionOfImageTx(ctx context.Context, tx pgx.Tx, imageID string) (string, e
 		return "", err
 	}
 	return sessionID, nil
-}
-
-// SoftDeleteImage đánh dấu xoá thay vì xoá hẳn.
-//
-// Bản ghi phải ở lại để lần đồng bộ sau còn báo được cho các client khác mà gỡ
-// khỏi danh sách. Xoá hẳn thì client offline sẽ không bao giờ biết.
-func (s *Store) SoftDeleteImage(ctx context.Context, imageID string) error {
-	return s.inTx(ctx, func(tx pgx.Tx) error {
-		var sessionID string
-		var deletedAt *time.Time
-		err := tx.QueryRow(ctx, `SELECT session_id, deleted_at FROM images WHERE id = $1`, imageID).
-			Scan(&sessionID, &deletedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return store.ErrNotFound
-		}
-		if err != nil {
-			if isInvalidUUID(err) {
-				return store.ErrNotFound
-			}
-			return err
-		}
-		if deletedAt != nil {
-			return nil // đã xoá rồi, không cấp revision mới
-		}
-
-		last, err := allocRevisions(ctx, tx, sessionID, 1)
-		if err != nil {
-			return err
-		}
-		now := s.now()
-		_, err = tx.Exec(ctx,
-			`UPDATE images SET deleted_at = $2, revision = $3, updated_at = $2 WHERE id = $1`,
-			imageID, now, last)
-		return err
-	})
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {

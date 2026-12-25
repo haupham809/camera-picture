@@ -7,12 +7,17 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
@@ -32,6 +37,18 @@ type Store struct {
 	// byClient khoá theo (sessionID, clientID) — nền tảng của tính idempotent.
 	byClient map[string]string
 	edits    map[string]*protocol.EditRecord
+	// gc là hàng đợi object chờ xoá, đối ứng của bảng storage_gc.
+	gc map[gcKey]gcEntry
+}
+
+type gcKey struct {
+	provider storage.ProviderID
+	key      string
+}
+
+type gcEntry struct {
+	userID    string
+	notBefore time.Time
 }
 
 func New(idGen store.IDGen, clock store.Clock) *Store {
@@ -42,6 +59,7 @@ func New(idGen store.IDGen, clock store.Clock) *Store {
 		images:   map[string]*imageRow{},
 		byClient: map[string]string{},
 		edits:    map[string]*protocol.EditRecord{},
+		gc:       map[gcKey]gcEntry{},
 	}
 }
 
@@ -63,6 +81,7 @@ func cloneImage(rec protocol.ImageRecord) protocol.ImageRecord {
 		}
 		rec.Assets = assets
 	}
+	rec.EXIF = cloneOverrides(rec.EXIF)
 	return rec
 }
 
@@ -108,6 +127,61 @@ func (s *Store) CreateSession(_ context.Context, userID, name, clientName string
 	return *sess, nil
 }
 
+func matchesAll(text string, words []string) bool {
+	for _, w := range words {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) ListSessions(_ context.Context, userID, query string, limit int, before *store.SessionCursor) ([]store.SessionSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	words := store.SearchWords(query)
+	out := []store.SessionSummary{}
+	for _, sess := range s.sessions {
+		if sess.UserID != userID {
+			continue
+		}
+		if !matchesAll(store.FoldText(sess.Name+" "+sess.ClientName), words) {
+			continue
+		}
+		if before != nil && !newer(before.StartedAt, before.ID, sess.StartedAt, sess.ID) {
+			continue
+		}
+		out = append(out, store.SessionSummary{Session: *sess})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return newer(out[i].StartedAt, out[i].ID, out[j].StartedAt, out[j].ID)
+	})
+	if n := store.ClampSessionLimit(limit); len(out) > n {
+		out = out[:n]
+	}
+
+	at := make(map[string]int, len(out))
+	for i := range out {
+		at[out[i].ID] = i
+	}
+	for _, row := range s.images {
+		if i, ok := at[row.sessionID]; ok && !row.rec.Deleted {
+			out[i].ShotCount++
+		}
+	}
+	return out, nil
+}
+
+// newer: a đứng TRƯỚC b trong danh sách mới-nhất-trước. Trùng giờ thì phân định
+// bằng ID để thứ tự là toàn phần.
+func newer(aAt time.Time, aID string, bAt time.Time, bID string) bool {
+	if !aAt.Equal(bAt) {
+		return aAt.After(bAt)
+	}
+	return aID > bID
+}
+
 func (s *Store) GetSession(_ context.Context, sessionID string) (store.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -117,6 +191,43 @@ func (s *Store) GetSession(_ context.Context, sessionID string) (store.Session, 
 		return store.Session{}, store.ErrNotFound
 	}
 	return *sess, nil
+}
+
+func (s *Store) RenameSession(_ context.Context, sessionID, name, clientName string) (store.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return store.Session{}, store.ErrNotFound
+	}
+	sess.Name, sess.ClientName = name, clientName
+	return *sess, nil
+}
+
+func (s *Store) DeleteSession(_ context.Context, sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	for id, row := range s.images {
+		if row.sessionID != sessionID {
+			continue
+		}
+		for _, a := range row.rec.Assets {
+			if a.Provider == string(storage.ProviderManaged) {
+				s.deferDelete(storage.ProviderManaged, sess.UserID, a.StorageKey, s.now().Add(store.ObjectGCDelay))
+			}
+		}
+		delete(s.byClient, clientKey(sessionID, row.rec.ClientID))
+		delete(s.edits, id)
+		delete(s.images, id)
+	}
+	delete(s.sessions, sessionID)
+	return nil
 }
 
 func (s *Store) BatchUpsertImages(_ context.Context, sessionID string, in []protocol.ImageInput) (store.BatchResult, error) {
@@ -176,6 +287,22 @@ func applyInput(rec *protocol.ImageRecord, in protocol.ImageInput) {
 	rec.ByteSize = in.ByteSize
 	rec.CapturedAt = in.CapturedAt
 	rec.IsRaw = in.IsRaw
+	rec.CameraID = in.CameraID
+	rec.EXIF = nil
+	if len(in.EXIF) > 0 {
+		// Qua JSON để số có cùng kiểu với bản đọc lại từ jsonb.
+		rec.EXIF, _ = canonicalJSON(in.EXIF).(map[string]any)
+	}
+}
+
+func canonicalJSON(m map[string]any) any {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	var out any
+	_ = json.Unmarshal(b, &out)
+	return out
 }
 
 func sameImage(rec protocol.ImageRecord, in protocol.ImageInput) bool {
@@ -183,7 +310,10 @@ func sameImage(rec protocol.ImageRecord, in protocol.ImageInput) bool {
 		rec.Format == in.Format &&
 		rec.ByteSize == in.ByteSize &&
 		rec.CapturedAt.Equal(in.CapturedAt) &&
-		rec.IsRaw == in.IsRaw
+		rec.IsRaw == in.IsRaw &&
+		rec.CameraID == in.CameraID &&
+		(len(rec.EXIF) == 0 && len(in.EXIF) == 0 ||
+			reflect.DeepEqual(any(rec.EXIF), canonicalJSON(in.EXIF)))
 }
 
 func (s *Store) Changes(_ context.Context, sessionID string, since int64, limit int) (protocol.ChangesResponse, error) {
@@ -281,28 +411,126 @@ func (s *Store) PutEdit(_ context.Context, imageID string, in protocol.PutEditRe
 	return cloneEdit(rec), nil
 }
 
-func (s *Store) ConfirmAsset(_ context.Context, imageID string, in protocol.ConfirmAssetRequest) error {
+func (s *Store) ConfirmAsset(_ context.Context, imageID string, in store.AssetCommit) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	row, ok := s.images[imageID]
-	if !ok {
+	if !ok || row.rec.Deleted {
 		return store.ErrNotFound
 	}
+	userID := s.sessions[row.sessionID].UserID
+	old, hadOld := row.rec.Assets[in.Tier]
+	managed := in.Provider == storage.ProviderManaged
+
+	delta := -managedSize(old)
+	if managed {
+		delta += in.ByteSize
+	}
+	touch := func() {
+		// Asset đổi là thay đổi client khác cần biết, nên phải cấp revision mới.
+		row.rec.Revision = s.nextRevision(s.sessions[row.sessionID])
+		row.rec.UpdatedAt = s.now()
+	}
+
+	if in.QuotaBytes >= 0 && delta > 0 && delta > in.QuotaBytes-s.used(userID) {
+		s.deferDelete(in.Provider, userID, in.StorageKey, s.now().Add(store.ObjectGCDelay))
+		if hadOld && old.Provider == string(in.Provider) && old.StorageKey == in.StorageKey {
+			delete(row.rec.Assets, in.Tier)
+			touch()
+		}
+		return storage.ErrQuotaExceeded
+	}
+
 	if row.rec.Assets == nil {
 		row.rec.Assets = map[protocol.AssetTier]protocol.AssetRecord{}
 	}
 	row.rec.Assets[in.Tier] = protocol.AssetRecord{
+		Provider:   string(in.Provider),
 		StorageKey: in.StorageKey,
 		ByteSize:   in.ByteSize,
 		Width:      in.Width,
 		Height:     in.Height,
 	}
-	// Asset mới là thay đổi client khác cần biết (ảnh đã có bản gốc trên server),
-	// nên phải cấp revision mới.
-	row.rec.Revision = s.nextRevision(s.sessions[row.sessionID])
-	row.rec.UpdatedAt = s.now()
+	delete(s.gc, gcKey{in.Provider, in.StorageKey})
+	if old.Provider == string(storage.ProviderManaged) && old.StorageKey != in.StorageKey {
+		s.deferDelete(storage.ProviderManaged, userID, old.StorageKey, s.now().Add(store.ObjectGCDelay))
+	}
+	touch()
 	return nil
+}
+
+func managedSize(a protocol.AssetRecord) int64 {
+	if a.Provider == string(storage.ProviderManaged) {
+		return a.ByteSize
+	}
+	return 0
+}
+
+func (s *Store) Used(_ context.Context, userID string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.used(userID), nil
+}
+
+// used tính lại từ đầu mỗi lần. Chậm, nhưng không thể lệch — nên nó cũng là chuẩn
+// để bộ test tuân thủ đối chiếu con số đếm dồn của bản pg.
+func (s *Store) used(userID string) int64 {
+	var total int64
+	for _, row := range s.images {
+		if s.sessions[row.sessionID].UserID != userID {
+			continue
+		}
+		for _, a := range row.rec.Assets {
+			total += managedSize(a)
+		}
+	}
+	return total
+}
+
+func (s *Store) DeferObjectDelete(_ context.Context, p storage.ProviderID, userID, key string, notBefore time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deferDelete(p, userID, key, notBefore)
+	return nil
+}
+
+func (s *Store) deferDelete(p storage.ProviderID, userID, key string, notBefore time.Time) {
+	s.gc[gcKey{p, key}] = gcEntry{userID: userID, notBefore: notBefore}
+}
+
+// PurgeObjects giữ khoá suốt lúc gọi del, nên del KHÔNG được gọi ngược vào store.
+func (s *Store) PurgeObjects(ctx context.Context, limit int, del store.DeleteObjectFunc) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	live := map[gcKey]bool{}
+	for _, row := range s.images {
+		for _, a := range row.rec.Assets {
+			live[gcKey{storage.ProviderID(a.Provider), a.StorageKey}] = true
+		}
+	}
+
+	now := s.now()
+	var purged int
+	var errs []error
+	for k, e := range s.gc {
+		if purged+len(errs) >= limit {
+			break
+		}
+		if e.notBefore.After(now) {
+			continue
+		}
+		if !live[k] {
+			if err := del(ctx, k.provider, e.userID, k.key); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			purged++
+		}
+		delete(s.gc, k)
+	}
+	return purged, errors.Join(errs...)
 }
 
 func (s *Store) GetImage(_ context.Context, imageID string) (protocol.ImageRecord, error) {
@@ -314,6 +542,19 @@ func (s *Store) GetImage(_ context.Context, imageID string) (protocol.ImageRecor
 		return protocol.ImageRecord{}, store.ErrNotFound
 	}
 	return cloneImage(row.rec), nil
+}
+
+func (s *Store) GetEdit(_ context.Context, imageID string) (protocol.EditRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.images[imageID]; !ok {
+		return protocol.EditRecord{}, store.ErrNotFound
+	}
+	if e, ok := s.edits[imageID]; ok {
+		return cloneEdit(*e), nil
+	}
+	return protocol.EditRecord{ImageID: imageID}, nil
 }
 
 func (s *Store) SessionOfImage(_ context.Context, imageID string) (string, error) {
@@ -341,6 +582,13 @@ func (s *Store) SoftDeleteImage(_ context.Context, imageID string) error {
 	}
 	if row.rec.Deleted {
 		return nil
+	}
+	userID := s.sessions[row.sessionID].UserID
+	for tier, a := range row.rec.Assets {
+		if a.Provider == string(storage.ProviderManaged) {
+			s.deferDelete(storage.ProviderManaged, userID, a.StorageKey, s.now().Add(store.ObjectGCDelay))
+			delete(row.rec.Assets, tier)
+		}
 	}
 	row.rec.Deleted = true
 	row.rec.Revision = s.nextRevision(s.sessions[row.sessionID])

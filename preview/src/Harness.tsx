@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { App } from '@app/App';
+import { App, type AppProps } from '@app/App';
+import { NEUTRAL } from '@app/color/adjust';
+import { createDemoCaptureSource } from '@app/capture/demoCaptureSource';
+import { PresetsScreen } from '@app/screens/PresetsScreen';
+import type { ShotView } from '@app/screens/types';
+import { applyCull, toRequest } from '@app/features/cull/selection';
+import type { PhotoLook } from '@app/state/look';
+import { copyText, pickCubeFile, tabTokenStore } from './webAdapters';
 import { SignInScreen } from '@app/screens/SignInScreen';
 import { SessionsScreen } from '@app/screens/SessionsScreen';
 import { TetherScreen } from '@app/screens/TetherScreen';
@@ -24,6 +31,10 @@ import type { StorageProvider } from '@app/account/types';
  * mà không phải bấm qua từng bước. Không có hash thì chạy ứng dụng thật với điều
  * hướng đầy đủ và gọi backend thật.
  *
+ * `#app-demo` cũng là ứng dụng thật với backend thật, nhưng cắm máy ảnh GIẢ, để đi
+ * hết luồng chụp → đồng bộ → chấm sao mà không cần thiết bị. Đổi địa chỉ backend
+ * bằng VITE_API_BASE; backend phải có địa chỉ bản xem trước trong CORS_ORIGINS.
+ *
  * Điểm quan trọng: các màn hình ở đây là ĐÚNG những màn hình chạy trên máy thật,
  * chỉ khác nguồn dữ liệu. Chúng thuần trình bày và nhận dữ liệu qua props, nên
  * bản xem trước không thể trôi lệch khỏi sản phẩm.
@@ -33,17 +44,39 @@ import type { StorageProvider } from '@app/account/types';
  * điện thoại giả — nhét khung giả vào sẽ khiến useWindowDimensions trả sai và bố
  * cục ở đây khác bố cục trên máy thật, tức là bản xem trước nói dối.
  */
+const env = (import.meta as { env?: { VITE_API_BASE?: string } }).env;
+
+// Dựng ngoài component: App đòi các adapter giữ nguyên tham chiếu, và một máy ảnh
+// giả mới ở mỗi lần vẽ sẽ kết nối lại không ngừng.
+const appProps: AppProps = {
+  ...(env?.VITE_API_BASE ? { baseUrl: env.VITE_API_BASE } : {}),
+  tokens: tabTokenStore,
+  pickCubeFile,
+  copyText,
+};
+let demoSource: ReturnType<typeof createDemoCaptureSource> | null = null;
+
+const locked = { enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
+
 export function Harness() {
-  const shots = demoShots(12);
-  const shot = shots[0]!;
-  const [presetId, setPresetId] = useState('warm');
+  const [shots] = useState(() => demoShots(12));
+  const [shot, setShot] = useState<ShotView>(shots[0]!);
+  const [look, setLook] = useState<PhotoLook>({ ...NEUTRAL, presetId: 'warm', amount: 0.85 });
+  const { presetId } = look;
   const [storage, setStorage] = useState<StorageProvider>('managed');
   const hash = typeof window !== 'undefined' ? window.location.hash.replace('#', '') : '';
 
   const screen = (() => {
     switch (hash) {
       case 'signin':
-        return <SignInScreen onSignedIn={() => {}} />;
+        return (
+          <SignInScreen
+            apple={locked}
+            google={locked}
+            onEmail={async () => {}}
+            onOidc={async () => {}}
+          />
+        );
 
       case 'sessions':
         return (
@@ -51,6 +84,7 @@ export function Harness() {
             sessions={demoSessions}
             onOpenSession={() => {}}
             onOpenSettings={() => {}}
+            onCreateSession={async () => {}}
           />
         );
 
@@ -87,8 +121,22 @@ export function Harness() {
           <PhotoScreen
             shot={shot}
             presets={demoPresets}
-            presetId={presetId}
-            onPresetChange={setPresetId}
+            look={look}
+            onLookChange={(_id, next) => setLook(next)}
+            onCull={action =>
+              setShot(x => {
+                const { rating, flagged, rejected } = applyCull(
+                  toRequest({ ...x, imageId: x.id, revision: 0, updatedAt: '' }),
+                  action,
+                );
+                return { ...x, rating, flagged, rejected };
+              })
+            }
+            position={{ index: 1, total: shots.length }}
+            onNext={() => {}}
+            onExport={() => {}}
+            onCopyLook={() => {}}
+            onManagePresets={() => {}}
             onBack={() => {}}
             onClientMode={() => {}}
           />
@@ -100,6 +148,8 @@ export function Harness() {
             shot={shot}
             presets={demoPresets}
             presetId={presetId}
+            amount={look.amount}
+            adjustments={look}
             onExit={() => {}}
           />
         );
@@ -110,13 +160,38 @@ export function Harness() {
             options={demoStorageOptions}
             selected={storage}
             usage={demoUsage}
-            onSelect={setStorage}
+            onSelect={async p => setStorage(p)}
+            purchases={null}
+            drive={{ open: async () => {}, finish: async () => {}, status: null }}
+            account={{
+              email: 'minh@example.com',
+              linkable: [],
+              link: async () => false,
+              signOut: () => {},
+              signOutEverywhere: async () => {},
+            }}
             onBack={() => {}}
           />
         );
 
+      case 'presets':
+        return (
+          <PresetsScreen
+            presets={demoPresets.filter(p => p.id !== 'none')}
+            onRetry={() => {}}
+            onCreate={async () => {}}
+            onRename={async () => {}}
+            onDelete={async () => {}}
+            onBack={() => {}}
+          />
+        );
+
+      case 'app-demo':
+        demoSource ??= createDemoCaptureSource({ existingItems: 6 });
+        return <App {...appProps} captureSource={demoSource} />;
+
       default:
-        return <App />;
+        return <App {...appProps} />;
     }
   })();
 

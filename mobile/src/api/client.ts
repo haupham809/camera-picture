@@ -8,6 +8,7 @@
 
 import type {
   AuthErrorCode,
+  AuthProviders,
   AuthResult,
   Entitlement,
   OIDCSignInRequest,
@@ -33,6 +34,17 @@ export interface Session {
   Revision: number;
 }
 
+/** Buổi chụp trong danh sách, kèm số ảnh CHƯA XOÁ do server đếm. */
+export interface SessionSummary extends Session {
+  ShotCount: number;
+}
+
+export interface SessionPage {
+  sessions: SessionSummary[];
+  /** Con trỏ mờ do server cấp, rỗng khi đã hết. Đừng tự dựng hay phân tích nó. */
+  nextBefore: string;
+}
+
 export interface ImageInput {
   clientId: string;
   filename: string;
@@ -45,6 +57,8 @@ export interface ImageInput {
 }
 
 export interface AssetRecord {
+  /** File này đang nằm ở đâu; vắng với dữ liệu cũ. */
+  provider?: StorageProvider;
   storageKey: string;
   byteSize: number;
   width?: number;
@@ -61,6 +75,8 @@ export interface ImageRecord {
   isRaw: boolean;
   /** Có thể RỖNG, và đó là trạng thái bình thường: ảnh vẫn nằm trên thẻ nhớ. */
   assets?: Partial<Record<AssetTier, AssetRecord>>;
+  cameraId?: string;
+  exif?: Record<string, unknown>;
   revision: number;
   deleted: boolean;
   updatedAt: string;
@@ -107,6 +123,30 @@ export interface ConfirmAssetRequest {
   byteSize: number;
   width?: number;
   height?: number;
+}
+
+/**
+ * Vé truy cập thẳng vào nơi lưu trữ — file KHÔNG đi qua Go API.
+ *
+ * `headers` không phải lúc nào cũng rỗng: Google Drive buộc phải kèm
+ * Authorization. Bên nhận mà bỏ qua trường này sẽ nhận 401 từ Google.
+ */
+export interface AssetTicket {
+  provider: StorageProvider;
+  url: string;
+  method: string;
+  headers?: Record<string, string>;
+  storageKey: string;
+  /** ISO 8601. */
+  expiresAt: string;
+}
+
+export interface PresetRecord {
+  id: string;
+  name: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -158,6 +198,47 @@ export interface TokenStore {
 }
 
 /**
+ * Bộ nhớ token bền, nạp bất đồng bộ.
+ *
+ * Mọi thư viện Keychain/Keystore đều bất đồng bộ, còn ApiClient cần đọc token
+ * ngay lúc dựng request. `hydrate` nối hai bên: App gọi nó MỘT lần lúc khởi động
+ * để kéo token vào RAM, sau đó `get` là đồng bộ.
+ */
+export interface PersistentTokenStore extends TokenStore {
+  hydrate(): Promise<void>;
+}
+
+/**
+ * Dựng TokenStore bền từ một kho an toàn.
+ *
+ * `secure` là chỗ cắm phần native; bản iOS nằm ở platform/sessionTokens.ts.
+ */
+export function persistentTokenStore(secure: {
+  read(): Promise<string | null>;
+  write(token: string): Promise<unknown>;
+  clear(): Promise<unknown>;
+}): PersistentTokenStore {
+  let token: string | null = null;
+  // Ghi nối đuôi: đăng nhập ngay sau khi đăng xuất mà hai lệnh ghi chạy song song
+  // thì lệnh xoá có thể về sau cùng, và lần mở app kế tiếp mất phiên.
+  let tail: Promise<unknown> = Promise.resolve();
+  let touched = false;
+  return {
+    get: () => token,
+    set: t => {
+      token = t;
+      touched = true;
+      // Kho hỏng thì phiên vẫn dùng được trong RAM; chỉ mất việc nhớ đăng nhập.
+      tail = tail.then(() => (t === null ? secure.clear() : secure.write(t))).catch(() => {});
+    },
+    hydrate: async () => {
+      const saved = await secure.read().catch(() => null);
+      if (!touched) token = saved;
+    },
+  };
+}
+
+/**
  * Bộ nhớ token đơn giản trong RAM.
  *
  * Bản dùng thật phải lưu vào Keychain (iOS) hoặc Keystore (Android), KHÔNG phải
@@ -181,6 +262,20 @@ export interface ClientOptions {
   fetchImpl?: typeof fetch;
   /** Bị gọi khi server trả 401 — giao diện dùng để đưa về màn hình đăng nhập. */
   onUnauthorized?: () => void;
+  /**
+   * Thời hạn mỗi request, mili giây.
+   *
+   * `fetch` không có thời hạn mặc định. Ở sảnh cưới, WiFi hay nối được mà không
+   * có mạng: request treo vô hạn và giao diện quay mãi, không lỗi, không thử lại.
+   */
+  timeoutMs?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 20_000;
+
+interface RequestOptions {
+  /** 401 ở đây nghĩa là "thông tin vừa gửi sai", không phải "phiên đã hết hạn". */
+  credentialCheck?: boolean;
 }
 
 export class ApiClient {
@@ -188,28 +283,43 @@ export class ApiClient {
   private readonly baseUrl: string;
   private readonly doFetch: typeof fetch;
   private readonly onUnauthorized?: () => void;
+  private readonly timeoutMs: number;
 
   constructor(opts: ClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
     this.tokens = opts.tokens ?? memoryTokenStore();
-    this.doFetch = opts.fetchImpl ?? fetch;
+    // Bọc lại thay vì gán thẳng: gọi `this.doFetch(...)` với fetch của trình duyệt
+    // sẽ đổi `this` và ném "Illegal invocation".
+    this.doFetch = opts.fetchImpl ?? ((input, init) => fetch(input, init));
     this.onUnauthorized = opts.onUnauthorized;
+    this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   // --- xác thực ---
 
+  /** Phương thức đăng nhập mà máy chủ này đã bật. Công khai, không cần token. */
+  authProviders(): Promise<AuthProviders> {
+    return this.request<AuthProviders>('GET', '/v1/auth/providers');
+  }
+
   async signUp(email: string, password: string, name?: string): Promise<AuthResult> {
-    const res = await this.request<AuthResult>('POST', '/v1/auth/signup', {
-      email,
-      password,
-      name,
-    });
+    const res = await this.request<AuthResult>(
+      'POST',
+      '/v1/auth/signup',
+      { email, password, name },
+      { credentialCheck: true },
+    );
     this.tokens.set(res.token);
     return res;
   }
 
   async signIn(email: string, password: string): Promise<AuthResult> {
-    const res = await this.request<AuthResult>('POST', '/v1/auth/signin', { email, password });
+    const res = await this.request<AuthResult>(
+      'POST',
+      '/v1/auth/signin',
+      { email, password },
+      { credentialCheck: true },
+    );
     this.tokens.set(res.token);
     return res;
   }
@@ -223,27 +333,45 @@ export class ApiClient {
    * chứ không âm thầm mất an toàn.
    */
   async signInWithOIDC(req: OIDCSignInRequest): Promise<AuthResult> {
-    const res = await this.request<AuthResult>('POST', '/v1/auth/oidc', req);
+    const res = await this.request<AuthResult>('POST', '/v1/auth/oidc', req, {
+      credentialCheck: true,
+    });
     this.tokens.set(res.token);
     return res;
   }
 
-  async signOut(): Promise<void> {
-    try {
-      await this.request<void>('POST', '/v1/auth/signout');
-    } finally {
-      // Xoá token cục bộ dù server có trả lỗi gì: người dùng bấm đăng xuất thì
-      // phải được đăng xuất, kể cả khi mất mạng.
-      this.tokens.set(null);
-    }
+  /**
+   * Gắn thêm một danh tính Apple/Google vào tài khoản ĐANG đăng nhập.
+   *
+   * Đây là lối ra tường minh cho lỗi `link_required`: server không tự ghép hai
+   * tài khoản cùng email, nên người dùng phải đăng nhập cách cũ rồi bấm liên kết.
+   */
+  linkIdentity(req: OIDCSignInRequest): Promise<void> {
+    return this.request<void>(
+      'POST',
+      '/v1/auth/link',
+      { provider: req.provider, idToken: req.idToken, nonce: req.nonce },
+      { credentialCheck: true },
+    );
   }
 
+  async signOut(): Promise<void> {
+    const pending = this.request<void>('POST', '/v1/auth/signout');
+    // Xoá token cục bộ NGAY, không chờ server: người dùng bấm đăng xuất thì phải
+    // được đăng xuất, kể cả khi mất mạng. Request trên đã cầm sẵn token cũ.
+    this.tokens.set(null);
+    await pending;
+  }
+
+  /**
+   * Thu hồi mọi phiên. Khác `signOut`: hỏng thì GIỮ token và ném lỗi.
+   *
+   * Người dùng bấm nút này vì mất máy. Đưa họ về màn hình đăng nhập khi server
+   * chưa thu hồi gì là nói dối rằng chiếc máy bị mất đã bị khoá.
+   */
   async signOutEverywhere(): Promise<void> {
-    try {
-      await this.request<void>('POST', '/v1/auth/signout-everywhere');
-    } finally {
-      this.tokens.set(null);
-    }
+    await this.request<void>('POST', '/v1/auth/signout-everywhere');
+    this.tokens.set(null);
   }
 
   me(): Promise<User> {
@@ -251,6 +379,25 @@ export class ApiClient {
   }
 
   // --- buổi chụp và đồng bộ ---
+
+  /** Một trang buổi chụp, mới nhất trước. `before` là `nextBefore` của trang trước. */
+  async listSessions(opts: { limit?: number; before?: string; query?: string } = {}): Promise<SessionPage> {
+    const q = [`limit=${opts.limit ?? 50}`];
+    if (opts.before) q.push(`before=${encodeURIComponent(opts.before)}`);
+    if (opts.query) q.push(`q=${encodeURIComponent(opts.query)}`);
+    const page = await this.request<SessionPage>('GET', `/v1/sessions?${q.join('&')}`);
+    return { sessions: page.sessions ?? [], nextBefore: page.nextBefore ?? '' };
+  }
+
+  /** Thay CẢ HAI trường: `clientName` rỗng nghĩa là xoá tên khách. */
+  renameSession(id: string, name: string, clientName: string): Promise<Session> {
+    return this.request<Session>('PATCH', `/v1/sessions/${encodeURIComponent(id)}`, { name, clientName });
+  }
+
+  /** Xoá hẳn, cùng mọi ảnh, chỉnh sửa và link chia sẻ. Không có đường hoàn tác. */
+  deleteSession(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/sessions/${encodeURIComponent(id)}`);
+  }
 
   createSession(name: string, clientName?: string, startedAt?: Date): Promise<Session> {
     return this.request<Session>('POST', '/v1/sessions', {
@@ -287,6 +434,32 @@ export class ApiClient {
     return this.request<EditRecord>('PUT', `/v1/images/${encodeURIComponent(imageId)}/edit`, edit);
   }
 
+  /**
+   * Xin vé tải lên cho một tier. Server chọn khoá lưu trữ và nhà cung cấp.
+   *
+   * Tải xong BẮT BUỘC gọi `confirmAsset`: chưa xác nhận thì với server ảnh đó
+   * chưa tồn tại, và hạn mức cũng chỉ được cưỡng chế ở bước xác nhận.
+   */
+  requestUpload(
+    imageId: string,
+    req: { tier: AssetTier; byteSize: number },
+  ): Promise<AssetTicket> {
+    return this.request<AssetTicket>(
+      'POST',
+      `/v1/images/${encodeURIComponent(imageId)}/assets/upload-url`,
+      req,
+    );
+  }
+
+  /** Xin vé tải về. 404 `not_found` nếu tier đó chưa được tải lên. */
+  downloadUrl(imageId: string, tier: AssetTier): Promise<AssetTicket> {
+    return this.request<AssetTicket>(
+      'GET',
+      `/v1/images/${encodeURIComponent(imageId)}/assets/${tier}/download-url`,
+    );
+  }
+
+  /** Báo đã tải lên xong. Với Drive, `storageKey` là fileId Google trả về. */
   confirmAsset(imageId: string, asset: ConfirmAssetRequest): Promise<void> {
     return this.request<void>(
       'POST',
@@ -299,10 +472,51 @@ export class ApiClient {
     return this.request<void>('DELETE', `/v1/images/${encodeURIComponent(imageId)}`);
   }
 
+  // --- preset màu ---
+
+  async listPresets(): Promise<PresetRecord[]> {
+    const res = await this.request<{ presets: PresetRecord[] | null }>('GET', '/v1/presets');
+    return res.presets ?? [];
+  }
+
+  /** Gửi NGUYÊN VĂN file .cube; server là nơi duy nhất chuyển sang ảnh hald. */
+  createPreset(name: string, cube: string): Promise<PresetRecord> {
+    return this.request<PresetRecord>('POST', '/v1/presets', { name, cube });
+  }
+
+  renamePreset(id: string, name: string): Promise<PresetRecord> {
+    return this.request<PresetRecord>('PUT', `/v1/presets/${encodeURIComponent(id)}`, { name });
+  }
+
+  deletePreset(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/presets/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Ảnh hald của preset, dạng data URI.
+   *
+   * Endpoint cần token mà `useImage` của Skia không gửi header được, nên phải tải
+   * bằng tay. Đây KHÔNG vi phạm luật "pixel không qua cầu JS": luật đó nhằm vào
+   * ảnh chụp 50-60MB, còn LUT là một file 512x512 cố định, tải một lần mỗi preset.
+   */
+  presetLutDataUri(id: string): Promise<string> {
+    return this.send('GET', `/v1/presets/${encodeURIComponent(id)}/lut`, undefined, {}, async res =>
+      toBase64DataUri(await res.arrayBuffer(), 'image/png'),
+    );
+  }
+
   // --- lưu trữ và mua dung lượng ---
 
-  storageOptions(): Promise<{ options: StorageOption[]; selected: StorageProvider }> {
-    return this.request('GET', '/v1/storage/options');
+  async storageOptions(): Promise<{ options: StorageOption[]; selected: StorageProvider }> {
+    const res = await this.request<{ options: StorageOption[] | null; selected: StorageProvider }>(
+      'GET',
+      '/v1/storage/options',
+    );
+    return {
+      // Slice rỗng trong Go ra JSON là `null`, và `null.length` làm sập màn hình.
+      options: (res.options ?? []).map(o => ({ ...o, capabilities: o.capabilities ?? [] })),
+      selected: res.selected || 'device',
+    };
   }
 
   storageUsage(): Promise<StorageUsage> {
@@ -317,8 +531,9 @@ export class ApiClient {
     return this.request('GET', '/v1/storage/drive/auth-url');
   }
 
-  linkDrive(code: string): Promise<void> {
-    return this.request<void>('POST', '/v1/storage/drive/link', { code });
+  /** `state` lấy nguyên từ URL Google chuyển hướng về; server kiểm chữ ký và chủ sở hữu. */
+  linkDrive(code: string, state: string): Promise<void> {
+    return this.request<void>('POST', '/v1/storage/drive/link', { code, state });
   }
 
   redeemPurchase(platform: 'apple' | 'google', receipt: string): Promise<Entitlement> {
@@ -327,50 +542,142 @@ export class ApiClient {
 
   // --- lõi ---
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /**
+   * Gửi một request JSON có kèm phiên đăng nhập.
+   *
+   * Công khai để các nhóm API tách riêng (features/api.ts) dùng chung token, thời
+   * hạn và xử lý 401 thay vì tự gọi `fetch`.
+   */
+  request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    opts: RequestOptions = {},
+  ): Promise<T> {
+    return this.send(method, path, body, opts, async res => {
+      if (res.status === 204) return undefined as T;
+      const text = await res.text();
+      if (!text) return undefined as T;
+      return JSON.parse(text) as T;
+    });
+  }
+
+  private async send<T>(
+    method: string,
+    path: string,
+    body: unknown,
+    opts: RequestOptions,
+    read: (res: Response) => Promise<T>,
+  ): Promise<T> {
     const headers: Record<string, string> = {};
     const token = this.tokens.get();
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-    let res: Response;
-    try {
-      res = await this.doFetch(`${this.baseUrl}${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-    } catch (e) {
-      // Lỗi mạng khác hẳn lỗi từ server và giao diện xử lý khác nhau: mất mạng
-      // thì thử lại được, còn 400 thì thử lại bao nhiêu lần cũng vậy.
-      throw new ApiError('network', e instanceof Error ? e.message : 'lỗi mạng');
-    }
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Đua với đồng hồ chứ không chỉ trông vào `signal`: có lớp mạng native lờ tín
+    // hiệu huỷ, và khi đó lời gọi vẫn phải kết thúc.
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new ApiError('network', 'máy chủ không phản hồi kịp'));
+        abort.abort();
+      }, this.timeoutMs);
+    });
 
-    if (res.status === 401) {
-      this.tokens.set(null);
-      this.onUnauthorized?.();
-    }
-
-    if (!res.ok) {
-      let code: ApiErrorCode = 'internal';
-      let message = `HTTP ${res.status}`;
+    // Đồng hồ bao cả việc đọc thân: mạng rớt giữa chừng thì header đã về từ lâu
+    // còn thân thì không bao giờ tới.
+    const exchange = async (): Promise<T> => {
+      let res: Response;
       try {
-        const parsed = (await res.json()) as { code?: string; message?: string };
-        if (parsed.code) code = parsed.code as ApiErrorCode;
-        if (parsed.message) message = parsed.message;
-      } catch {
-        // Server trả thứ không phải JSON (proxy lỗi, gateway timeout). Giữ
-        // thông báo mặc định thay vì để lỗi phân tích JSON che mất lỗi thật.
+        res = await this.doFetch(`${this.baseUrl}${path}`, {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: abort.signal,
+        });
+      } catch (e) {
+        // Lỗi mạng khác hẳn lỗi từ server và giao diện xử lý khác nhau: mất mạng
+        // thì thử lại được, còn 400 thì thử lại bao nhiêu lần cũng vậy.
+        throw new ApiError('network', e instanceof Error ? e.message : 'lỗi mạng');
       }
-      throw new ApiError(code, message, res.status);
+
+      if (!res.ok) {
+        const error = await readError(res);
+        // So lại token: 401 của một request CŨ về muộn không được xoá phiên mà
+        // người dùng vừa đăng nhập lại.
+        if (res.status === 401 && !opts.credentialCheck && this.tokens.get() === token) {
+          this.tokens.set(null);
+          this.onUnauthorized?.();
+        }
+        throw error;
+      }
+
+      try {
+        return await read(res);
+      } catch (e) {
+        if (e instanceof SyntaxError) {
+          throw new ApiError('internal', 'máy chủ trả dữ liệu không đọc được', res.status);
+        }
+        throw new ApiError('network', e instanceof Error ? e.message : 'lỗi mạng', res.status);
+      }
+    };
+
+    try {
+      return await Promise.race([exchange(), deadline]);
+    } finally {
+      clearTimeout(timer);
     }
-
-    if (res.status === 204) return undefined as T;
-
-    const text = await res.text();
-    if (!text) return undefined as T;
-    return JSON.parse(text) as T;
   }
+}
+
+async function readError(res: Response): Promise<ApiError> {
+  let code: ApiErrorCode = 'internal';
+  let message = `HTTP ${res.status}`;
+  try {
+    const parsed = (await res.json()) as { code?: string; message?: string };
+    if (parsed.code) code = parsed.code as ApiErrorCode;
+    if (parsed.message) message = parsed.message;
+  } catch {
+    // Server trả thứ không phải JSON (proxy lỗi, gateway timeout). Giữ thông báo
+    // mặc định thay vì để lỗi phân tích JSON che mất lỗi thật.
+  }
+  return new ApiError(code, message, res.status);
+}
+
+const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** Tự mã hoá vì `btoa` chỉ nhận chuỗi, còn `Buffer` không có trên React Native. */
+export function toBase64DataUri(buf: ArrayBuffer, mime: string): string {
+  const b = new Uint8Array(buf);
+  const parts: string[] = [];
+  let chunk = '';
+  for (let i = 0; i < b.length; i += 3) {
+    const n = (b[i]! << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
+    chunk +=
+      BASE64[(n >> 18) & 63]! +
+      BASE64[(n >> 12) & 63]! +
+      (i + 1 < b.length ? BASE64[(n >> 6) & 63]! : '=') +
+      (i + 2 < b.length ? BASE64[n & 63]! : '=');
+    if (chunk.length > 8192) {
+      parts.push(chunk);
+      chunk = '';
+    }
+  }
+  parts.push(chunk);
+  return `data:${mime};base64,${parts.join('')}`;
+}
+
+/** Ép mọi thứ ném ra về ApiError, để giao diện chỉ phải biết một kiểu lỗi. */
+export function toApiError(e: unknown): ApiError {
+  // Nhận theo hình dạng, không chỉ `instanceof`: `tsx` nạp file này hai lần (ESM
+  // và CJS) nên có thể tồn tại hai lớp ApiError. Xem ghi chú ở capture-test.ts.
+  if (e instanceof ApiError) return e;
+  const o = e as { name?: unknown; code?: unknown; message?: unknown; status?: unknown } | null;
+  if (o && o.name === 'ApiError' && typeof o.code === 'string') {
+    return new ApiError(o.code as ApiErrorCode, String(o.message ?? ''), Number(o.status ?? 0));
+  }
+  return new ApiError('internal', e instanceof Error ? e.message : String(e));
 }
 
 /**

@@ -15,11 +15,17 @@ import (
 )
 
 var (
-	ErrUserNotFound       = errors.New("không tìm thấy người dùng")
-	ErrWrongCredentials   = errors.New("email hoặc mật khẩu không đúng")
-	ErrEmailTaken         = errors.New("email đã được dùng")
-	ErrWeakPassword       = errors.New("mật khẩu quá yếu")
-	ErrSessionInvalid     = errors.New("phiên không hợp lệ")
+	ErrUserNotFound     = errors.New("không tìm thấy người dùng")
+	ErrWrongCredentials = errors.New("email hoặc mật khẩu không đúng")
+	ErrEmailTaken       = errors.New("email đã được dùng")
+	ErrWeakPassword     = errors.New("mật khẩu quá yếu")
+	ErrSessionInvalid   = errors.New("phiên không hợp lệ")
+	ErrInvalidEmail     = errors.New("email không hợp lệ")
+	ErrPasswordTooLong  = errors.New("mật khẩu tối đa 72 byte")
+	// ErrProviderNotConfigured: bản triển khai này chưa bật Apple/Google.
+	ErrProviderNotConfigured = errors.New("nhà cung cấp đăng nhập chưa được cấu hình")
+	// ErrIdentityTaken: danh tính Apple/Google này đã thuộc về một tài khoản khác.
+	ErrIdentityTaken      = errors.New("danh tính đã liên kết với tài khoản khác")
 	ErrLinkRequiresSignIn = errors.New("email đã tồn tại với phương thức đăng nhập khác")
 )
 
@@ -50,6 +56,8 @@ type Repo interface {
 	UserByEmail(ctx context.Context, email string) (User, error)
 	UserByID(ctx context.Context, id string) (User, error)
 	CreateUser(ctx context.Context, email, name string, emailVerified bool) (User, error)
+	// LinkIdentity gắn danh tính vào người dùng. Đã thuộc về chính người đó thì là
+	// no-op; thuộc về người KHÁC thì PHẢI trả ErrIdentityTaken, không được đổi chủ.
 	LinkIdentity(ctx context.Context, rec IdentityRecord) error
 	IdentitiesOf(ctx context.Context, userID string) ([]IdentityRecord, error)
 
@@ -105,7 +113,7 @@ func init() {
 func (s *Service) SignInWithOIDC(ctx context.Context, p Provider, idToken, nonce, firstAuthName string) (string, User, error) {
 	v, ok := s.verifiers[p]
 	if !ok {
-		return "", User{}, fmt.Errorf("nhà cung cấp %q chưa được cấu hình", p)
+		return "", User{}, fmt.Errorf("%w: %q", ErrProviderNotConfigured, p)
 	}
 
 	id, err := v.Verify(ctx, idToken, nonce)
@@ -117,6 +125,11 @@ func (s *Service) SignInWithOIDC(ctx context.Context, p Provider, idToken, nonce
 	}
 
 	user, err := s.resolveUser(ctx, id)
+	if errors.Is(err, ErrIdentityTaken) || errors.Is(err, ErrEmailTaken) {
+		// Hai request đăng nhập LẦN ĐẦU chạy song song (bấm nút hai lần): bên thua thấy
+		// tài khoản vừa được bên kia tạo. Tra lại là ra đúng người.
+		user, err = s.resolveUser(ctx, id)
+	}
 	if err != nil {
 		return "", User{}, err
 	}
@@ -126,6 +139,31 @@ func (s *Service) SignInWithOIDC(ctx context.Context, p Provider, idToken, nonce
 		return "", User{}, err
 	}
 	return token, user, nil
+}
+
+// Configured cho biết phương thức đăng nhập có dùng được trên máy chủ này không.
+func (s *Service) Configured(p Provider) bool {
+	_, ok := s.verifiers[p]
+	return ok
+}
+
+// LinkOIDC gắn danh tính Apple/Google vào tài khoản ĐANG ĐĂNG NHẬP.
+//
+// Đây là lối ra của ErrLinkRequiresSignIn. Khác với tự động ghép, ở đây không cần
+// so email: người gọi đã chứng minh họ sở hữu cả hai phía — phiên đăng nhập và ID
+// token — nên email có khác nhau hay chưa xác minh cũng không quan trọng.
+func (s *Service) LinkOIDC(ctx context.Context, userID string, p Provider, idToken, nonce string) error {
+	v, ok := s.verifiers[p]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrProviderNotConfigured, p)
+	}
+	id, err := v.Verify(ctx, idToken, nonce)
+	if err != nil {
+		return err
+	}
+	return s.repo.LinkIdentity(ctx, IdentityRecord{
+		UserID: userID, Provider: id.Provider, Subject: id.Subject, Email: id.Email,
+	})
 }
 
 // resolveUser tìm hoặc tạo người dùng cho một danh tính đã xác minh.
@@ -191,10 +229,16 @@ const minPasswordLength = 12
 func (s *Service) SignUpWithPassword(ctx context.Context, email, password, name string) (string, User, error) {
 	email = normalizeEmail(email)
 	if email == "" || !strings.Contains(email, "@") {
-		return "", User{}, fmt.Errorf("email không hợp lệ")
+		return "", User{}, ErrInvalidEmail
 	}
 	if len([]rune(password)) < minPasswordLength {
 		return "", User{}, fmt.Errorf("%w: cần ít nhất %d ký tự", ErrWeakPassword, minPasswordLength)
+	}
+
+	// bcrypt không nhận quá 72 byte. Chặn ở đây để người dùng thấy lý do thay vì một
+	// lỗi máy chủ; tự cắt bớt thì phần đuôi mật khẩu trở nên vô nghĩa mà họ không biết.
+	if len(password) > 72 {
+		return "", User{}, ErrPasswordTooLong
 	}
 
 	if _, err := s.repo.UserByEmail(ctx, email); err == nil {
