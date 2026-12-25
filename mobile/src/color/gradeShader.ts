@@ -1,4 +1,11 @@
-import { ADJUST_SKSL, NEUTRAL, toUniforms, type Adjustments, type AdjustUniforms } from './adjust';
+import {
+  ADJUST_SKSL,
+  flatAdjustUniforms,
+  NEUTRAL,
+  toUniforms,
+  type Adjustments,
+  type AdjustUniforms,
+} from './adjust';
 
 /**
  * Mã nguồn shader chỉnh màu + LUT, và cách dựng uniform cho nó.
@@ -91,7 +98,8 @@ export function gradeUniforms(
 }
 
 /** Dạng mảng phẳng cho API mệnh lệnh. Thứ tự PHẢI theo thứ tự khai báo trong SkSL,
- *  và trình biên dịch không kiểm tra giúp. */
+ *  và trình biên dịch không kiểm tra giúp: các uniform chỉnh màu (kể cả bộ HSL)
+ *  đứng trước, `amount` khai sau hai `uniform shader` nên nằm cuối. */
 export function flatUniforms(u: GradeUniforms): number[] {
-  return [...u.adjGain, ...u.adjTone, u.amount];
+  return [...flatAdjustUniforms(u), u.amount];
 }

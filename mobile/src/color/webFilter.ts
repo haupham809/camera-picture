@@ -5,7 +5,7 @@ import { isNeutral, type Adjustments } from './adjust';
  *
  * Đủ để thấy kéo thanh nào thì ảnh đổi theo hướng nào; không khớp với shader và
  * không nhằm khớp. CSS không tách được vùng sáng với vùng tối, nên hai thanh đó chỉ
- * còn là đổi độ sáng nhẹ.
+ * còn là đổi độ sáng nhẹ; bộ HSL theo dải màu cũng không có cách xấp xỉ bằng CSS.
  *
  * Trả chuỗi rỗng khi không chỉnh gì.
  */
