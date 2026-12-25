@@ -501,7 +501,8 @@
       if (err.code.startsWith('selection_')) await loadPicks().catch(() => {});
       $('confirm-error').textContent = explain(err);
     } finally {
-      button.disabled = false;
+      // Danh sách vừa đọc lại có thể đã hết ảnh, khi đó nút phải ở lại trạng thái tắt.
+      button.disabled = !picks.bar(picked, state.selection?.limit || 0).ready;
     }
   });
 
