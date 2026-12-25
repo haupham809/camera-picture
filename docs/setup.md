@@ -45,7 +45,7 @@ cd backend && go run ./cmd/api   # migration tự chạy lúc khởi động
 Kiểm tra:
 
 ```bash
-cd backend && go test ./...      # gồm cả test tích hợp với Postgres và MinIO thật
+cd backend && go test -count=1 ./...      # gồm cả test tích hợp với Postgres và MinIO thật
 cd mobile  && npm install && npx tsc --noEmit
 cd preview && npm install && npm run dev    # xem giao diện
 ```
