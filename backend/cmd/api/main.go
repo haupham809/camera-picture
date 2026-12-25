@@ -73,8 +73,12 @@ func run(log *slog.Logger) error {
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		// Không đặt WriteTimeout toàn cục: upload RAW là 50-60MB mỗi file và có
-		// thể rất chậm qua mạng di động. Timeout đặt theo từng handler.
+		// Thiếu các trần này thì mỗi client gửi hoặc nhận nhỏ giọt giữ một kết nối vô
+		// thời hạn. Đặt rộng cho mạng di động chậm; file RAW đi thẳng lên nơi lưu trữ,
+		// không qua đây, nên lớn nhất chỉ là JSON 8MB và ảnh album.
+		ReadTimeout:  5 * time.Minute,
+		WriteTimeout: 5 * time.Minute,
+		IdleTimeout:  2 * time.Minute,
 	}
 
 	errCh := make(chan error, 1)
@@ -156,7 +160,9 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		log.Info("cơ sở dữ liệu sẵn sàng", "migrations", len(applied))
 
 		mainStore = pg.NewStore(pool, time.Now)
-		authRepo = pg.NewAuthRepo(pool, time.Now)
+		pgAuth := pg.NewAuthRepo(pool, time.Now)
+		authRepo = pgAuth
+		go purgeAuth(ctx, pgAuth, log)
 		billRepo = pg.NewBillingRepo(pool, time.Now)
 		presetRepo = pg.NewPresetRepo(pool)
 		storeRepo = pg.NewStorageRepo(pool, cipher, time.Now)
@@ -300,6 +306,16 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	srv := api.New(mainStore, authSvc, sd, log)
 	srv.SetPresets(presetRepo)
 
+	var fromHeader func(*http.Request) string
+	if h := env("CLIENT_IP_HEADER", ""); h != "" {
+		fromHeader = func(r *http.Request) string { return clientIP(r, h) }
+		srv.SetClientIP(fromHeader)
+	} else if strings.HasPrefix(os.Getenv("PUBLIC_BASE_URL"), "https://") {
+		// Server này không tự làm TLS, nên có https nghĩa là có proxy đứng trước.
+		log.Warn("thiếu CLIENT_IP_HEADER trong khi PUBLIC_BASE_URL là https — mọi người dùng " +
+			"bị tính chung một địa chỉ, và một người gõ sai mật khẩu nhiều lần sẽ chặn đăng nhập của tất cả")
+	}
+
 	if _, err := sd.Registry.Get(storage.ProviderManaged); err == nil {
 		go sweepObjects(ctx, mainStore, sd.Registry, log)
 	}
@@ -339,9 +355,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 			PublicBaseURL: base,
 			ImageOrigins:  []string{scheme + os.Getenv("MINIO_ENDPOINT")},
 			Now:           time.Now,
-		}
-		if h := env("CLIENT_IP_HEADER", ""); h != "" {
-			d.ClientIP = func(r *http.Request) string { return clientIP(r, h) }
+			ClientIP:      fromHeader,
 		}
 		if err := srv.SetGallery(d, managed); err != nil {
 			return nil, cleanup, err
@@ -415,6 +429,27 @@ func sweepObjects(ctx context.Context, s store.Store, reg *storage.Registry, log
 		}
 		if n > 0 {
 			log.Info("đã dọn object không còn dùng", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// purgeAuth dọn phiên hết hạn và địa chỉ quen đã cũ. Authenticate chỉ xoá phiên hết hạn
+// mà nó GẶP, còn phiên của người không quay lại thì nằm đó mãi.
+func purgeAuth(ctx context.Context, repo *pg.AuthRepo, log *slog.Logger) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		_, err := repo.PurgeExpiredSessions(ctx)
+		if err == nil {
+			_, err = repo.PurgeKnownClients(ctx, time.Now().Add(-auth.KnownClientTTL))
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error("dọn phiên đăng nhập", "err", err)
 		}
 		select {
 		case <-ctx.Done():
