@@ -3,6 +3,12 @@ import type { Adjustments } from '../color/adjust';
 import type { PresetVisual } from '../color/GradedImageProps';
 import { UserError } from '../state/messages';
 import { driveFileId } from '../state/uploadQueue';
+import {
+  base64ByteSize,
+  embedJpegMeta,
+  profileIsEmpty,
+  type DeliveryProfile,
+} from './jpegMeta';
 import type { ExportFiles } from './nativeExport';
 
 export interface RenderedImage {
@@ -32,6 +38,8 @@ export interface DeviceExportDeps {
   render(uri: string, lutUri: string | null, amount: number, a: Adjustments): Promise<RenderedImage>;
   /** Kết thúc khi người dùng đóng bảng chia sẻ. */
   share(fileUri: string, title: string): Promise<unknown>;
+  /** Hồ sơ giao ảnh hiện tại; vắng hoặc rỗng thì file xuất giữ nguyên như trước. */
+  deliveryProfile?: () => DeliveryProfile | null;
 }
 
 /**
@@ -116,9 +124,22 @@ export class DeviceExporter {
     }
     const uri = await this.deps.resolveUri(shot.uri);
     if (!uri) throw new UserError('Chưa có bản xem trước của ảnh này trên máy.');
-    return asUserError('Không dựng được ảnh', () =>
+    const rendered = await asUserError('Không dựng được ảnh', () =>
       this.deps.render(uri, lutUri, shot.amount, shot.adjustments),
     );
+    const profile = this.deps.deliveryProfile?.() ?? null;
+    if (!profile || profileIsEmpty(profile)) return rendered;
+    // Hai đường save và upload đều đi qua đây nên cả hai nhận cùng metadata.
+    let base64: string;
+    try {
+      base64 = embedJpegMeta(rendered.base64, profile);
+    } catch (e) {
+      throw new UserError(
+        `Không nhúng được thông tin giao ảnh vào ảnh xuất: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    // Kích thước khai cho server phải là của file SAU khi chèn metadata.
+    return { ...rendered, base64, byteSize: base64ByteSize(base64) };
   }
 
   /** File chỉ là bản tạm: giữ lại thì bộ nhớ app phình ra mà người dùng không dọn được. */

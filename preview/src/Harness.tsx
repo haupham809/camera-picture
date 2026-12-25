@@ -262,6 +262,19 @@ export function Harness() {
               signOut: () => {},
               signOutEverywhere: async () => {},
             }}
+            delivery={{
+              profile: {
+                creator: 'Minh Anh Studio',
+                copyright: '© 2026 Minh Anh Studio',
+                credit: 'Ảnh: Minh Anh Studio',
+                email: 'anh@minhanh.studio',
+                website: 'https://minhanh.studio',
+                usageTerms: '',
+                licenseUrl: '',
+                caption: '',
+              },
+              save: async p => p,
+            }}
             onBack={() => {}}
           />
         );
