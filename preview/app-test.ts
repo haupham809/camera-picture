@@ -1202,6 +1202,45 @@ function sourceTests() {
   check('mã sản phẩm không import dữ liệu mẫu', bad.length === 0, bad);
 }
 
+async function hslStateTests() {
+  console.log('\nBộ HSL trong state');
+  const base = { ...NEUTRAL, presetId: '', amount: 0.85, hslYellowHue: 0.4, hslAquaSat: -0.7 };
+  // look.ts
+  const e = (over: Partial<EditRecord>): EditRecord => ({
+    imageId: 'a', rating: 0, flagged: false, rejected: false, revision: 1, updatedAt: '', ...over,
+  });
+  check('khoá HSL cũng là màu riêng', hasColor(e({ overrides: { hslRedHue: 0 } })) && !hasColor(e({ overrides: { hslRedHue: 'x' } })));
+  check('cùng look xét cả HSL', sameLook(base, { ...base }) && !sameLook(base, { ...base, hslYellowHue: 0.5 }));
+  check('mô tả màu HSL', describeLook(base, []) === 'đã chỉnh màu' && describeLook({ ...DEFAULT_LOOK, hslRedLum: 0.2 }, []) === 'đã chỉnh màu');
+  const patch = photoLookPatch(base);
+  check('lưu màu ghi đủ khoá HSL', patch.overrides!.hslYellowHue === 0.4 && patch.overrides!.hslAquaSat === -0.7 && patch.overrides!.hslRedHue === 0);
+  const sent = toSessionLook(base, []);
+  check('màu cho ảnh chụp tiếp mang theo HSL', sent?.overrides?.hslYellowHue === 0.4 && sent.overrides.hslAquaSat === -0.7);
+  // presets.ts
+  const basic = toBasic(base);
+  check('preset thanh chỉnh gửi cả HSL', basic.hslYellowHue === 0.4 && basic.hslAquaSat === -0.7 && !('hslRedHue' in basic));
+  const restored = basicAdjustments(basic);
+  check('áp lại preset HSL ra đúng giá trị', restored.hslYellowHue === 0.4 && restored.hslAquaSat === -0.7 && matchesBasic(base, basic));
+  // lookEditor.ts
+  const saves: PhotoLook[] = [];
+  const ed = new LookEditor({ ...NEUTRAL, presetId: '' }, l => saves.push(l));
+  ed.change({ hslRedHue: 0.5 }, 'hslRedHue');
+  ed.change({ hslRedHue: 0.8 }, 'hslRedHue');
+  ed.commit();
+  check('kéo thanh HSL gộp một bước, lưu một lần', saves.length === 1 && saves[0]!.hslRedHue === 0.8);
+  ed.undo();
+  check('hoàn tác HSL về 0 và lưu', saves.length === 2 && saves[1]!.hslRedHue === 0);
+  ed.redo();
+  check('làm lại HSL cũng lưu', saves.length === 3 && saves[2]!.hslRedHue === 0.8);
+  // clipboard.ts: copyLook giữ đủ HSL và chuẩn hoá khoá thiếu về 0.
+  const copied = copyLook({ presetId: '', overrides: { hslBlueLum: 0.6 } });
+  check('chép look có HSL', copied.adjustments.hslBlueLum === 0.6 && copied.adjustments.hslRedHue === 0);
+  const applied: PhotoLook[] = [];
+  const ed2 = new LookEditor({ ...NEUTRAL, presetId: '' }, l => applied.push(l));
+  ed2.apply(copied.adjustments);
+  check('dán look ghi HSL vào ảnh', applied[0]!.hslBlueLum === 0.6 && applied[0]!.hslBlueHue === 0);
+}
+
 async function main() {
   console.log('Kiểm thử logic ứng dụng');
   await syncTests();
@@ -1212,6 +1251,7 @@ async function main() {
   await deviceExportTests();
   await previewTests();
   await lookTests();
+  await hslStateTests();
   await newShotsTests();
   await batchTests();
   await toolTests();
