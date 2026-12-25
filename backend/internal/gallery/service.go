@@ -57,6 +57,10 @@ const (
 
 	defaultPageSize = 60
 	maxPageSize     = 200
+
+	// Trần tổng byte logo lưu cho một tài khoản. Cùng mức với PNG chuẩn hoá lớn
+	// nhất vì mỗi người chỉ giữ một logo.
+	maxLogoStoredBytes = watermark.MaxLogoPNG
 )
 
 // rateError mang thời điểm được thử lại để trả Retry-After.
@@ -84,6 +88,15 @@ type createInput struct {
 	Graded        bool
 	Watermark     string
 	AllowDownload bool
+	WatermarkLogo *watermarkLogoRequest
+}
+
+// watermarkLogoRequest là tuỳ chọn đóng logo khi tạo link. Trường con để con trỏ
+// để phân biệt bỏ trống (dùng mặc định) với gửi số 0 (sai khoảng, bị từ chối).
+type watermarkLogoRequest struct {
+	Position string   `json:"position"`
+	Scale    *float64 `json:"scale"`
+	Opacity  *float64 `json:"opacity"`
 }
 
 // createShare trả kèm token thô. Đây là lần DUY NHẤT nó tồn tại phía server.
@@ -114,6 +127,29 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 	if (in.Graded || mark != "") && !s.canRender {
 		return Share{}, "", fmt.Errorf("%w: máy chủ này không áp màu và đóng dấu cho album được", ErrInvalid)
 	}
+	var logo *ShareLogo
+	if in.WatermarkLogo != nil {
+		if !s.canRender {
+			return Share{}, "", fmt.Errorf("%w: máy chủ này không áp màu và đóng dấu cho album được", ErrInvalid)
+		}
+		cfg, err := watermark.CleanLogoConfig(in.WatermarkLogo.Position, in.WatermarkLogo.Scale, in.WatermarkLogo.Opacity)
+		if err != nil {
+			return Share{}, "", fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		cur, err := s.repo.WatermarkLogo(ctx, ownerID)
+		if errors.Is(err, ErrNotFound) {
+			return Share{}, "", fmt.Errorf("%w: bạn chưa tải logo studio lên — hãy tải logo trước khi đóng lên ảnh", ErrInvalid)
+		}
+		if err != nil {
+			return Share{}, "", err
+		}
+		// Chụp logo hiện tại vào link: đổi hay xoá logo sau này không đổi ảnh khách
+		// đang xem ở link cũ.
+		logo = &ShareLogo{
+			Position: cfg.Position, Scale: cfg.Scale, Opacity: cfg.Opacity,
+			SHA256: cur.SHA256, PNG: cur.PNG,
+		}
+	}
 
 	if in.AllowDownload && !s.canDownload {
 		return Share{}, "", fmt.Errorf("%w: máy chủ này không cho khách tải ảnh được", ErrInvalid)
@@ -141,7 +177,7 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		ID: ids.New(), SessionID: sessionID, OwnerID: ownerID, Title: title,
 		TokenHash: hashToken(token), PasswordHash: pwHash,
 		MinRating: in.MinRating, FlaggedOnly: in.FlaggedOnly, ShowFilenames: in.ShowFilenames,
-		Graded: in.Graded, Watermark: mark, AllowDownload: in.AllowDownload,
+		Graded: in.Graded, Watermark: mark, Logo: logo, AllowDownload: in.AllowDownload,
 		CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour),
 	}
 	if err := s.repo.CreateShare(ctx, sh, maxActiveShares); err != nil {
