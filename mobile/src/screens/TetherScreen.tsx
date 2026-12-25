@@ -24,6 +24,7 @@ import {
 import { SelectionBar } from '../features/cull/SelectionBar';
 import { IconButton } from '../features/widgets';
 import type { BatchState } from '../state/batchEditor';
+import type { FeedStatus } from '../state/eventFeed';
 import type { FeaturesOff } from '../state/features';
 import type { Tether } from '../state/useTether';
 import { Button, EmptyState, Notice, Pill } from '../ui/components';
@@ -79,6 +80,7 @@ export function TetherScreen({
   onBack,
   tether,
   tools,
+  updates,
 }: {
   title: string;
   shots: ShotView[];
@@ -97,6 +99,8 @@ export function TetherScreen({
   tether?: Tether;
   /** Thiếu thì chỉ là lưới xem ảnh. */
   tools?: GridTools;
+  /** Trạng thái luồng cập nhật trực tiếp của buổi chụp; thiếu thì không hiện. */
+  updates?: FeedStatus;
 }) {
   const [panel, setPanel] = useState<'filter' | 'menu' | null>(null);
   const { width } = useWindowDimensions();
@@ -248,6 +252,7 @@ export function TetherScreen({
           <Pill label={disconnectedLabel(tether)} tone="warning" dot />
         )}
         {tether ? <SyncPills tether={tether} /> : null}
+        {updates ? <UpdatesPill status={updates} /> : null}
       </View>
 
       {tether && !selecting ? <TetherPanel tether={tether} /> : null}
@@ -461,6 +466,14 @@ function disconnectedLabel(tether: Tether | undefined): string {
   if (tether.connectingId) return 'Đang kết nối…';
   if (tether.reconnecting) return 'Mất kết nối — đang tìm lại máy ảnh';
   return 'Chưa kết nối máy ảnh';
+}
+
+/** Báo nhẹ rằng app đang nhận thay đổi ngay hay phải chờ lượt hỏi định kỳ. */
+function UpdatesPill({ status }: { status: FeedStatus }) {
+  if (status === 'live') return <Pill label="Trực tiếp" tone="success" dot />;
+  if (status === 'retrying') return <Pill label="Đang nối lại cập nhật" tone="warning" dot />;
+  if (status === 'off') return <Pill label="Cập nhật mỗi 20 giây" />;
+  return null;
 }
 
 function SyncPills({ tether }: { tether: Tether }) {
