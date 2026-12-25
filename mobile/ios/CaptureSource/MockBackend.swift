@@ -30,7 +30,22 @@ final class MockBackend: CameraBackend {
 
     private let cameraID = "mock-nikon-z8"
     private var connected = false
-    private var shotCount = 0
+    private var discovering = false
+
+    /// "Thẻ nhớ" giả. Giữ nguyên từng mục thay vì dựng lại khi được hỏi: cùng một
+    /// ảnh mà mỗi lần duyệt ra một giờ chụp khác thì server coi là đã sửa.
+    private var items: [CaptureItem] = []
+
+    /// Riêng cho mỗi lần chạy app. Id ảnh là `clientId` trên máy chủ, nên đếm lại
+    /// từ 0 sau khi khởi động lại sẽ khiến ảnh mới ghi đè ảnh cũ trong buổi chụp.
+    private let cardID = UUID().uuidString.prefix(8).lowercased()
+
+    private var settings: [String: Any] = [
+        "iso": 400, "aperture": "f/1.8", "shutter": "1/200", "focal": "85mm",
+    ]
+
+    /// Chỉ đụng tới trên main thread: `Timer` phải được huỷ đúng trên thread đã
+    /// tạo ra nó, nếu không nó cứ chạy tiếp.
     private var captureTimer: Timer?
     private let queue = DispatchQueue(label: "vn.pth.camera.mock")
 
@@ -48,13 +63,16 @@ final class MockBackend: CameraBackend {
     func startDiscovery() {
         // Trễ một chút cho giống thật: máy ảnh không xuất hiện tức thì, và giao
         // diện phải xử lý được khoảng chờ đó thay vì giả định có ngay.
+        queue.async { [weak self] in self?.discovering = true }
         queue.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self else { return }
+            guard let self, self.discovering else { return }
             self.delegate?.backend(self, didDiscover: self.info)
         }
     }
 
-    func stopDiscovery() {}
+    func stopDiscovery() {
+        queue.async { [weak self] in self?.discovering = false }
+    }
 
     func connect(cameraID: String, completion: @escaping (Result<CameraInfo, Error>) -> Void) {
         queue.asyncAfter(deadline: .now() + 0.4) { [weak self] in
@@ -66,8 +84,9 @@ final class MockBackend: CameraBackend {
 
             if self.simulateDisconnect {
                 self.queue.asyncAfter(deadline: .now() + self.dropAfterSeconds) {
+                    guard self.connected else { return }
                     self.connected = false
-                    self.captureTimer?.invalidate()
+                    self.stopFakeShooting()
                     self.delegate?.backend(self, didDisconnect: self.cameraID,
                                            reason: "Mất kết nối Wi-Fi (giả lập)")
                 }
@@ -78,7 +97,7 @@ final class MockBackend: CameraBackend {
     func disconnect(cameraID: String, completion: @escaping (Result<Void, Error>) -> Void) {
         queue.async { [weak self] in
             self?.connected = false
-            self?.captureTimer?.invalidate()
+            self?.stopFakeShooting()
             completion(.success(()))
         }
     }
@@ -88,9 +107,10 @@ final class MockBackend: CameraBackend {
         guard connected else { return completion(.failure(CaptureError.notConnected(cameraID))) }
         queue.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self else { return }
-            let start = after.flatMap { Int($0.split(separator: "-").last ?? "") }.map { $0 + 1 } ?? 0
-            let items = (start..<min(start + limit, self.shotCount)).map { self.item(index: $0) }
-            completion(.success(items))
+            // Con trỏ lạ thì trả về từ đầu: phía gọi khử trùng được, còn bỏ sót
+            // thì không ai biết.
+            let start = after.flatMap { id in self.items.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+            completion(.success(Array(self.items.dropFirst(start).prefix(limit))))
         }
     }
 
@@ -146,7 +166,10 @@ final class MockBackend: CameraBackend {
     }
 
     func readSettings(cameraID: String, completion: @escaping (Result<[String: Any], Error>) -> Void) {
-        completion(.success(["iso": 400, "aperture": "f/1.8", "shutter": "1/200", "focal": "85mm"]))
+        queue.async { [weak self] in
+            guard let self else { return }
+            completion(.success(self.settings))
+        }
     }
 
     func writeSetting(cameraID: String, key: String, valueJSON: String,
@@ -154,7 +177,16 @@ final class MockBackend: CameraBackend {
         guard capabilities.contains(.settingsWrite) else {
             return completion(.failure(CaptureError.unsupported("ghi thông số")))
         }
-        completion(.success(()))
+        guard let value = try? JSONSerialization.jsonObject(with: Data(valueJSON.utf8),
+                                                            options: [.fragmentsAllowed]) else {
+            return completion(.failure(CaptureError.unsupported("giá trị của \(key)")))
+        }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.settings[key] = value
+            completion(.success(()))
+            self.delegate?.backend(self, didChangeSettings: [key: value])
+        }
     }
 
     // MARK: - Nội bộ
@@ -170,33 +202,45 @@ final class MockBackend: CameraBackend {
         }
     }
 
+    private func stopFakeShooting() {
+        DispatchQueue.main.async { [weak self] in
+            self?.captureTimer?.invalidate()
+            self?.captureTimer = nil
+        }
+    }
+
     @discardableResult
     private func emitCapture() -> CaptureItem {
-        let item = self.item(index: shotCount)
-        shotCount += 1
+        let item = makeItem(index: items.count)
+        items.append(item)
 
         // Sự kiện đi TRƯỚC, preview theo sau. Giao diện phải hiện chỗ trống ngay
         // rồi điền ảnh khi có — cả điểm hấp dẫn của tether nằm ở việc ảnh xuất
         // hiện dưới một giây.
         delegate?.backend(self, didCapture: item, preview: nil)
 
+        // Không có khả năng này thì KHÔNG được tự gửi preview: tầng trên cần kiểm
+        // thử đúng tình huống ô ảnh để trống.
+        guard capabilities.contains(.previewWithoutFullDownload) else { return item }
         queue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, case .success(let img) = self.makeImage(seed: item.id, width: 1620, height: 1080) else { return }
+            guard let self, self.connected, case .success(let img) = self.makeImage(seed: item.id, width: 1620, height: 1080) else { return }
             self.delegate?.backend(self, didCapture: item, preview: img)
         }
         return item
     }
 
-    private func item(index: Int) -> CaptureItem {
+    private func makeItem(index: Int) -> CaptureItem {
         let fmt = ISO8601DateFormatter()
         return CaptureItem(
-            id: "mock-item-\(index)",
+            id: "mock-\(cardID)-\(index)",
             filename: String(format: "DSC_%04d.NEF", 4000 + index),
             format: "NEF",
             byteSize: 55 * 1024 * 1024,
             capturedAt: fmt.string(from: Date()),
             isRaw: true,
-            hasEmbeddedPreview: capabilities.contains(.previewWithoutFullDownload)
+            // File luôn CÓ preview nhúng; lấy được nó mà không tải cả file hay
+            // không là chuyện của `capabilities`.
+            hasEmbeddedPreview: true
         )
     }
 
@@ -207,7 +251,11 @@ final class MockBackend: CameraBackend {
     /// sẽ giấu đi chính vấn đề hiệu năng mà hợp đồng tồn tại để tránh.
     private func makeImage(seed: String, width: Int, height: Int) -> Result<LocalImage, Error> {
         let size = CGSize(width: width / 4, height: height / 4)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        // scale mặc định là của màn hình (3x), khiến file ghi ra lớn gấp ba kích
+        // thước báo về.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let hue = CGFloat(abs(seed.hashValue % 100)) / 100.0
 
         let image = renderer.image { ctx in
@@ -226,7 +274,7 @@ final class MockBackend: CameraBackend {
         do {
             try data.write(to: url)
         } catch {
-            return .failure(error)
+            return .failure(CaptureError.failed(.transferFailed, error.localizedDescription))
         }
         return .success(LocalImage(uri: url.absoluteString,
                                    width: Int(size.width), height: Int(size.height),

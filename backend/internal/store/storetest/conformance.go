@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
@@ -41,11 +42,25 @@ func Run(t *testing.T, newStore Factory) {
 		{"UnknownSession", testUnknownSession},
 		{"EditsAndImagesShareRevisionSpace", testEditsAndImagesShareRevisionSpace},
 		{"EmptyClientIDRejected", testEmptyClientIDRejected},
-		{"ListSessionsIsPerUser", testListSessionsIsPerUser},
+		{"ListSessionsPagination", testListSessionsPagination},
+		{"ListSessionsCountsLiveImages", testListSessionsCountsLiveImages},
+		{"EXIFAndCameraRoundTrip", testEXIFAndCameraRoundTrip},
+		{"DuplicateClientIDInOneBatch", testDuplicateClientIDInOneBatch},
+		{"UsageSurvivesRetries", testUsageSurvivesRetries},
+		{"UsageFollowsTierReplacement", testUsageFollowsTierReplacement},
+		{"QuotaHoldsUnderConcurrency", testQuotaHoldsUnderConcurrency},
+		{"QuotaRejectionKeepsOldAsset", testQuotaRejectionKeepsOldAsset},
+		{"OverQuotaUserCanShrink", testOverQuotaUserCanShrink},
+		{"DeleteFreesUsage", testDeleteFreesUsage},
+		{"PurgeNeverTouchesLiveObjects", testPurgeNeverTouchesLiveObjects},
+		{"SearchSessions", testSearchSessions},
+		{"RenameSession", testRenameSession},
+		{"DeleteSession", testDeleteSession},
+		{"SessionLook", testSessionLook},
+		{"GetEdit", testGetEdit},
 		{"CameraRegistrationIsIdempotent", testCameraRegistrationIsIdempotent},
 		{"ForeignCameraRejected", testForeignCameraRejected},
 		{"BadPresetIDRejected", testBadPresetIDRejected},
-		{"PresetsArePerUser", testPresetsArePerUser},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -299,8 +314,10 @@ func testConfirmAssetBumpsRevision(t *testing.T, s store.Store) {
 	synced, _ := s.Changes(ctx, sid, 0, 500)
 
 	target := res.IDs["DSC_000000"]
-	err = s.ConfirmAsset(ctx, target, protocol.ConfirmAssetRequest{
+	err = s.ConfirmAsset(ctx, target, store.AssetCommit{
 		Tier:       protocol.TierOriginal,
+		Provider:   storage.ProviderManaged,
+		QuotaBytes: -1,
 		StorageKey: "s3://bucket/orig/DSC_0000.NEF",
 		ByteSize:   55 * 1024 * 1024,
 		Width:      8256,
@@ -318,7 +335,7 @@ func testConfirmAssetBumpsRevision(t *testing.T, s store.Store) {
 	if !ok {
 		t.Fatalf("asset original không có trong bản đồng bộ: %+v", after.Images[0].Assets)
 	}
-	if asset.StorageKey != "s3://bucket/orig/DSC_0000.NEF" || asset.Width != 8256 {
+	if asset.StorageKey != "s3://bucket/orig/DSC_0000.NEF" || asset.Width != 8256 || asset.Provider != "managed" {
 		t.Errorf("asset sai: %+v", asset)
 	}
 }
@@ -407,61 +424,6 @@ func testEmptyClientIDRejected(t *testing.T, s store.Store) {
 	_, err := s.BatchUpsertImages(ctx, sid, []protocol.ImageInput{{Filename: "a.NEF"}})
 	if err == nil {
 		t.Fatal("chấp nhận clientId rỗng — mất luôn tính idempotent")
-	}
-}
-
-// testListSessionsIsPerUser: danh sách buổi chụp là dữ liệu riêng tư.
-//
-// Lọc theo người dùng nằm ở tầng store, nên nó phải được kiểm ở đây chứ không
-// chỉ ở tầng HTTP: quên một lần lọc là lộ toàn bộ buổi chụp của người khác, và
-// đó là kiểu lỗi không ai phát hiện ra cho tới khi có người thấy tên khách hàng
-// của người lạ trong app của mình.
-func testListSessionsIsPerUser(t *testing.T, s store.Store) {
-	ctx := context.Background()
-	alice := newUserID(t, s)
-	bob := newUserID(t, s)
-	base := time.Date(2026, 8, 24, 9, 0, 0, 0, time.UTC)
-
-	older, err := s.CreateSession(ctx, alice, "Buổi cũ", "Khách A", base)
-	if err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-	newer, err := s.CreateSession(ctx, alice, "Buổi mới", "Khách B", base.Add(time.Hour))
-	if err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-	if _, err := s.CreateSession(ctx, bob, "Của người khác", "", base.Add(2*time.Hour)); err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-
-	res, err := s.BatchUpsertImages(ctx, older.ID, mkImages(1, 3))
-	if err != nil {
-		t.Fatalf("BatchUpsertImages: %v", err)
-	}
-	if err := s.SoftDeleteImage(ctx, res.IDs["DSC_100000"]); err != nil {
-		t.Fatalf("SoftDeleteImage: %v", err)
-	}
-
-	list, err := s.ListSessions(ctx, alice, 0)
-	if err != nil {
-		t.Fatalf("ListSessions: %v", err)
-	}
-
-	if len(list) != 2 {
-		t.Fatalf("nhận %d buổi chụp, mong đợi 2 — buổi của người khác KHÔNG được lọt vào", len(list))
-	}
-	// Buổi mới nhất trước: trong lúc chụp, buổi đang diễn ra là thứ người dùng
-	// mở ra, không phải buổi tháng trước.
-	if list[0].ID != newer.ID || list[1].ID != older.ID {
-		t.Fatalf("sai thứ tự: nhận %q rồi %q, mong đợi mới nhất trước",
-			list[0].Name, list[1].Name)
-	}
-	if list[0].ImageCount != 0 {
-		t.Errorf("buổi chưa có ảnh đếm ra %d", list[0].ImageCount)
-	}
-	// 3 ảnh, xoá mềm 1: ảnh đã xoá không được tính.
-	if list[1].ImageCount != 2 {
-		t.Errorf("đếm ra %d ảnh, mong đợi 2 (ảnh xoá mềm không được tính)", list[1].ImageCount)
 	}
 }
 
@@ -598,73 +560,5 @@ func testBadPresetIDRejected(t *testing.T, s store.Store) {
 	// Rỗng vẫn phải đi qua: phần lớn chỉnh sửa là chấm sao, không đụng tới preset.
 	if _, err := s.PutEdit(ctx, imageID, protocol.PutEditRequest{Rating: 3}); err != nil {
 		t.Fatalf("presetId rỗng phải hợp lệ: %v", err)
-	}
-}
-
-// testPresetsArePerUser: preset là tài sản riêng, và xoá là xoá MỀM.
-//
-// Xoá cứng sẽ kéo theo `image_edits.preset_id` về NULL và làm mất dấu vết "tấm
-// này dùng look nào" của những buổi chụp đã giao khách — không lấy lại được.
-func testPresetsArePerUser(t *testing.T, s store.Store) {
-	ctx := context.Background()
-	alice := newUserID(t, s)
-	bob := newUserID(t, s)
-
-	warm := protocol.Preset{
-		Name:  "Cưới ấm",
-		Basic: map[string]float64{"exposure": 0.2, "temperature": 0.35},
-	}
-	created, err := s.CreatePreset(ctx, alice, warm)
-	if err != nil {
-		t.Fatalf("CreatePreset: %v", err)
-	}
-	if created.ID == "" {
-		t.Fatal("máy chủ không cấp id")
-	}
-	if created.Version != protocol.PresetVersion {
-		t.Errorf("version = %d, mong đợi %d", created.Version, protocol.PresetVersion)
-	}
-
-	if _, err := s.CreatePreset(ctx, bob, protocol.Preset{Name: "Của Bob"}); err != nil {
-		t.Fatalf("CreatePreset cho Bob: %v", err)
-	}
-
-	list, err := s.ListPresets(ctx, alice)
-	if err != nil {
-		t.Fatalf("ListPresets: %v", err)
-	}
-	if len(list) != 1 {
-		t.Fatalf("nhận %d preset, mong đợi 1 — preset của người khác KHÔNG được lọt vào", len(list))
-	}
-	if list[0].Basic["temperature"] != 0.35 {
-		t.Errorf("nội dung preset không quay về nguyên vẹn: %+v", list[0].Basic)
-	}
-
-	// Chủ sở hữu phải đọc được từ GetPreset, vì tầng HTTP dựa vào đó để kiểm quyền.
-	got, owner, err := s.GetPreset(ctx, created.ID)
-	if err != nil {
-		t.Fatalf("GetPreset: %v", err)
-	}
-	if owner != alice || got.Name != "Cưới ấm" {
-		t.Errorf("GetPreset trả sai: owner=%q name=%q", owner, got.Name)
-	}
-
-	if err := s.SoftDeletePreset(ctx, created.ID); err != nil {
-		t.Fatalf("SoftDeletePreset: %v", err)
-	}
-	after, err := s.ListPresets(ctx, alice)
-	if err != nil {
-		t.Fatalf("ListPresets sau khi xoá: %v", err)
-	}
-	if len(after) != 0 {
-		t.Errorf("preset đã xoá vẫn còn trong danh sách: %d", len(after))
-	}
-	if _, _, err := s.GetPreset(ctx, created.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("GetPreset sau khi xoá: nhận %v, mong đợi ErrNotFound", err)
-	}
-	// Xoá lần hai phải là ErrNotFound, không phải im lặng thành công: client
-	// retry mù cần biết bản ghi đã biến mất.
-	if err := s.SoftDeletePreset(ctx, created.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("xoá lần hai: nhận %v, mong đợi ErrNotFound", err)
 	}
 }

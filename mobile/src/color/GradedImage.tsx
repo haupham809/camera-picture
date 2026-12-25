@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   Canvas,
@@ -7,10 +8,20 @@ import {
   FilterMode,
   MipmapMode,
   useImage,
+  type SkImage,
 } from '@shopify/react-native-skia';
-import { getLutEffect } from './haldLut';
-import { ADJUSTMENT_KEYS, NEUTRAL_ADJUSTMENTS } from './adjustments';
+import { gradeUniforms } from './gradeShader';
+import { decodeInlineImage, getLutEffect } from './haldLut';
 import type { GradedImageProps } from './GradedImageProps';
+import { ImagePlaceholder } from './ImagePlaceholder';
+import { useDisplayUri } from './previewSource';
+
+/** Nạp ảnh LUT từ URI thường hoặc data URI (xem `decodeInlineImage`). */
+function useLutImage(uri: string | null): SkImage | null {
+  const inline = useMemo(() => decodeInlineImage(uri), [uri]);
+  const loaded = useImage(uri?.startsWith('data:') ? null : uri);
+  return inline ?? loaded;
+}
 
 /**
  * Hiển thị ảnh đã áp LUT, xử lý hoàn toàn trên GPU.
@@ -31,35 +42,35 @@ export function GradedImage({
   height,
   style,
 }: GradedImageProps) {
-  const image = useImage(uri);
-  const lut = useImage(preset?.lutUri ?? null);
+  const display = useDisplayUri(uri);
+  const image = useImage(display.uri);
+  const lut = useLutImage(preset?.lutUri ?? null);
   const effect = getLutEffect();
-  const clamped = Math.min(1, Math.max(0, amount));
-
-  // Component `Shader` nhận uniform theo TÊN, khác với API mệnh lệnh
-  // `makeShaderWithChildren` vốn nhận mảng phẳng. Sinh từ ADJUSTMENT_KEYS để
-  // thêm một tham số chỉnh màu chỉ phải sửa đúng một danh sách.
-  const adj = adjustments ?? NEUTRAL_ADJUSTMENTS;
-  const uniforms: Record<string, number> = { amount: lut ? clamped : 0 };
-  for (const key of ADJUSTMENT_KEYS) {
-    uniforms[key] = Math.min(1, Math.max(-1, adj[key]));
-  }
 
   // useImage trả null trong lúc đang tải. Vẽ ô trống thay vì để Canvas nhận
   // image null — nếu không, khung hình sẽ nháy đen mỗi lần đổi ảnh.
   if (!image) {
-    return <View style={[{ width, height, backgroundColor: '#1a1a1d' }, style]} />;
+    return (
+      <ImagePlaceholder
+        width={width}
+        height={height}
+        style={style}
+        missing={display.missing}
+        unlinked={display.unlinked}
+      />
+    );
   }
 
   return (
     <View style={[{ width, height }, style]}>
       <Canvas style={StyleSheet.absoluteFill}>
         <Fill>
-          <Shader source={effect} uniforms={uniforms}>
+          <Shader source={effect} uniforms={gradeUniforms(adjustments, amount, !!lut)}>
             <ImageShader image={image} fit="cover" rect={{ x: 0, y: 0, width, height }} />
             {/* Khi chưa có LUT vẫn phải truyền một ảnh vào con thứ hai: shader
                 khai hai `uniform shader`, thiếu một cái là biên dịch lỗi. Truyền
-                lại chính ảnh nguồn và đặt amount = 0 để nó không có tác dụng. */}
+                lại chính ảnh nguồn; gradeUniforms đặt amount = 0 để nó không
+                có tác dụng, còn phần chỉnh màu vẫn chạy. */}
             <ImageShader
               image={lut ?? image}
               tx="clamp"

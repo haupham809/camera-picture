@@ -1,0 +1,206 @@
+/**
+ * Lời gọi API cho xuất ảnh, gợi ý chọn ảnh và chia sẻ cho khách.
+ *
+ * Nhận một hàm `request` thay vì nhận ApiClient: phần này chỉ cần gửi một request
+ * và đọc JSON, còn token, thời hạn và phiên hết hạn là việc của ApiClient. Nhờ vậy
+ * kiểm thử được bằng một hàm giả, không phải dựng cả client.
+ *
+ * Các kiểu phải khớp với backend/internal — không có codegen giữa hai bên.
+ */
+
+/** Ném lỗi mang `code`/`status` ổn định khi server từ chối (xem ApiError). */
+export type FeatureRequest = <T>(method: string, path: string, body?: unknown) => Promise<T>;
+
+// --- xuất ảnh ---
+
+export interface RenderOptions {
+  /** Cạnh dài tính bằng pixel. Bỏ trống là giữ nguyên kích thước nguồn. */
+  longEdge?: number;
+  /** Chất lượng JPEG 1..100. */
+  quality?: number;
+  /** Dòng chữ đóng lên góc ảnh. */
+  watermark?: string;
+}
+
+export interface SessionExportOptions extends RenderOptions {
+  minRating?: number;
+  flaggedOnly?: boolean;
+}
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export interface Job {
+  id: string;
+  kind: string;
+  status: JobStatus;
+  error?: string;
+  imageId: string;
+  result?: Record<string, unknown>;
+}
+
+// --- gợi ý chọn ảnh ---
+
+export interface ExposureStats {
+  mean: number;
+  /** Tỷ lệ pixel cháy sáng / bết tối, 0..1. */
+  clippedHighlights: number;
+  clippedShadows: number;
+}
+
+export interface ImageAnalysis {
+  imageId: string;
+  sharpness: number;
+  exposure: ExposureStats;
+  flags: string[];
+}
+
+export interface BurstGroup {
+  id: string;
+  imageIds: string[];
+  bestImageId: string;
+  reasons: string[];
+}
+
+export interface CullingReport {
+  status: { done: number; pending: number; failed: number; skipped: number };
+  images: ImageAnalysis[];
+  groups: BurstGroup[];
+}
+
+// --- chia sẻ ---
+
+export interface CreateShareOptions {
+  title?: string;
+  expiresInDays?: number;
+  password?: string;
+  minRating?: number;
+  flaggedOnly?: boolean;
+  showFilenames?: boolean;
+  /** Album hiện màu đã chỉnh. Máy chủ mặc định là KHÔNG. */
+  graded?: boolean;
+  /** Dòng chữ đóng lên góc mọi ảnh trong album. */
+  watermark?: string;
+  /** Khách tải được ảnh về máy. Máy chủ mặc định là KHÔNG. */
+  allowDownload?: boolean;
+}
+
+export interface CreatedShare {
+  id: string;
+  url: string;
+  token: string;
+  expiresAt?: string;
+}
+
+/** Một link trong danh sách. `url` có thể vắng: server có quyền chỉ lưu bản băm
+ *  của token, khi đó link chỉ hiện được đúng một lần lúc tạo. */
+export interface ShareSummary {
+  id: string;
+  title?: string;
+  url?: string;
+  expiresAt?: string;
+  createdAt?: string;
+  revokedAt?: string;
+  hasPassword?: boolean;
+  photoCount?: number;
+  favouriteCount?: number;
+  commentCount?: number;
+  graded?: boolean;
+  watermark?: string;
+  allowDownload?: boolean;
+}
+
+export interface ShareComment {
+  imageId: string;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface ShareFeedback {
+  favourites: { imageId: string; count: number }[];
+  comments: ShareComment[];
+}
+
+const seg = encodeURIComponent;
+
+/** Bỏ trường rỗng: server giải mã nghiêm ngặt, và `password: ""` có nghĩa khác
+ *  hẳn "không đặt mật khẩu". */
+function compact<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(o).filter(([, v]) => v !== undefined && v !== '' && v !== null),
+  ) as Partial<T>;
+}
+
+export type FeaturesApi = ReturnType<typeof createFeaturesApi>;
+
+export function createFeaturesApi(request: FeatureRequest) {
+  return {
+    exportImage: (imageId: string, opts: RenderOptions = {}) =>
+      request<{ jobId: string; status: JobStatus }>(
+        'POST',
+        `/v1/images/${seg(imageId)}/export`,
+        compact(opts),
+      ),
+
+    exportSession: async (sessionId: string, opts: SessionExportOptions = {}) => {
+      const res = await request<{ jobIds: string[] | null; count: number; skipped?: number }>(
+        'POST',
+        `/v1/sessions/${seg(sessionId)}/export`,
+        compact(opts),
+      );
+      // Slice rỗng trong Go ra JSON là `null`; chuẩn hoá ở đây để giao diện không
+      // phải nhớ điều đó. Áp dụng cho mọi mảng bên dưới.
+      // `skipped`: ảnh khớp bộ lọc nhưng máy chủ chưa có bản JPEG nào để xuất.
+      return { jobIds: res.jobIds ?? [], count: res.count, skipped: res.skipped ?? 0 };
+    },
+
+    getJob: (jobId: string) => request<Job>('GET', `/v1/jobs/${seg(jobId)}`),
+
+    analyzeSession: (sessionId: string) =>
+      request<{ queued: number }>('POST', `/v1/sessions/${seg(sessionId)}/culling/analyze`),
+
+    getCulling: async (sessionId: string): Promise<CullingReport> => {
+      const res = await request<{
+        status?: Partial<CullingReport['status']>;
+        images?: (Omit<ImageAnalysis, 'flags'> & { flags?: string[] | null })[] | null;
+        groups?:
+          | (Omit<BurstGroup, 'reasons' | 'imageIds'> & {
+              reasons?: string[] | null;
+              imageIds?: string[] | null;
+            })[]
+          | null;
+      }>('GET', `/v1/sessions/${seg(sessionId)}/culling`);
+      return {
+        status: { done: 0, pending: 0, failed: 0, skipped: 0, ...res.status },
+        images: (res.images ?? []).map(i => ({ ...i, flags: i.flags ?? [] })),
+        groups: (res.groups ?? []).map(g => ({
+          ...g,
+          imageIds: g.imageIds ?? [],
+          reasons: g.reasons ?? [],
+        })),
+      };
+    },
+
+    createShare: (sessionId: string, opts: CreateShareOptions = {}) =>
+      request<CreatedShare>('POST', `/v1/sessions/${seg(sessionId)}/shares`, compact(opts)),
+
+    listShares: async (sessionId: string): Promise<ShareSummary[]> => {
+      const res = await request<{ shares?: ShareSummary[] | null } | ShareSummary[] | null>(
+        'GET',
+        `/v1/sessions/${seg(sessionId)}/shares`,
+      );
+      if (Array.isArray(res)) return res;
+      return res?.shares ?? [];
+    },
+
+    revokeShare: (shareId: string) => request<void>('DELETE', `/v1/shares/${seg(shareId)}`),
+
+    getFeedback: async (shareId: string): Promise<ShareFeedback> => {
+      const res = await request<{
+        favourites?: ShareFeedback['favourites'] | null;
+        comments?: ShareComment[] | null;
+      }>('GET', `/v1/shares/${seg(shareId)}/feedback`);
+      return { favourites: res.favourites ?? [], comments: res.comments ?? [] };
+    },
+  };
+}

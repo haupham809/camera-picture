@@ -24,17 +24,23 @@ import (
 //
 // Chạy MinIO cho test:
 //
-//	docker run -d --name camera-minio-test -p 9100:9000 \
-//	  -e MINIO_ROOT_USER=testkey -e MINIO_ROOT_PASSWORD=testsecret123 \
-//	  minio/minio:latest server /data
+//	docker compose up -d --wait minio
 //
 // Không có MinIO thì test tự bỏ qua thay vì làm đỏ CI.
 
-const (
-	testEndpoint = "127.0.0.1:9100"
-	testAccess   = "testkey"
-	testSecret   = "testsecret123"
+// Mặc định khớp docker-compose.yml, để `docker compose up` rồi `go test` là chạy.
+var (
+	testEndpoint = envOr("TEST_MINIO_ENDPOINT", "127.0.0.1:9100")
+	testAccess   = envOr("TEST_MINIO_ACCESS_KEY", "devkey")
+	testSecret   = envOr("TEST_MINIO_SECRET_KEY", "devsecret123")
 )
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
 
 type memUsage struct {
 	mu sync.Mutex
@@ -47,16 +53,6 @@ func (u *memUsage) Used(_ context.Context, userID string) (int64, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.m[userID], nil
-}
-
-func (u *memUsage) Add(_ context.Context, userID string, delta int64) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.m[userID] += delta
-	if u.m[userID] < 0 {
-		u.m[userID] = 0
-	}
-	return nil
 }
 
 func newTestStore(t *testing.T, quotaBytes int64) (*Store, *memUsage) {
@@ -72,38 +68,19 @@ func newTestStore(t *testing.T, quotaBytes int64) (*Store, *memUsage) {
 		t.Skipf("không có MinIO tại %s — bỏ qua test tích hợp (%v)", testEndpoint, err)
 	}
 
-	// Cho phép trỏ vào MinIO đang có sẵn trên máy (ví dụ container của
-	// docker-compose, vốn dùng khoá khác). Không có biến môi trường thì giữ khoá
-	// mặc định trong chú thích đầu file.
-	access := envOr("MINIO_TEST_ACCESS_KEY", testAccess)
-	secret := envOr("MINIO_TEST_SECRET_KEY", testSecret)
-
 	usage := newMemUsage()
 	bucket := fmt.Sprintf("test-%d", time.Now().UnixNano())
 	s, err := New(Config{
-		Endpoint: testEndpoint, AccessKey: access, SecretKey: secret,
+		Endpoint: testEndpoint, AccessKey: testAccess, SecretKey: testSecret,
 		Bucket: bucket, UseSSL: false,
 	}, func(context.Context, string) (int64, error) { return quotaBytes, nil }, usage)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	if err := s.EnsureBucket(context.Background()); err != nil {
-		// Có MinIO ở cổng đó nhưng KHÔNG nhận khoá này — thường là container của
-		// docker-compose (devkey) chứ không phải container test. Bỏ qua kèm chỉ
-		// dẫn, thay vì báo đỏ một thứ mà người chạy không hề làm sai.
-		t.Skipf("MinIO tại %s không nhận khoá test (%v).\n"+
-			"Chạy container test theo chú thích đầu file, hoặc đặt "+
-			"MINIO_TEST_ACCESS_KEY/MINIO_TEST_SECRET_KEY cho instance đang có.",
-			testEndpoint, err)
+		t.Fatalf("EnsureBucket: %v", err)
 	}
 	return s, usage
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
 
 // putTo tải dữ liệu lên bằng chính URL presigned, đúng như client thật làm.
@@ -123,10 +100,10 @@ func putTo(t *testing.T, url string, data []byte) *http.Response {
 
 func TestUploadDownloadRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	s, usage := newTestStore(t, 10<<20)
+	s, _ := newTestStore(t, 10<<20)
 
 	data := bytes.Repeat([]byte("NEF"), 1000) // 3000 byte
-	target, err := s.Upload(ctx, "u1", "sessions/s1/DSC_0001.NEF", int64(len(data)))
+	target, err := s.Upload(ctx, "u1", storage.UploadSpec{Key: "sessions/s1/DSC_0001.NEF", Size: int64(len(data))})
 	if err != nil {
 		t.Fatalf("Upload: %v", err)
 	}
@@ -140,15 +117,12 @@ func TestUploadDownloadRoundTrip(t *testing.T) {
 		t.Fatalf("PUT trả %d", resp.StatusCode)
 	}
 
-	size, err := s.Confirm(ctx, "u1", target.Key)
+	size, err := s.Confirm(ctx, "u1", "sessions/s1/DSC_0001.NEF", target.Key)
 	if err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
 	if size != int64(len(data)) {
 		t.Errorf("kích thước = %d, muốn %d", size, len(data))
-	}
-	if used, _ := usage.Used(ctx, "u1"); used != int64(len(data)) {
-		t.Errorf("đã dùng = %d, muốn %d", used, len(data))
 	}
 
 	// Tải về bằng URL presigned và so sánh từng byte.
@@ -169,61 +143,33 @@ func TestUploadDownloadRoundTrip(t *testing.T) {
 
 // TestClientCannotLieAboutSize là test quan trọng nhất của package.
 //
-// Presigned PUT KHÔNG ràng buộc kích thước — chữ ký chỉ ràng buộc bucket, khoá,
-// phương thức và thời hạn. Client khai 100 byte rồi tải lên 5MB thì S3 vẫn nhận
-// bình thường.
-//
-// Nếu tin vào kích thước client khai, hạn mức trở thành vô nghĩa: ai cũng khai
-// 1 byte rồi tải lên bao nhiêu tuỳ thích. Confirm là nơi cưỡng chế thật, bằng
-// cách hỏi kích thước THẬT từ storage.
+// Presigned PUT mặc định KHÔNG ràng buộc kích thước: khai 100 byte rồi tải lên 2MB
+// thì S3 vẫn nhận, và hạn mức thành vô nghĩa. Test chạy với MinIO thật vì đây chính
+// là giả định dễ sai — rằng storage có kiểm Content-Length nằm trong chữ ký.
 func TestClientCannotLieAboutSize(t *testing.T) {
 	ctx := context.Background()
-	const quota = 1 << 20 // 1MB
-	s, usage := newTestStore(t, quota)
+	s, _ := newTestStore(t, 10<<20)
 
-	// Khai 100 byte — dưới hạn mức, nên được cấp URL.
-	target, err := s.Upload(ctx, "u1", "gian-lan.bin", 100)
+	target, err := s.Upload(ctx, "u1", storage.UploadSpec{Key: "gian-lan.bin", Size: 100})
 	if err != nil {
 		t.Fatalf("Upload: %v", err)
 	}
 
-	// Thực tế tải lên 2MB, gấp đôi hạn mức.
-	big := bytes.Repeat([]byte("x"), 2<<20)
-	resp := putTo(t, target.URL, big)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("PUT trả %d — MinIO đã chặn, giả định của test sai", resp.StatusCode)
-	}
-	t.Log("xác nhận: presigned PUT KHÔNG chặn được kích thước, S3 nhận 2MB dù khai 100 byte")
-
-	// Confirm phải phát hiện và từ chối.
-	_, err = s.Confirm(ctx, "u1", target.Key)
-	if !errors.Is(err, storage.ErrQuotaExceeded) {
-		t.Fatalf("Confirm chấp nhận file vượt hạn mức — lỗi = %v", err)
-	}
-
-	// Và đối tượng phải bị xoá, không để lại rác chiếm chỗ.
-	if dl, err := s.Download(ctx, "u1", target.Key); err == nil {
-		r, err := http.Get(dl.URL)
-		if err == nil {
-			defer r.Body.Close()
-			if r.StatusCode == http.StatusOK {
-				t.Error("đối tượng vượt hạn mức vẫn còn trên storage")
-			}
+	for _, n := range []int{2 << 20, 99, 101} {
+		resp := putTo(t, target.URL, bytes.Repeat([]byte("x"), n))
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			t.Errorf("khai 100 byte nhưng tải lên được %d byte", n)
 		}
 	}
-	if used, _ := usage.Used(ctx, "u1"); used != 0 {
-		t.Errorf("đã dùng = %d, muốn 0 — file bị từ chối không được tính vào hạn mức", used)
+	if _, err := s.Confirm(ctx, "u1", "gian-lan.bin", target.Key); !errors.Is(err, storage.ErrObjectNotFound) {
+		t.Errorf("Confirm file chưa từng tải lên trả %v, muốn ErrObjectNotFound", err)
 	}
-}
 
-func TestQuotaBlocksDeclaredOversize(t *testing.T) {
-	ctx := context.Background()
-	s, _ := newTestStore(t, 1<<20)
-
-	_, err := s.Upload(ctx, "u1", "qua-lon.NEF", 2<<20)
-	if !errors.Is(err, storage.ErrQuotaExceeded) {
-		t.Errorf("lỗi = %v, muốn ErrQuotaExceeded", err)
+	resp := putTo(t, target.URL, bytes.Repeat([]byte("x"), 100))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("đúng kích thước đã khai mà bị từ chối: %d", resp.StatusCode)
 	}
 }
 
@@ -243,7 +189,7 @@ func TestPathTraversalRejected(t *testing.T) {
 	}
 	for _, k := range bad {
 		t.Run(k, func(t *testing.T) {
-			if _, err := s.Upload(ctx, "u1", k, 100); !errors.Is(err, ErrUnsafeKey) {
+			if _, err := s.Upload(ctx, "u1", storage.UploadSpec{Key: k, Size: 100}); !errors.Is(err, ErrUnsafeKey) {
 				t.Errorf("khoá %q được chấp nhận — lỗi = %v", k, err)
 			}
 		})
@@ -256,11 +202,11 @@ func TestKeysAreNamespacedPerUser(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestStore(t, 10<<20)
 
-	a, err := s.Upload(ctx, "nguoi-a", "DSC_0001.NEF", 100)
+	a, err := s.Upload(ctx, "nguoi-a", storage.UploadSpec{Key: "DSC_0001.NEF", Size: 100})
 	if err != nil {
 		t.Fatalf("Upload a: %v", err)
 	}
-	b, err := s.Upload(ctx, "nguoi-b", "DSC_0001.NEF", 100)
+	b, err := s.Upload(ctx, "nguoi-b", storage.UploadSpec{Key: "DSC_0001.NEF", Size: 100})
 	if err != nil {
 		t.Fatalf("Upload b: %v", err)
 	}
@@ -273,48 +219,47 @@ func TestKeysAreNamespacedPerUser(t *testing.T) {
 	}
 }
 
-// TestConfirmRejectsForeignKey: kẻ tấn công gọi Confirm với khoá của người khác
-// để cộng dung lượng của nạn nhân vào hạn mức của mình, hoặc để dò sự tồn tại.
+// TestConfirmRejectsForeignKey: khoá do client gửi phải khớp chính xác khoá server đã
+// cấp cho đúng ảnh đó — cả của người khác lẫn của ảnh khác của chính mình.
 func TestConfirmRejectsForeignKey(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestStore(t, 10<<20)
 
-	target, err := s.Upload(ctx, "nan-nhan", "rieng-tu.NEF", 100)
-	if err != nil {
-		t.Fatalf("Upload: %v", err)
-	}
-	putTo(t, target.URL, []byte("du lieu rieng tu")).Body.Close()
-
-	if _, err := s.Confirm(ctx, "ke-tan-cong", target.Key); !errors.Is(err, ErrUnsafeKey) {
-		t.Errorf("Confirm chấp nhận khoá của người khác — lỗi = %v", err)
-	}
-}
-
-// TestDeleteFreesQuota: xoá trước rồi mới hỏi kích thước thì không bao giờ biết
-// đã giải phóng bao nhiêu, và hạn mức sẽ trôi dần cho tới khi người dùng không
-// upload được gì dù đã xoá hết ảnh.
-func TestDeleteFreesQuota(t *testing.T) {
-	ctx := context.Background()
-	s, usage := newTestStore(t, 10<<20)
-
-	data := bytes.Repeat([]byte("A"), 4096)
-	target, err := s.Upload(ctx, "u1", "tam.NEF", int64(len(data)))
+	data := []byte("du lieu rieng tu")
+	target, err := s.Upload(ctx, "nan-nhan", storage.UploadSpec{Key: "rieng-tu.NEF", Size: int64(len(data))})
 	if err != nil {
 		t.Fatalf("Upload: %v", err)
 	}
 	putTo(t, target.URL, data).Body.Close()
-	if _, err := s.Confirm(ctx, "u1", target.Key); err != nil {
-		t.Fatalf("Confirm: %v", err)
-	}
-	if used, _ := usage.Used(ctx, "u1"); used != int64(len(data)) {
-		t.Fatalf("đã dùng = %d, muốn %d", used, len(data))
-	}
 
-	if err := s.Delete(ctx, "u1", target.Key); err != nil {
-		t.Fatalf("Delete: %v", err)
+	if _, err := s.Confirm(ctx, "ke-tan-cong", "rieng-tu.NEF", target.Key); !errors.Is(err, storage.ErrKeyMismatch) {
+		t.Errorf("chấp nhận khoá của người khác — lỗi = %v", err)
 	}
-	if used, _ := usage.Used(ctx, "u1"); used != 0 {
-		t.Errorf("sau khi xoá đã dùng = %d, muốn 0 — hạn mức bị rò rỉ", used)
+	if _, err := s.Confirm(ctx, "nan-nhan", "anh-khac.NEF", target.Key); !errors.Is(err, storage.ErrKeyMismatch) {
+		t.Errorf("chấp nhận khoá của ảnh khác — lỗi = %v", err)
+	}
+}
+
+// TestDeleteIsRepeatable: lịch dọn có thể đứt ngay sau khi xoá xong, và lần chạy lại
+// phải thành công chứ không kẹt mãi ở một object đã biến mất.
+func TestDeleteIsRepeatable(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t, 10<<20)
+
+	data := bytes.Repeat([]byte("A"), 4096)
+	target, err := s.Upload(ctx, "u1", storage.UploadSpec{Key: "tam.NEF", Size: int64(len(data))})
+	if err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+	putTo(t, target.URL, data).Body.Close()
+
+	for i := 0; i < 2; i++ {
+		if err := s.Delete(ctx, "u1", target.Key); err != nil {
+			t.Fatalf("Delete lần %d: %v", i+1, err)
+		}
+	}
+	if _, err := s.Confirm(ctx, "u1", "tam.NEF", target.Key); !errors.Is(err, storage.ErrObjectNotFound) {
+		t.Errorf("object vẫn còn sau khi xoá — lỗi = %v", err)
 	}
 }
 
@@ -327,5 +272,50 @@ func TestCapabilities(t *testing.T) {
 		if !storage.Has(s, c) {
 			t.Errorf("thiếu khả năng %q", c)
 		}
+	}
+}
+
+func TestServerSideOpenPut(t *testing.T) {
+	s, _ := newTestStore(t, 1<<20)
+	ctx := context.Background()
+
+	key, err := s.Put(ctx, "u1", "s/i/export.jpg", "image/jpeg", []byte("noi dung"))
+	if err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if key != "users/u1/s/i/export.jpg" {
+		t.Errorf("khoá = %q", key)
+	}
+	r, err := s.Open(ctx, "u1", key)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer r.Close()
+	if got, _ := io.ReadAll(r); string(got) != "noi dung" {
+		t.Errorf("nội dung = %q", got)
+	}
+
+	// Kết xuất dựa vào việc đọc được từng khoảng để không kéo cả file RAW về.
+	ranged, ok := r.(interface {
+		io.ReaderAt
+		io.Seeker
+	})
+	if !ok {
+		t.Fatal("file mở ra phải đọc được từng khoảng")
+	}
+	if n, err := ranged.Seek(0, io.SeekEnd); n != 8 || err != nil {
+		t.Errorf("kích thước = %d, %v", n, err)
+	}
+	mid := make([]byte, 3)
+	if _, err := ranged.ReadAt(mid, 4); err != nil || string(mid) != "dun" {
+		t.Errorf("đọc giữa file = %q, %v", mid, err)
+	}
+
+	if _, err := s.Open(ctx, "u1", "users/u1/khong-co.jpg"); !errors.Is(err, storage.ErrObjectNotFound) {
+		t.Errorf("file không tồn tại: %v, muốn ErrObjectNotFound", err)
+	}
+	// Khoá của người khác bị ghép vào không gian của người gọi nên không bao giờ mở được.
+	if _, err := s.Open(ctx, "u2", key); !errors.Is(err, storage.ErrObjectNotFound) {
+		t.Errorf("mở file của người khác: %v, muốn ErrObjectNotFound", err)
 	}
 }

@@ -33,6 +33,20 @@ final class ImageExportModule: NSObject {
         return dir
     }
 
+    /// Thư mục giữ ảnh xem trước cần header mới tải được (Google Drive).
+    ///
+    /// Đặt trong Caches: tải lại lúc nào cũng được, nên không để nó vào bản sao lưu
+    /// iCloud. Dọn sạch ở lần dùng đầu tiên của mỗi lượt mở app, vì app bị tắt ngang
+    /// thì JavaScript không kịp xoá.
+    private static let previewDirectory: Result<URL, Error> = Result {
+        let caches = try FileManager.default.url(
+            for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let dir = caches.appendingPathComponent("XemTruoc", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     /// Làm sạch tên file.
     ///
     /// Tên đến từ tên file trên thẻ nhớ, tức là từ máy ảnh — không phải dữ liệu
@@ -109,21 +123,71 @@ final class ImageExportModule: NSObject {
             req.setValue(v, forHTTPHeaderField: k)
         }
 
-        let task = URLSession.shared.uploadTask(with: req, fromFile: fileURL) { _, response, error in
+        URLSession.shared.uploadTask(with: req, fromFile: fileURL) { data, response, error in
             if let error {
                 reject("uploadFailed", error.localizedDescription, error)
                 return
             }
+            // HTTP lỗi vẫn là một câu trả lời: JavaScript quyết định nói gì. Thân trả lời
+            // bắt buộc phải có, vì Google Drive chỉ báo id của file ở đó.
+            resolve([
+                "status": (response as? HTTPURLResponse)?.statusCode ?? 0,
+                "body": data.flatMap { String(data: $0, encoding: .utf8) } ?? "",
+            ] as [String: Any])
+        }.resume()
+    }
+
+    /// Tải một ảnh đã xuất trên máy chủ về thành file.
+    @objc(download:headers:filename:resolver:rejecter:)
+    func download(urlString: String,
+                  headers: [String: String],
+                  filename: String,
+                  resolve: @escaping RCTPromiseResolveBlock,
+                  reject: @escaping RCTPromiseRejectBlock) {
+        Self.fetch(urlString, headers, filename, into: Self.exportDirectory, resolve, reject)
+    }
+
+    /// Như `download`, cho ảnh chỉ để hiển thị: Skia không gửi được header, nên nó cần
+    /// một file có sẵn trên máy.
+    @objc(downloadPreview:headers:filename:resolver:rejecter:)
+    func downloadPreview(urlString: String,
+                         headers: [String: String],
+                         filename: String,
+                         resolve: @escaping RCTPromiseResolveBlock,
+                         reject: @escaping RCTPromiseRejectBlock) {
+        Self.fetch(urlString, headers, filename, into: { try Self.previewDirectory.get() }, resolve, reject)
+    }
+
+    private static func fetch(_ urlString: String,
+                              _ headers: [String: String],
+                              _ filename: String,
+                              into directory: @escaping () throws -> URL,
+                              _ resolve: @escaping RCTPromiseResolveBlock,
+                              _ reject: @escaping RCTPromiseRejectBlock) {
+        guard let url = URL(string: urlString) else {
+            reject("invalidURL", "URL tải về không hợp lệ", nil)
+            return
+        }
+        var req = URLRequest(url: url)
+        for (k, v) in headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        URLSession.shared.downloadTask(with: req) { temp, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if !(200...299).contains(status) {
-                // Trả mã trạng thái ra ngoài: lỗi ở đây là của NHÀ CUNG CẤP, và
-                // người đọc log cần biết đi hỏi ai.
-                reject("uploadRejected", "Nơi lưu trữ từ chối (HTTP \(status))", nil)
+            guard let temp, error == nil, (200...299).contains(status) else {
+                reject("downloadFailed", error?.localizedDescription ?? "HTTP \(status)", error)
                 return
             }
-            resolve(status)
-        }
-        task.resume()
+            // Phải chuyển file ngay trong hàm này: hệ thống xoá bản tạm khi hàm trả về.
+            do {
+                let target = try directory().appendingPathComponent(safeName(filename))
+                try? FileManager.default.removeItem(at: target)
+                try FileManager.default.moveItem(at: temp, to: target)
+                resolve(target.absoluteString)
+            } catch {
+                reject("writeFailed", "Không ghi được file: \(error.localizedDescription)", error)
+            }
+        }.resume()
     }
 
     /// Xoá file đã xuất.

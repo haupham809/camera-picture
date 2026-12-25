@@ -1,4 +1,6 @@
 import type { EditRecord, ImageRecord } from '../api/client';
+import type { Adjustments } from '../color/adjust';
+import { effectiveLook } from '../state/look';
 import type { PresetVisual } from '../color/GradedImageProps';
 import type { StorageProvider } from '../account/types';
 
@@ -13,8 +15,11 @@ import type { StorageProvider } from '../account/types';
 
 export interface ShotView {
   id: string;
+  /** Id trên thẻ nhớ, để ghép với ảnh vừa chụp mà máy chủ chưa nhận. */
+  clientId?: string;
   filename: string;
-  /** URI ảnh để hiển thị. Với RAW là JPEG preview nhúng, không phải bản decode. */
+  /** URI ảnh để hiển thị. Với RAW là JPEG preview nhúng, không phải bản decode.
+   *  Có thể RỖNG hoặc là `asset://` — chỉ GradedImage biết hiển thị đúng. */
   uri: string;
   /** Giờ đã định dạng để hiển thị. Giờ MÁY ẢNH, có thể lệch giờ điện thoại. */
   time: string;
@@ -28,6 +33,12 @@ export interface ShotView {
   /** Bản gốc đã lên máy chủ chưa. `false` là trạng thái BÌNH THƯỜNG — phần lớn
    *  ảnh nằm trên thẻ suốt buổi chụp. Xem docs/adr/0001-capture-strategy.md. */
   originalUploaded: boolean;
+  /** Màu đang hiệu lực, đã tính cả màu của buổi chụp lúc ảnh tới. Vắng mặt là màu gốc. */
+  presetId?: string;
+  amount?: number;
+  adjustments?: Adjustments;
+  /** ISO 8601, để sắp xếp. `time` chỉ dùng để hiển thị. */
+  capturedAt?: string;
 }
 
 export interface SessionView {
@@ -42,22 +53,11 @@ export interface SessionView {
 export interface CameraView {
   model: string;
   transport: 'usb' | 'wifi';
-  /**
-   * Có thể KHÔNG có. Mức pin đọc từ bảng thông số của máy ảnh, mà không phải
-   * đường capture nào cũng cho đọc thông số — hợp đồng capture khai `settingsRead`
-   * là một khả năng riêng. Bịa ra một con số khi không đọc được còn tệ hơn không
-   * hiện gì: người dùng sẽ tin nó.
-   */
+  /** Không phải máy nào cũng báo pin. */
   battery?: number;
 }
 
 export type PresetView = PresetVisual;
-
-/** Preset người dùng đã lưu, ở dạng màn hình cần. */
-export interface SavedPresetView {
-  id: string;
-  name: string;
-}
 
 export interface StorageOptionView {
   provider: StorageProvider;
@@ -76,9 +76,11 @@ export function toShotView(
   edit: EditRecord | undefined,
   previewUri: string,
 ): ShotView {
-  const exif = (img as { exif?: Record<string, unknown> }).exif ?? {};
+  const exif = img.exif ?? {};
+  const { presetId, ...adjustments } = effectiveLook(edit, img.look);
   return {
     id: img.id,
+    clientId: img.clientId,
     filename: img.filename,
     uri: previewUri,
     time: formatTime(img.capturedAt),
@@ -92,11 +94,26 @@ export function toShotView(
     // Có bản gốc trên máy chủ nghĩa là asset tier `original` tồn tại. Không có
     // là bình thường, không phải lỗi đồng bộ.
     originalUploaded: !!img.assets?.original,
+    presetId,
+    amount: adjustments.amount,
+    adjustments,
+    capturedAt: img.capturedAt,
   };
 }
 
-/** Giờ hiển thị. Dùng chung để lưới ảnh đã đồng bộ và ảnh vừa bấm đọc giống nhau. */
-export function formatTime(iso: string): string {
+/**
+ * Dòng thông số dưới tên file, chỉ gồm những gì thật sự biết.
+ *
+ * EXIF thiếu là chuyện thường: ống kính cơ không báo khẩu, ảnh vừa chụp chưa đọc
+ * xong metadata. Trả chuỗi rỗng khi không có gì.
+ */
+export function exifLine(shot: Pick<ShotView, 'focal' | 'aperture' | 'shutter' | 'iso'>): string {
+  return [shot.focal, shot.aperture, shot.shutter, shot.iso === undefined ? '' : `ISO ${shot.iso}`]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const p = (n: number) => String(n).padStart(2, '0');
@@ -104,9 +121,9 @@ export function formatTime(iso: string): string {
 }
 
 function numberOrUndefined(v: unknown): number | undefined {
-  return typeof v === 'number' ? v : undefined;
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 }
 
 function stringOrUndefined(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined;
+  return typeof v === 'string' && v !== '' ? v : undefined;
 }

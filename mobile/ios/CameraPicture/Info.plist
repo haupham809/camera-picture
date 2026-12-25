@@ -39,6 +39,8 @@
 	<string>Kết nối với máy ảnh của bạn để nhận ảnh trong lúc chụp.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Kết nối Wi-Fi trực tiếp tới máy ảnh của bạn.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Lưu ảnh đã chỉnh màu vào thư viện ảnh của bạn.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string></string>
 	<key>RCTNewArchEnabled</key>

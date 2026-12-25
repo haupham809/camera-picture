@@ -9,10 +9,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,8 +26,15 @@ import (
 	"github.com/hauph/camera/backend/internal/auth/memrepo"
 	"github.com/hauph/camera/backend/internal/billing"
 	"github.com/hauph/camera/backend/internal/billing/appstore"
+	"github.com/hauph/camera/backend/internal/culling"
+	cullingpg "github.com/hauph/camera/backend/internal/culling/pgrepo"
+	"github.com/hauph/camera/backend/internal/envfile"
+	"github.com/hauph/camera/backend/internal/events"
+	"github.com/hauph/camera/backend/internal/export"
+	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/migrate"
+	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/secrets"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/storage/gdrive"
@@ -36,6 +46,13 @@ import (
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+	// Nạp .env nếu có. Biến môi trường đã đặt sẵn LUÔN thắng file, nên trên
+	// production và CI cấu hình thật không bao giờ bị một file lỡ tay commit đè lên.
+	if err := envfile.Load(); err != nil {
+		log.Warn("không đọc được .env", "err", err)
+	}
+
 	if err := run(log); err != nil {
 		log.Error("khởi động thất bại", "err", err)
 		os.Exit(1)
@@ -57,8 +74,12 @@ func run(log *slog.Logger) error {
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		// Không đặt WriteTimeout toàn cục: upload RAW là 50-60MB mỗi file và có
-		// thể rất chậm qua mạng di động. Timeout đặt theo từng handler.
+		// Thiếu các trần này thì mỗi client gửi hoặc nhận nhỏ giọt giữ một kết nối vô
+		// thời hạn. Đặt rộng cho mạng di động chậm; file RAW đi thẳng lên nơi lưu trữ,
+		// không qua đây, nên lớn nhất chỉ là JSON 8MB và ảnh album.
+		ReadTimeout:  5 * time.Minute,
+		WriteTimeout: 5 * time.Minute,
+		IdleTimeout:  2 * time.Minute,
 	}
 
 	errCh := make(chan error, 1)
@@ -101,10 +122,14 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	}
 
 	var (
-		mainStore store.Store
-		authRepo  auth.Repo
-		billRepo  billing.Repo
-		storeRepo *pg.StorageRepo
+		pool       *pgxpool.Pool
+		managed    *miniostore.Store
+		mainStore  store.Store
+		authRepo   auth.Repo
+		billRepo   billing.Repo
+		storeRepo  *pg.StorageRepo
+		presetRepo preset.Repo
+		hub        = events.NewHub()
 	)
 
 	// Đọc khoá mã hoá trước, vì quyết định có bật Drive hay không phụ thuộc nó.
@@ -118,10 +143,11 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	}
 
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		pool, err := pgxpool.New(ctx, dsn)
+		p, err := pgxpool.New(ctx, dsn)
 		if err != nil {
 			return nil, cleanup, err
 		}
+		pool = p
 		cleanups = append(cleanups, pool.Close)
 		if err := pool.Ping(ctx); err != nil {
 			return nil, cleanup, err
@@ -136,16 +162,24 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		log.Info("cơ sở dữ liệu sẵn sàng", "migrations", len(applied))
 
 		mainStore = pg.NewStore(pool, time.Now)
-		authRepo = pg.NewAuthRepo(pool, time.Now)
+		pgAuth := pg.NewAuthRepo(pool, time.Now)
+		authRepo = pgAuth
+		go purgeAuth(ctx, pgAuth, log)
 		billRepo = pg.NewBillingRepo(pool, time.Now)
+		presetRepo = pg.NewPresetRepo(pool)
 		storeRepo = pg.NewStorageRepo(pool, cipher, time.Now)
 	} else {
 		// Cảnh báo phải rất rõ: chạy như thế này thì mọi dữ liệu mất khi tắt
 		// tiến trình, và không ai muốn phát hiện điều đó sau một buổi chụp thật.
 		log.Warn("KHÔNG có DATABASE_URL — dùng store trong bộ nhớ, DỮ LIỆU SẼ MẤT KHI TẮT")
-		mainStore = memory.New(ids.New, time.Now)
+		mem := memory.New(ids.New, time.Now)
+		mem.OnRevision(func(sessionID string, revision int64) {
+			hub.Publish(events.Event{Kind: events.KindRevision, SessionID: sessionID, Revision: revision})
+		})
+		mainStore = mem
 		authRepo = memrepo.New(time.Now)
 		billRepo = billing.NewMemRepo()
+		presetRepo = preset.NewMemRepo()
 	}
 
 	// --- xác thực ---
@@ -228,13 +262,14 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 			SecretKey: os.Getenv("MINIO_SECRET_KEY"),
 			Bucket:    env("MINIO_BUCKET", "camera"),
 			UseSSL:    os.Getenv("MINIO_USE_SSL") == "true",
-		}, billSvc.QuotaBytes, storeRepo)
+		}, billSvc.QuotaBytes, mainStore)
 		if err != nil {
 			return nil, cleanup, err
 		}
 		if err := m.EnsureBucket(ctx); err != nil {
 			return nil, cleanup, err
 		}
+		managed = m
 		providers = append(providers, m)
 		log.Info("provider managed sẵn sàng", "endpoint", ep)
 	} else {
@@ -263,19 +298,181 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		}, storeRepo, nil)
 		providers = append(providers, d)
 		sd.Drive = d
+		sd.StateCipher = cipher
 		log.Info("provider Google Drive sẵn sàng", "scope", gdrive.ScopeDriveFile)
 	} else {
 		log.Warn("thiếu GOOGLE_DRIVE_CLIENT_ID — liên kết Drive bị tắt")
 	}
 
-	if len(providers) > 0 {
-		sd.Registry = storage.NewRegistry(providers...)
-	}
+	sd.Registry = storage.NewRegistry(providers...)
 	if storeRepo != nil {
 		sd.Selection = storeRepo
 	}
 
-	return api.New(mainStore, authSvc, sd, log).Routes(), cleanup, nil
+	srv := api.New(mainStore, authSvc, sd, log)
+	srv.SetPresets(presetRepo)
+	srv.SetEvents(hub)
+	// ctx bị huỷ ngay trước srv.Shutdown, vốn đợi mọi kết nối đang mở tự kết thúc.
+	context.AfterFunc(ctx, hub.Close)
+
+	var fromHeader func(*http.Request) string
+	if h := env("CLIENT_IP_HEADER", ""); h != "" {
+		fromHeader = func(r *http.Request) string { return clientIP(r, h) }
+		srv.SetClientIP(fromHeader)
+	} else if strings.HasPrefix(os.Getenv("PUBLIC_BASE_URL"), "https://") {
+		// Server này không tự làm TLS, nên có https nghĩa là có proxy đứng trước.
+		log.Warn("thiếu CLIENT_IP_HEADER trong khi PUBLIC_BASE_URL là https — mọi người dùng " +
+			"bị tính chung một địa chỉ, và một người gõ sai mật khẩu nhiều lần sẽ chặn đăng nhập của tất cả")
+	}
+
+	if _, err := sd.Registry.Get(storage.ProviderManaged); err == nil {
+		go sweepObjects(ctx, mainStore, sd.Registry, log)
+	}
+
+	var workers []func(context.Context)
+	if pool != nil {
+		workers = append(workers, func(ctx context.Context) {
+			events.Listen(ctx, pool.Config().ConnConfig, hub, log)
+		})
+	}
+
+	// --- gợi ý chọn ảnh ---
+	if pool != nil {
+		// Truyền nil trần khi không có MinIO. Con trỏ *miniostore.Store rỗng nhét vào
+		// interface sẽ KHÁC nil và làm sập worker ở lần đọc đầu tiên.
+		var objects culling.Objects
+		var cfg culling.Config
+		if managed != nil {
+			files := srv.Files(managed)
+			objects, cfg.Ref = files, files.Ref
+		}
+		svc := culling.NewService(cullingpg.New(pool), cullingpg.NewSource(pool), objects, log, cfg)
+		srv.SetCulling(svc)
+		if managed != nil {
+			workers = append(workers, svc.Run)
+		}
+	}
+
+	// --- xuất ảnh ---
+	if managed != nil {
+		workers = append(workers, srv.SetExport(export.NewPGRepo(pool), managed).Run)
+	} else {
+		log.Warn("không có lưu trữ do máy chủ quản lý — xuất ảnh, gợi ý chọn ảnh và album cho khách bị tắt")
+	}
+
+	// --- album cho khách ---
+	if base := env("PUBLIC_BASE_URL", ""); base != "" && managed != nil {
+		scheme := "http://"
+		if os.Getenv("MINIO_USE_SSL") == "true" {
+			scheme = "https://"
+		}
+		d := gallery.Deps{
+			Repo:          gallery.NewPGRepo(pool),
+			PublicBaseURL: base,
+			ImageOrigins:  []string{scheme + os.Getenv("MINIO_ENDPOINT")},
+			Now:           time.Now,
+			ClientIP:      fromHeader,
+		}
+		if err := srv.SetGallery(d, managed); err != nil {
+			return nil, cleanup, err
+		}
+	} else if base == "" {
+		log.Warn("thiếu PUBLIC_BASE_URL — chia sẻ album cho khách bị tắt")
+	}
+
+	// Khởi động worker SAU CÙNG, khi không còn đường nào trả lỗi. cleanup chạy ngược thứ
+	// tự nên worker dừng hẳn rồi pool mới đóng; đảo lại thì việc đang dở không trả được
+	// về hàng đợi.
+	if len(workers) > 0 {
+		wctx, cancel := context.WithCancel(ctx)
+		var wg sync.WaitGroup
+		for _, run := range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				run(wctx)
+			}()
+		}
+		cleanups = append(cleanups, func() { cancel(); wg.Wait() })
+	}
+
+	origins := splitEnv("CORS_ORIGINS")
+	if slices.Contains(origins, "*") {
+		log.Warn("CORS_ORIGINS không hỗ trợ \"*\" — hãy liệt kê từng origin")
+	}
+	return api.CORS(origins, srv.Routes()), cleanup, nil
+}
+
+// clientIP đọc địa chỉ người xem từ header do reverse proxy ghi.
+//
+// Lấy phần tử CUỐI: với X-Forwarded-For, proxy của ta nối thêm vào sau, còn mọi thứ
+// đứng trước là do người gọi tự khai và đổi được mỗi lần thử mật khẩu.
+func clientIP(r *http.Request, header string) string {
+	parts := strings.Split(strings.Join(r.Header.Values(header), ","), ",")
+	if ip := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(ip) != nil {
+		return ip
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// Dọn object mỗi 10 phút. Trễ không gây hại: dung lượng đã được trả lại cho người
+// dùng ngay lúc xoá ảnh, phần này chỉ đòi lại đĩa của ta.
+const (
+	sweepEvery = 10 * time.Minute
+	sweepBatch = 500
+)
+
+// sweepObjects xoá các object không còn ai dùng: upload bỏ dở, file đã bị thay, file
+// của ảnh đã xoá. An toàn khi nhiều bản sao server cùng chạy — xem PurgeObjects.
+func sweepObjects(ctx context.Context, s store.Store, reg *storage.Registry, log *slog.Logger) {
+	t := time.NewTicker(sweepEvery)
+	defer t.Stop()
+	for {
+		n, err := s.PurgeObjects(ctx, sweepBatch,
+			func(ctx context.Context, id storage.ProviderID, userID, key string) error {
+				p, err := reg.Get(id)
+				if err != nil {
+					return err
+				}
+				return p.Delete(ctx, userID, key)
+			})
+		if err != nil && ctx.Err() == nil {
+			log.Error("dọn object", "err", err)
+		}
+		if n > 0 {
+			log.Info("đã dọn object không còn dùng", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// purgeAuth dọn phiên hết hạn và địa chỉ quen đã cũ. Authenticate chỉ xoá phiên hết hạn
+// mà nó GẶP, còn phiên của người không quay lại thì nằm đó mãi.
+func purgeAuth(ctx context.Context, repo *pg.AuthRepo, log *slog.Logger) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		_, err := repo.PurgeExpiredSessions(ctx)
+		if err == nil {
+			_, err = repo.PurgeKnownClients(ctx, time.Now().Add(-auth.KnownClientTTL))
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error("dọn phiên đăng nhập", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // rejectAllReceipts là ReceiptVerifier tạm thời cho tới khi nối App Store Server

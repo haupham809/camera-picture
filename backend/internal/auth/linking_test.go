@@ -92,7 +92,7 @@ func TestAttackerCannotHijackViaUnverifiedEmail(t *testing.T) {
 	const victimEmail = "nan-nhan@example.com"
 
 	// Bước 1: kẻ tấn công chiếm chỗ email bằng đăng ký mật khẩu.
-	_, attacker, err := e.svc.SignUpWithPassword(ctx, victimEmail, "mat-khau-ke-tan-cong", "Kẻ tấn công")
+	_, attacker, err := e.svc.SignUpWithPassword(ctx, victimEmail, "mat-khau-ke-tan-cong", "Kẻ tấn công", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký của kẻ tấn công: %v", err)
 	}
@@ -229,5 +229,45 @@ func TestHiddenEmailUserGetsAccount(t *testing.T) {
 	}
 	if other.ID == user.ID {
 		t.Error("hai người dùng ẩn email bị gộp vào cùng một tài khoản")
+	}
+}
+
+// TestLinkOIDCToSignedInUser là lối ra của ErrLinkRequiresSignIn: người dùng đăng nhập
+// bằng cách cũ rồi tự liên kết. Danh tính đã có chủ thì KHÔNG được đổi chủ — nếu được,
+// liên kết trở thành cách cướp đường đăng nhập của người khác.
+func TestLinkOIDCToSignedInUser(t *testing.T) {
+	ctx := context.Background()
+	e := newLinkEnv(t)
+
+	_, owner, err := e.svc.SignUpWithPassword(ctx, "chu@example.com", "mat-khau-du-dai-12", "", "192.0.2.1")
+	if err != nil {
+		t.Fatalf("đăng ký: %v", err)
+	}
+	_, other, err := e.svc.SignUpWithPassword(ctx, "khac@example.com", "mat-khau-du-dai-12", "", "192.0.2.1")
+	if err != nil {
+		t.Fatalf("đăng ký: %v", err)
+	}
+	tok := e.mint(t, "google-sub-1", "chu@example.com", true)
+
+	if _, _, err := e.svc.SignInWithOIDC(ctx, auth.ProviderGoogle, tok, linkNonce, ""); !errors.Is(err, auth.ErrLinkRequiresSignIn) {
+		t.Fatalf("trước khi liên kết: %v, muốn ErrLinkRequiresSignIn", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := e.svc.LinkOIDC(ctx, owner.ID, auth.ProviderGoogle, tok, linkNonce); err != nil {
+			t.Fatalf("liên kết lần %d: %v", i+1, err)
+		}
+	}
+	if err := e.svc.LinkOIDC(ctx, other.ID, auth.ProviderGoogle, tok, linkNonce); !errors.Is(err, auth.ErrIdentityTaken) {
+		t.Errorf("người khác liên kết: %v, muốn ErrIdentityTaken", err)
+	}
+	_, got, err := e.svc.SignInWithOIDC(ctx, auth.ProviderGoogle, tok, linkNonce, "")
+	if err != nil || got.ID != owner.ID {
+		t.Errorf("đăng nhập ra %q (%v), muốn %q", got.ID, err, owner.ID)
+	}
+	if err := e.svc.LinkOIDC(ctx, owner.ID, auth.ProviderApple, tok, linkNonce); !errors.Is(err, auth.ErrProviderNotConfigured) {
+		t.Errorf("Apple chưa cấu hình: %v", err)
+	}
+	if err := e.svc.LinkOIDC(ctx, owner.ID, auth.ProviderGoogle, tok, "nonce-khac"); !errors.Is(err, auth.ErrNonceMismatch) {
+		t.Errorf("sai nonce: %v", err)
 	}
 }

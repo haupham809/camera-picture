@@ -15,11 +15,17 @@ import (
 )
 
 var (
-	ErrUserNotFound       = errors.New("không tìm thấy người dùng")
-	ErrWrongCredentials   = errors.New("email hoặc mật khẩu không đúng")
-	ErrEmailTaken         = errors.New("email đã được dùng")
-	ErrWeakPassword       = errors.New("mật khẩu quá yếu")
-	ErrSessionInvalid     = errors.New("phiên không hợp lệ")
+	ErrUserNotFound     = errors.New("không tìm thấy người dùng")
+	ErrWrongCredentials = errors.New("email hoặc mật khẩu không đúng")
+	ErrEmailTaken       = errors.New("email đã được dùng")
+	ErrWeakPassword     = errors.New("mật khẩu quá yếu")
+	ErrSessionInvalid   = errors.New("phiên không hợp lệ")
+	ErrInvalidEmail     = errors.New("email không hợp lệ")
+	ErrPasswordTooLong  = errors.New("mật khẩu tối đa 72 byte")
+	// ErrProviderNotConfigured: bản triển khai này chưa bật Apple/Google.
+	ErrProviderNotConfigured = errors.New("nhà cung cấp đăng nhập chưa được cấu hình")
+	// ErrIdentityTaken: danh tính Apple/Google này đã thuộc về một tài khoản khác.
+	ErrIdentityTaken      = errors.New("danh tính đã liên kết với tài khoản khác")
 	ErrLinkRequiresSignIn = errors.New("email đã tồn tại với phương thức đăng nhập khác")
 )
 
@@ -50,6 +56,8 @@ type Repo interface {
 	UserByEmail(ctx context.Context, email string) (User, error)
 	UserByID(ctx context.Context, id string) (User, error)
 	CreateUser(ctx context.Context, email, name string, emailVerified bool) (User, error)
+	// LinkIdentity gắn danh tính vào người dùng. Đã thuộc về chính người đó thì là
+	// no-op; thuộc về người KHÁC thì PHẢI trả ErrIdentityTaken, không được đổi chủ.
 	LinkIdentity(ctx context.Context, rec IdentityRecord) error
 	IdentitiesOf(ctx context.Context, userID string) ([]IdentityRecord, error)
 
@@ -60,6 +68,11 @@ type Repo interface {
 	SessionByTokenHash(ctx context.Context, tokenHash []byte) (SessionRecord, error)
 	DeleteSession(ctx context.Context, tokenHash []byte) error
 	DeleteSessionsOfUser(ctx context.Context, userID string) error
+
+	// RememberClient và ClientKnown giữ dấu vết "tài khoản này từng đăng nhập từ địa
+	// chỉ này". key đã băm; xem signInKeys.
+	RememberClient(ctx context.Context, key []byte, at time.Time) error
+	ClientKnown(ctx context.Context, key []byte, since time.Time) (bool, error)
 }
 
 type Service struct {
@@ -69,6 +82,9 @@ type Service struct {
 
 	// sessionTTL đủ dài để nhiếp ảnh gia không phải đăng nhập lại giữa buổi chụp.
 	sessionTTL time.Duration
+
+	limits *limiter
+	hashes *hashGate
 }
 
 func NewService(repo Repo, verifiers map[Provider]*Verifier, now func() time.Time) *Service {
@@ -80,6 +96,8 @@ func NewService(repo Repo, verifiers map[Provider]*Verifier, now func() time.Tim
 		verifiers:  verifiers,
 		now:        now,
 		sessionTTL: 90 * 24 * time.Hour,
+		limits:     newLimiter(now),
+		hashes:     newHashGate(),
 	}
 }
 
@@ -89,7 +107,7 @@ func NewService(repo Repo, verifiers map[Provider]*Verifier, now func() time.Tim
 const bcryptCost = 12
 
 // dummyHash dùng cho phòng thủ chống dò tài khoản qua thời gian phản hồi. Xem
-// SignInWithPassword.
+// checkPassword.
 var dummyHash []byte
 
 func init() {
@@ -105,7 +123,7 @@ func init() {
 func (s *Service) SignInWithOIDC(ctx context.Context, p Provider, idToken, nonce, firstAuthName string) (string, User, error) {
 	v, ok := s.verifiers[p]
 	if !ok {
-		return "", User{}, fmt.Errorf("nhà cung cấp %q chưa được cấu hình", p)
+		return "", User{}, fmt.Errorf("%w: %q", ErrProviderNotConfigured, p)
 	}
 
 	id, err := v.Verify(ctx, idToken, nonce)
@@ -117,6 +135,11 @@ func (s *Service) SignInWithOIDC(ctx context.Context, p Provider, idToken, nonce
 	}
 
 	user, err := s.resolveUser(ctx, id)
+	if errors.Is(err, ErrIdentityTaken) || errors.Is(err, ErrEmailTaken) {
+		// Hai request đăng nhập LẦN ĐẦU chạy song song (bấm nút hai lần): bên thua thấy
+		// tài khoản vừa được bên kia tạo. Tra lại là ra đúng người.
+		user, err = s.resolveUser(ctx, id)
+	}
 	if err != nil {
 		return "", User{}, err
 	}
@@ -126,6 +149,31 @@ func (s *Service) SignInWithOIDC(ctx context.Context, p Provider, idToken, nonce
 		return "", User{}, err
 	}
 	return token, user, nil
+}
+
+// Configured cho biết phương thức đăng nhập có dùng được trên máy chủ này không.
+func (s *Service) Configured(p Provider) bool {
+	_, ok := s.verifiers[p]
+	return ok
+}
+
+// LinkOIDC gắn danh tính Apple/Google vào tài khoản ĐANG ĐĂNG NHẬP.
+//
+// Đây là lối ra của ErrLinkRequiresSignIn. Khác với tự động ghép, ở đây không cần
+// so email: người gọi đã chứng minh họ sở hữu cả hai phía — phiên đăng nhập và ID
+// token — nên email có khác nhau hay chưa xác minh cũng không quan trọng.
+func (s *Service) LinkOIDC(ctx context.Context, userID string, p Provider, idToken, nonce string) error {
+	v, ok := s.verifiers[p]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrProviderNotConfigured, p)
+	}
+	id, err := v.Verify(ctx, idToken, nonce)
+	if err != nil {
+		return err
+	}
+	return s.repo.LinkIdentity(ctx, IdentityRecord{
+		UserID: userID, Provider: id.Provider, Subject: id.Subject, Email: id.Email,
+	})
 }
 
 // resolveUser tìm hoặc tạo người dùng cho một danh tính đã xác minh.
@@ -188,13 +236,25 @@ func (s *Service) resolveUser(ctx context.Context, id Identity) (User, error) {
 // yếu tố quyết định thực sự. Đây cũng là khuyến nghị hiện hành của NIST.
 const minPasswordLength = 12
 
-func (s *Service) SignUpWithPassword(ctx context.Context, email, password, name string) (string, User, error) {
+// clientIP là địa chỉ người gọi, dùng để giới hạn tốc độ; xem ratelimit.go.
+func (s *Service) SignUpWithPassword(ctx context.Context, email, password, name, clientIP string) (string, User, error) {
 	email = normalizeEmail(email)
 	if email == "" || !strings.Contains(email, "@") {
-		return "", User{}, fmt.Errorf("email không hợp lệ")
+		return "", User{}, ErrInvalidEmail
 	}
 	if len([]rune(password)) < minPasswordLength {
 		return "", User{}, fmt.Errorf("%w: cần ít nhất %d ký tự", ErrWeakPassword, minPasswordLength)
+	}
+
+	// bcrypt không nhận quá 72 byte. Chặn ở đây để người dùng thấy lý do thay vì một
+	// lỗi máy chủ; tự cắt bớt thì phần đuôi mật khẩu trở nên vô nghĩa mà họ không biết.
+	if len(password) > 72 {
+		return "", User{}, ErrPasswordTooLong
+	}
+
+	attempt, err := s.limits.take(signUpLimits(clientIP))
+	if err != nil {
+		return "", User{}, err
 	}
 
 	if _, err := s.repo.UserByEmail(ctx, email); err == nil {
@@ -203,8 +263,9 @@ func (s *Service) SignUpWithPassword(ctx context.Context, email, password, name 
 		return "", User{}, err
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	hash, err := s.hashes.generate(ctx, password)
 	if err != nil {
+		attempt.refund()
 		return "", User{}, err
 	}
 
@@ -228,41 +289,71 @@ func (s *Service) SignUpWithPassword(ctx context.Context, email, password, name 
 	if err != nil {
 		return "", User{}, err
 	}
+	s.rememberClient(ctx, email, clientIP)
 	return token, user, nil
 }
 
-func (s *Service) SignInWithPassword(ctx context.Context, email, password string) (string, User, error) {
+// SignInWithPassword trả cùng một chuỗi kết quả cho email có thật và email chưa đăng
+// ký, kể cả khi bị giới hạn tốc độ: bộ đếm tính theo email người gọi GÕ VÀO, trước khi
+// tra xem nó có tồn tại không.
+func (s *Service) SignInWithPassword(ctx context.Context, email, password, clientIP string) (string, User, error) {
 	email = normalizeEmail(email)
 
-	user, err := s.repo.UserByEmail(ctx, email)
+	attempt, err := s.admitSignIn(ctx, email, clientIP)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
-			// So sánh với một hash giả để thời gian phản hồi của "email không tồn
-			// tại" và "sai mật khẩu" gần bằng nhau. Không làm việc này thì kẻ tấn
-			// công dò được email nào đã đăng ký chỉ bằng cách đo thời gian —
-			// bcrypt cost 12 mất ~250ms, còn tra cứu hụt thì gần như tức thì.
-			_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
-			return "", User{}, ErrWrongCredentials
-		}
 		return "", User{}, err
 	}
-
-	hash, err := s.repo.PasswordHash(ctx, user.ID)
-	if err != nil || len(hash) == 0 {
-		// Tài khoản tồn tại nhưng chỉ đăng nhập bằng Apple/Google. Vẫn trả về lỗi
-		// chung chung: nói "tài khoản này dùng Google" là tiết lộ thông tin.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
-		return "", User{}, ErrWrongCredentials
+	user, err := s.checkPassword(ctx, email, password)
+	if errors.Is(err, ErrWrongCredentials) {
+		return "", User{}, err
 	}
-	if err := bcrypt.CompareHashAndPassword(hash, []byte(password)); err != nil {
-		return "", User{}, ErrWrongCredentials
+	// Đúng mật khẩu, hoặc máy chủ chưa kịp kiểm tra: không phải một lượt đoán sai.
+	attempt.refund()
+	if err != nil {
+		return "", User{}, err
 	}
 
 	token, err := s.issueSession(ctx, user.ID)
 	if err != nil {
 		return "", User{}, err
 	}
+	s.limits.forget(signInKeys(email, clientIP).pair)
+	s.rememberClient(ctx, email, clientIP)
 	return token, user, nil
+}
+
+// noUserID không thuộc về ai. Xem checkPassword.
+const noUserID = "00000000-0000-0000-0000-000000000000"
+
+// checkPassword làm ĐÚNG những bước như nhau dù tài khoản có tồn tại hay không: hai
+// lượt đọc rồi một lần bcrypt. Bỏ bớt bước nào ở nhánh "không tồn tại" thì kẻ tấn công
+// dò được email nào đã đăng ký chỉ bằng cách đo thời gian phản hồi.
+func (s *Service) checkPassword(ctx context.Context, email, password string) (User, error) {
+	user, err := s.repo.UserByEmail(ctx, email)
+	if errors.Is(err, ErrUserNotFound) {
+		user = User{ID: noUserID}
+	} else if err != nil {
+		return User{}, err
+	}
+
+	hash, err := s.repo.PasswordHash(ctx, user.ID)
+	if err != nil && !errors.Is(err, ErrUserNotFound) {
+		return User{}, err
+	}
+	// Không có mật khẩu: email chưa đăng ký, hoặc tài khoản chỉ dùng Apple/Google. Cả hai
+	// trả lỗi chung chung: nói "tài khoản này dùng Google" là tiết lộ thông tin.
+	real := err == nil && len(hash) > 0
+	if !real {
+		hash = dummyHash
+	}
+	match, err := s.hashes.compare(ctx, hash, password)
+	if err != nil {
+		return User{}, err
+	}
+	if !real || !match {
+		return User{}, ErrWrongCredentials
+	}
+	return user, nil
 }
 
 // issueSession sinh token phiên dạng mờ (opaque).

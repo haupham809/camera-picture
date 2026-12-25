@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Button, Pill } from '../ui/components';
-import { colors, radius, spacing, typography } from '../ui/theme';
+import { Button, Card, Field, Input, Notice, Pill } from '../ui/components';
+import { useAction } from '../ui/useAction';
+import { colors, HIT_SIZE, radius, spacing, typography } from '../ui/theme';
 import { EmptyState } from '../ui/components';
 import type { SessionView } from './types';
 
@@ -16,57 +18,147 @@ export function SessionsScreen({
   loading,
   onOpenSession,
   onOpenSettings,
-  onNewSession,
+  onCreateSession,
+  error,
+  onRetry,
+  hasMore,
+  loadingMore,
+  onLoadMore,
+  query = '',
+  onSearch,
+  onRename,
+  onDelete,
 }: {
   sessions: SessionView[];
   loading?: boolean;
   onOpenSession: (id: string) => void;
   onOpenSettings: () => void;
-  onNewSession?: () => void;
+  /** Ném lỗi khi hỏng: form giữ nguyên chữ đã gõ để thử lại. */
+  onCreateSession?: (name: string, client: string) => Promise<void>;
+  error?: string | null;
+  onRetry?: () => void;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+  query?: string;
+  onSearch?: (query: string) => void;
+  /** Cả hai ném lỗi khi hỏng. */
+  onRename?: (id: string, name: string, client: string) => Promise<void>;
+  onDelete?: (id: string) => Promise<void>;
 }) {
+  const [creating, setCreating] = useState(false);
+  const [managing, setManaging] = useState<string | null>(null);
 
   return (
     <View style={s.wrap}>
       <View style={s.header}>
         <View>
           <Text style={s.title}>Buổi chụp</Text>
-          <Text style={s.sub}>{loading ? 'đang tải…' : `${sessions.length} buổi`}</Text>
+          <Text style={s.sub}>{loading ? 'đang tải…' : `${sessions.length}${hasMore ? '+' : ''} buổi`}</Text>
         </View>
         <Pressable onPress={onOpenSettings} style={s.iconBtn} accessibilityLabel="Cài đặt">
           <Text style={s.icon}>⚙</Text>
         </Pressable>
       </View>
 
+      {error ? (
+        <View style={s.banner}>
+          <Notice tone="danger">{error}</Notice>
+          {onRetry ? <Button label="Thử lại" variant="secondary" onPress={onRetry} /> : null}
+        </View>
+      ) : null}
+
+      {/* Form nằm trên đầu, không ở chân danh sách: với vài chục buổi chụp, chân
+          danh sách là chỗ không ai cuộn tới. */}
+      <View style={s.banner}>
+        {creating && onCreateSession ? (
+          <NewSessionForm onSubmit={onCreateSession} onCancel={() => setCreating(false)} />
+        ) : (
+          <Button
+            label="Buổi chụp mới"
+            icon="+"
+            variant="secondary"
+            onPress={() => setCreating(true)}
+          />
+        )}
+        {/* Chưa có buổi nào thì ô tìm chỉ làm rối màn hình đầu tiên người mới thấy. */}
+        {onSearch && !creating && (sessions.length > 0 || query !== '') ? (
+          <Input
+            value={query}
+            onChangeText={onSearch}
+            placeholder="Tìm theo tên buổi chụp hoặc khách"
+            aria-label="Tìm buổi chụp"
+            autoCorrect={false}
+            autoCapitalize="none"
+            maxLength={60}
+            clearButtonMode="while-editing"
+            returnKeyType="search"
+          />
+        ) : null}
+      </View>
+
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        onEndReached={onLoadMore}
+        onEndReachedThreshold={0.6}
         data={sessions}
         keyExtractor={item => item.id}
         contentContainerStyle={s.list}
         ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
-        renderItem={({ item }) => (
-          <Pressable
-            onPress={() => onOpenSession(item.id)}
-            style={({ pressed }) => [s.row, item.live && s.rowLive, pressed && s.rowPressed]}
-          >
-            <View style={s.rowMain}>
-              <View style={s.rowTop}>
-                <Text style={s.rowTitle} numberOfLines={1}>
-                  {item.name}
-                </Text>
-                {item.live ? <Pill label="ĐANG TETHER" tone="success" dot /> : null}
-              </View>
-              <Text style={s.rowMeta}>
-                {/* Bỏ hẳn phần rỗng thay vì để dấu chấm giữa treo lơ lửng: tên
-                    khách là tuỳ chọn, và "· 29/8 · 30 ảnh" trông như lỗi. */}
-                {[item.client, item.date, `${item.shots.toLocaleString('vi-VN')} ảnh`]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
+        extraData={managing}
+        renderItem={({ item }) =>
+          managing === item.id && onRename && onDelete ? (
+            <ManageSession
+              session={item}
+              onRename={onRename}
+              onDelete={onDelete}
+              onClose={() => setManaging(null)}
+            />
+          ) : (
+            <View style={[s.row, item.live && s.rowLive]}>
+              <Pressable
+                onPress={() => onOpenSession(item.id)}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.rowOpen, pressed && s.rowPressed]}
+              >
+                <View style={s.rowMain}>
+                  <View style={s.rowTop}>
+                    <Text style={s.rowTitle} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    {item.live ? <Pill label="ĐANG TETHER" tone="success" dot /> : null}
+                  </View>
+                  <Text style={s.rowMeta}>
+                    {[item.client, item.date, `${item.shots.toLocaleString('vi-VN')} ảnh`]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                </View>
+                {onRename ? null : <Text style={s.chevron}>›</Text>}
+              </Pressable>
+              {onRename && onDelete ? (
+                <Pressable
+                  onPress={() => setManaging(item.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Sửa hoặc xoá ${item.name}`}
+                  style={s.more}
+                >
+                  <Text style={s.icon}>⋯</Text>
+                </Pressable>
+              ) : null}
             </View>
-            <Text style={s.chevron}>›</Text>
-          </Pressable>
-        )}
+          )
+        }
         ListEmptyComponent={
-          loading ? null : (
+          // Tải hỏng thì KHÔNG nói "chưa có buổi chụp nào": người dùng sẽ tưởng mất hết.
+          loading || error ? null : query.trim() ? (
+            <EmptyState
+              icon="⌕"
+              title="Không tìm thấy buổi chụp nào"
+              body={`Không có buổi chụp hay khách nào khớp với "${query.trim()}".`}
+              action={<Button label="Xoá từ khoá" variant="secondary" onPress={() => onSearch?.('')} />}
+            />
+          ) : (
             <EmptyState
               icon="◐"
               title="Chưa có buổi chụp nào"
@@ -75,16 +167,126 @@ export function SessionsScreen({
           )
         }
         ListFooterComponent={
-          <Button
-            label="Buổi chụp mới"
-            icon="+"
-            variant="secondary"
-            onPress={onNewSession}
-            style={{ marginTop: spacing.xl }}
-          />
+          hasMore ? (
+            <Button
+              label="Tải thêm"
+              variant="ghost"
+              loading={loadingMore}
+              onPress={onLoadMore}
+              style={{ marginTop: spacing.md }}
+            />
+          ) : null
         }
       />
     </View>
+  );
+}
+
+/**
+ * Sửa tên hoặc xoá, ngay tại dòng của buổi chụp.
+ *
+ * Nút xoá nằm sau một lần bấm mở và một lần xác nhận nói rõ mất bao nhiêu ảnh: đây là
+ * thao tác duy nhất trong app không có đường quay lại.
+ */
+function ManageSession({
+  session,
+  onRename,
+  onDelete,
+  onClose,
+}: {
+  session: SessionView;
+  onRename: (id: string, name: string, client: string) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(session.name);
+  const [client, setClient] = useState(session.client);
+  const [confirming, setConfirming] = useState(false);
+  const save = useAction();
+  const remove = useAction();
+
+  const submit = () => {
+    if (!name.trim()) {
+      save.setError('Hãy đặt tên cho buổi chụp.');
+      return;
+    }
+    void save.run(async () => {
+      await onRename(session.id, name.trim(), client.trim());
+      onClose();
+    });
+  };
+
+  if (confirming) {
+    return (
+      <Card style={{ gap: spacing.md }}>
+        <Text style={s.rowTitle}>{`Xoá "${session.name}"?`}</Text>
+        <Notice tone="danger">
+          {`${session.shots.toLocaleString('vi-VN')} ảnh trên máy chủ, mọi chỉnh sửa và link đã gửi khách sẽ mất hẳn, không khôi phục được. Ảnh gốc trên thẻ nhớ không bị ảnh hưởng.`}
+        </Notice>
+        {remove.error ? <Notice tone="danger">{remove.error}</Notice> : null}
+        <Button label="Giữ lại" variant="secondary" disabled={remove.busy} onPress={() => setConfirming(false)} />
+        <Button
+          label="Xoá vĩnh viễn"
+          variant="danger"
+          loading={remove.busy}
+          onPress={() => void remove.run(() => onDelete(session.id))}
+        />
+      </Card>
+    );
+  }
+
+  return (
+    <Card style={{ gap: spacing.md }}>
+      <Field label="Tên buổi chụp">
+        <Input value={name} onChangeText={setName} aria-label="Tên buổi chụp" />
+      </Field>
+      <Field label="Khách hàng (không bắt buộc)">
+        <Input
+          value={client}
+          onChangeText={setClient}
+          onSubmitEditing={submit}
+          aria-label="Khách hàng, không bắt buộc"
+        />
+      </Field>
+      {save.error ? <Notice tone="danger">{save.error}</Notice> : null}
+      <Button label="Lưu" loading={save.busy} onPress={submit} />
+      <Button label="Đóng" variant="ghost" disabled={save.busy} onPress={onClose} />
+      <Button label="Xoá buổi chụp" variant="danger" disabled={save.busy} onPress={() => setConfirming(true)} />
+    </Card>
+  );
+}
+
+function NewSessionForm({
+  onSubmit,
+  onCancel,
+}: {
+  onSubmit: (name: string, client: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [client, setClient] = useState('');
+  const { busy, error, setError, run } = useAction();
+
+  const submit = () => {
+    if (!name.trim()) {
+      setError('Hãy đặt tên cho buổi chụp.');
+      return;
+    }
+    void run(() => onSubmit(name.trim(), client.trim()));
+  };
+
+  return (
+    <Card style={{ gap: spacing.md }}>
+      <Field label="Tên buổi chụp">
+        <Input value={name} onChangeText={setName} placeholder="Tiệc cưới Minh & Lan" autoFocus />
+      </Field>
+      <Field label="Khách hàng (không bắt buộc)">
+        <Input value={client} onChangeText={setClient} onSubmitEditing={submit} />
+      </Field>
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      <Button label="Tạo và mở" loading={busy} onPress={submit} />
+      <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onCancel} />
+    </Card>
   );
 }
 
@@ -103,18 +305,20 @@ const s = StyleSheet.create({
   iconBtn: { padding: spacing.sm },
   icon: { fontSize: 20, color: colors.textMuted },
 
+  banner: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md, gap: spacing.sm },
+
   list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl },
 
   row: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.lg,
-    padding: spacing.lg,
-    gap: spacing.md,
   },
+  rowOpen: { flex: 1, flexDirection: 'row', alignItems: 'center', padding: spacing.lg, gap: spacing.md },
+  more: { width: HIT_SIZE, alignItems: 'center', justifyContent: 'center' },
   rowLive: { borderColor: colors.success + '55' },
   rowPressed: { opacity: 0.75 },
   rowMain: { flex: 1, gap: spacing.xs },

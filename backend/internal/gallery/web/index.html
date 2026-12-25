@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0b0d">
+<title>Album ảnh</title>
+<style>/*APP_CSS*/</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" focusable="false">
+<symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.8 3.6 4.5 7 4.5c2.1 0 3.9 1.2 5 3 1.1-1.8 2.9-3 5-3 3.4 0 5.6 3.3 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></symbol>
+<symbol id="i-note" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4.5 4v-4H4z"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<noscript><div class="center"><h1>Cần bật JavaScript</h1><p>Album này cần JavaScript để hiển thị ảnh và lưu lựa chọn của bạn.</p></div></noscript>
+
+<main id="message" class="center" hidden>
+<h1 id="message-title" tabindex="-1"></h1>
+<p id="message-text"></p>
+<button id="message-retry" class="btn primary" type="button" hidden>Thử lại</button>
+</main>
+
+<main id="lock" class="center" hidden>
+<h1 id="lock-title" tabindex="-1">Album có mật khẩu</h1>
+<p>Nhập mật khẩu nhiếp ảnh gia đã gửi cho bạn.</p>
+<form id="lock-form">
+<label for="password">Mật khẩu</label>
+<input id="password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="72" aria-describedby="lock-error">
+<p id="lock-error" class="error" role="alert"></p>
+<button class="btn primary" type="submit">Mở album</button>
+</form>
+</main>
+
+<div id="gallery" hidden>
+<header>
+<h1 id="title" tabindex="-1">Album ảnh</h1>
+<p id="summary"></p>
+<div class="filters" role="group" aria-label="Lọc ảnh">
+<button id="filter-all" class="btn" type="button" aria-pressed="true">Tất cả</button>
+<button id="filter-fav" class="btn" type="button" aria-pressed="false">Yêu thích <span id="fav-count">0</span></button>
+</div>
+<div id="downloads" class="downloads" role="group" aria-label="Tải ảnh về máy" hidden>
+<button id="download-all" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>Tải tất cả</button>
+<button id="download-fav" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>Tải ảnh yêu thích</button>
+</div>
+</header>
+<main>
+<ul id="grid" aria-label="Ảnh trong album"></ul>
+<p id="empty" class="empty" hidden></p>
+<div id="more-wrap"><button id="more" class="btn" type="button" hidden>Xem thêm ảnh</button></div>
+</main>
+</div>
+
+<dialog id="viewer" aria-labelledby="viewer-title">
+<div class="viewer-bar">
+<h2 id="viewer-title"></h2>
+<button id="download-one" class="icon" type="button" aria-label="Tải ảnh này" hidden><svg aria-hidden="true"><use href="#i-down"/></svg></button>
+<button id="close" class="icon" type="button" aria-label="Đóng ảnh"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+</div>
+<div class="viewer-body">
+<div id="stage" class="stage">
+<img id="photo" alt="">
+<p id="photo-status" role="status"></p>
+<button id="photo-retry" class="btn" type="button" hidden>Tải lại ảnh</button>
+</div>
+<div class="viewer-actions">
+<button id="prev" class="icon" type="button" aria-label="Ảnh trước"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+<button id="fav" class="btn heart" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-heart"/></svg>Yêu thích</button>
+<button id="notes-toggle" class="btn" type="button" aria-expanded="false" aria-controls="notes"><svg aria-hidden="true"><use href="#i-note"/></svg>Nhận xét <span id="notes-count"></span></button>
+<button id="next" class="icon" type="button" aria-label="Ảnh sau"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+</div>
+<section id="notes" aria-labelledby="notes-title">
+<h3 id="notes-title">Nhận xét</h3>
+<ul id="notes-list"></ul>
+<form id="note-form">
+<label for="author">Tên của bạn</label>
+<input id="author" type="text" maxlength="60" autocomplete="name" placeholder="Khách">
+<label for="text">Nhận xét về ảnh này</label>
+<textarea id="text" rows="3" maxlength="1000" required aria-describedby="note-hint note-error"></textarea>
+<p id="note-hint" class="hint">Mọi người có link album đều đọc được nhận xét.</p>
+<p id="note-error" class="error" role="alert"></p>
+<button class="btn primary" type="submit">Gửi nhận xét</button>
+</form>
+</section>
+</div>
+<p id="toast-dialog" class="toast" role="status"></p>
+</dialog>
+<p id="toast" class="toast" role="status"></p>
+<script>/*APP_JS*/</script>
+</body>
+</html>

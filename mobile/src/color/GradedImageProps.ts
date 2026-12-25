@@ -1,8 +1,11 @@
 import type { StyleProp, ViewStyle } from 'react-native';
-import type { ColorAdjustments } from './adjustments';
+import type { Adjustments } from './adjust';
 
 /** Một preset màu, ở dạng mà cả hai nền tảng đều dùng được. */
 export interface PresetVisual {
+  /** Bộ chỉnh màu người dùng tự lưu. Có nó thì preset không mang LUT: chọn preset là
+   *  chép các giá trị này sang ảnh. */
+  basic?: Readonly<Record<string, number>>;
   id: string;
   name: string;
   /** Đường dẫn ảnh hald 512x512, sinh bằng backend/cmd/lutconv. Dùng trên máy thật. */
@@ -20,19 +23,18 @@ export interface PresetVisual {
  */
 export interface GradedImageProps {
   /** Với file RAW, đây là JPEG preview nhúng — KHÔNG decode RAW trên điện thoại.
-   *  Xem docs/adr/0001-capture-strategy.md. */
+   *  Xem docs/adr/0001-capture-strategy.md.
+   *
+   *  Rỗng nghĩa là chưa có gì để xem: hiện ô trống. `asset://` là ảnh trên máy
+   *  chủ, được đổi ra URL tải khi ô ảnh hiện ra — xem state/previewUrls.ts. */
   uri: string;
   preset?: PresetVisual | null;
   /** Cường độ 0..1. Khớp tham số `amount` của lut.Apply phía Go, nên slider trên
    *  app và bản render của server cho cùng kết quả. */
   amount?: number;
-  /**
-   * Chỉnh màu thủ công. Bỏ trống nghĩa là không đổi gì.
-   *
-   * Tách khỏi `preset` vì hai thứ khác bản chất: preset là look dùng lại cho cả
-   * buổi chụp, còn đây là hiệu chỉnh của riêng một tấm.
-   */
-  adjustments?: ColorAdjustments | null;
+  /** Phơi sáng, tương phản... áp TRƯỚC preset, kể cả khi không có preset nào.
+   *  `amount` bên trong bị bỏ qua: cường độ LUT là prop `amount` ở trên. */
+  adjustments?: Adjustments | null;
   width: number;
   height: number;
   style?: StyleProp<ViewStyle>;

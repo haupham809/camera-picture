@@ -1,6 +1,9 @@
 package protocol
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Giao thức đồng bộ giữa app và backend.
 //
@@ -23,16 +26,54 @@ type BatchImagesRequest struct {
 
 type ImageInput struct {
 	// ClientID bắt nguồn từ item id trên thẻ nhớ. Ổn định giữa các lần gửi lại.
-	ClientID   string         `json:"clientId"`
-	Filename   string         `json:"filename"`
-	Format     ImageFormat    `json:"format"`
-	ByteSize   int64          `json:"byteSize"`
-	CapturedAt time.Time      `json:"capturedAt"`
-	IsRaw      bool           `json:"isRaw"`
+	ClientID   string      `json:"clientId"`
+	Filename   string      `json:"filename"`
+	Format     ImageFormat `json:"format"`
+	ByteSize   int64       `json:"byteSize"`
+	CapturedAt time.Time   `json:"capturedAt"`
+	IsRaw      bool        `json:"isRaw"`
 	// CameraID là id máy ảnh do máy chủ cấp (POST /v1/cameras), KHÔNG phải id
 	// tạm thời của phiên kết nối. Rỗng là hợp lệ; id của người khác thì bị từ chối.
-	CameraID   string         `json:"cameraId,omitempty"`
-	EXIF       map[string]any `json:"exif,omitempty"`
+	CameraID string         `json:"cameraId,omitempty"`
+	EXIF     map[string]any `json:"exif,omitempty"`
+}
+
+// StripNUL bỏ ký tự NUL khỏi mọi chuỗi trong bản ghi.
+//
+// EXIF là định dạng chuỗi kết thúc bằng NUL, và nhiều máy độn NUL cho đủ độ dài
+// trường. Postgres không lưu được NUL trong cả text lẫn jsonb, nên một tấm ảnh
+// như vậy sẽ làm hỏng CẢ LÔ — và client sẽ retry lô đó mãi mãi.
+func (in ImageInput) StripNUL() ImageInput {
+	in.Filename = stripNUL(in.Filename)
+	in.CameraID = stripNUL(in.CameraID)
+	in.Format = ImageFormat(stripNUL(string(in.Format)))
+	if in.EXIF != nil {
+		in.EXIF, _ = stripNULValue(in.EXIF).(map[string]any)
+	}
+	return in
+}
+
+func stripNUL(s string) string { return strings.ReplaceAll(s, "\x00", "") }
+
+func stripNULValue(v any) any {
+	switch t := v.(type) {
+	case string:
+		return stripNUL(t)
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			out[stripNUL(k)] = stripNULValue(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = stripNULValue(e)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 type BatchImagesResponse struct {
@@ -66,6 +107,16 @@ type ChangesResponse struct {
 	// Since = Revision. Không tự động gộp phía server để một buổi chụp lớn
 	// không tạo ra một response khổng lồ giữ trong bộ nhớ.
 	HasMore bool `json:"hasMore"`
+	// SessionLook là màu đang đặt cho ảnh chụp tiếp, null khi không đặt. Là TRẠNG THÁI
+	// hiện tại chứ không phải delta, có mặt ở mọi trang: máy khác biết màu vừa đổi mà
+	// không cần thêm một con trỏ, và đổi nó không đẩy revision của ảnh nào.
+	SessionLook *Look `json:"sessionLook"`
+}
+
+// Look là màu dùng chung: preset cộng thanh chỉnh, cùng khoá và đơn vị với EditRecord.
+type Look struct {
+	PresetID  string         `json:"presetId,omitempty"`
+	Overrides map[string]any `json:"overrides,omitempty"`
 }
 
 type ImageRecord struct {
@@ -76,10 +127,14 @@ type ImageRecord struct {
 	ByteSize   int64       `json:"byteSize"`
 	CapturedAt time.Time   `json:"capturedAt"`
 	IsRaw      bool        `json:"isRaw"`
+	// CameraID là chuỗi nguyên văn client đã gửi, không phải khoá của server.
+	// CameraID rỗng là bình thường: ảnh nhập từ nguồn khác, hoặc client chưa đăng ký máy.
+	CameraID string         `json:"cameraId,omitempty"`
+	EXIF     map[string]any `json:"exif,omitempty"`
 
-	// CameraID rỗng là bình thường: ảnh nhập từ nguồn khác, hoặc client cũ chưa
-	// đăng ký máy ảnh.
-	CameraID string `json:"cameraId,omitempty"`
+	// Look là màu của buổi chụp lúc ảnh này tới server lần đầu, không đổi về sau. Chỉ có
+	// hiệu lực khi ảnh chưa được chỉnh màu riêng — xem internal/look.
+	Look *Look `json:"look,omitempty"`
 
 	// Assets có thể RỖNG, và đó là trạng thái bình thường: ảnh vẫn nằm trên thẻ.
 	Assets map[AssetTier]AssetRecord `json:"assets,omitempty"`
@@ -90,6 +145,9 @@ type ImageRecord struct {
 }
 
 type AssetRecord struct {
+	// Provider thuộc về ASSET chứ không thuộc về người dùng: họ đổi nơi lưu trữ thì
+	// ảnh cũ vẫn nằm nguyên chỗ cũ.
+	Provider   string `json:"provider,omitempty"`
 	StorageKey string `json:"storageKey"`
 	ByteSize   int64  `json:"byteSize"`
 	Width      int    `json:"width,omitempty"`
@@ -133,7 +191,9 @@ type UploadURLRequest struct {
 	ByteSize int64     `json:"byteSize"`
 }
 
-type UploadURLResponse struct {
+// AssetURLResponse là chỉ dẫn để client tự tải lên hoặc tải về.
+type AssetURLResponse struct {
+	Provider   string            `json:"provider"`
 	URL        string            `json:"url"`
 	Method     string            `json:"method"`
 	Headers    map[string]string `json:"headers,omitempty"`
@@ -142,6 +202,10 @@ type UploadURLResponse struct {
 }
 
 // ConfirmAssetRequest báo cho server biết upload đã xong.
+//
+// StorageKey với managed là khoá server đã cấp; với google_drive là fileId Google
+// trả về ở phản hồi PUT cuối cùng. ByteSize chỉ để tham khảo: server luôn hỏi kích
+// thước thật từ nơi lưu trữ, vì tin con số này thì hạn mức là vô nghĩa.
 type ConfirmAssetRequest struct {
 	Tier       AssetTier `json:"tier"`
 	StorageKey string    `json:"storageKey"`
@@ -178,6 +242,9 @@ const (
 	// ErrCodeNotLinked để giao diện hiển thị đúng hành động cần làm ("liên kết
 	// lại Drive"), thay vì một thông báo chung mà người dùng không xử lý được.
 	ErrCodeNotLinked = "not_linked"
+	// ErrCodeRateLimited và ErrCodeBusy luôn đi kèm header Retry-After.
+	ErrCodeRateLimited = "rate_limited"
+	ErrCodeBusy        = "busy"
 )
 
 // RegisterCameraRequest ghi nhận một thân máy vào tài khoản.
@@ -194,4 +261,15 @@ type RegisterCameraRequest struct {
 	// này đến từ nguồn nào và tin được tới đâu — cùng một thân máy qua
 	// CascableCore và qua libgphoto2 có tập khả năng khác hẳn nhau.
 	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+// StripNUL trả bản sao đã bỏ ký tự NUL, cùng lý do với ImageInput.StripNUL.
+func (r RegisterCameraRequest) StripNUL() RegisterCameraRequest {
+	r.Manufacturer, r.Model, r.Firmware = stripNUL(r.Manufacturer), stripNUL(r.Model), stripNUL(r.Firmware)
+	caps := make([]string, len(r.Capabilities))
+	for i, c := range r.Capabilities {
+		caps[i] = stripNUL(c)
+	}
+	r.Capabilities = caps
+	return r
 }

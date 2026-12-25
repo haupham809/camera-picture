@@ -15,10 +15,8 @@ import (
 	"github.com/hauph/camera/backend/internal/storage/gdrive"
 )
 
-// StorageRepo cài SelectionStore, UsageRepo và gdrive.TokenStore.
-//
-// Gộp ba interface vào một struct vì chúng cùng thao tác trên storage_links và
-// storage_usage, và tách ra chỉ tạo thêm ba con trỏ pool giống hệt nhau.
+// StorageRepo cài SelectionStore và gdrive.TokenStore — cả hai cùng thao tác trên
+// storage_links. Dung lượng đã dùng nằm ở Store, xem assets.go.
 type StorageRepo struct {
 	pool   *pgxpool.Pool
 	cipher *secrets.Cipher
@@ -70,45 +68,6 @@ func (r *StorageRepo) Select(userID string, p storage.ProviderID) error {
 		userID, string(p), r.now())
 	if err != nil {
 		return fmt.Errorf("lưu lựa chọn: %w", err)
-	}
-	return nil
-}
-
-// --- UsageRepo (chỉ áp dụng cho provider managed) ---
-
-func (r *StorageRepo) Used(ctx context.Context, userID string) (int64, error) {
-	var used int64
-	err := r.pool.QueryRow(ctx, `SELECT used_bytes FROM storage_usage WHERE user_id = $1`, userID).
-		Scan(&used)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		if isInvalidUUID(err) {
-			return 0, nil
-		}
-		return 0, fmt.Errorf("đọc dung lượng đã dùng: %w", err)
-	}
-	return used, nil
-}
-
-// Add cộng dồn nguyên tử ngay trong câu lệnh SQL.
-//
-// Cố ý KHÔNG đọc-rồi-ghi từ Go: hai upload hoàn tất cùng lúc sẽ cùng đọc giá trị
-// cũ và một trong hai lần cộng biến mất. Với hạn mức, mất mát đó tích luỹ theo
-// một chiều và cuối cùng người dùng dùng được nhiều hơn mức đã mua.
-//
-// GREATEST(...,0) chặn số âm khi xoá file mà bản ghi dung lượng đã lệch.
-func (r *StorageRepo) Add(ctx context.Context, userID string, delta int64) error {
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO storage_usage (user_id, used_bytes, updated_at)
-		VALUES ($1, GREATEST($2, 0), $3)
-		ON CONFLICT (user_id) DO UPDATE SET
-			used_bytes = GREATEST(storage_usage.used_bytes + $2, 0),
-			updated_at = EXCLUDED.updated_at`,
-		userID, delta, r.now())
-	if err != nil {
-		return fmt.Errorf("cập nhật dung lượng đã dùng: %w", err)
 	}
 	return nil
 }
@@ -298,14 +257,6 @@ func (r *BillingRepo) OfUser(ctx context.Context, userID string) ([]billing.Enti
 }
 
 var (
-	_ billing.Repo        = (*BillingRepo)(nil)
-	_ gdrive.TokenStore   = (*StorageRepo)(nil)
-	_ miniostoreUsageRepo = (*StorageRepo)(nil)
+	_ billing.Repo      = (*BillingRepo)(nil)
+	_ gdrive.TokenStore = (*StorageRepo)(nil)
 )
-
-// miniostoreUsageRepo khai lại chữ ký của miniostore.UsageRepo để khẳng định kiểu
-// tại đây mà không phải import ngược package đó — tránh vòng phụ thuộc.
-type miniostoreUsageRepo interface {
-	Used(ctx context.Context, userID string) (int64, error)
-	Add(ctx context.Context, userID string, delta int64) error
-}

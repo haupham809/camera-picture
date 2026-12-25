@@ -74,6 +74,7 @@ type fakeGoogle struct {
 	createdFolders   []map[string]any
 	searches         []string
 	existingFolderID string
+	deletedParent    string // tải vào thư mục này trả 404
 }
 
 func newFakeGoogle(t *testing.T, withRefresh bool) *fakeGoogle {
@@ -87,6 +88,12 @@ func newFakeGoogle(t *testing.T, withRefresh bool) *fakeGoogle {
 		g.mu.Lock()
 		g.tokenParams = r.Form
 		g.mu.Unlock()
+		if r.Form.Get("code") == "ma-sai" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+			return
+		}
 
 		body := map[string]any{
 			"access_token": "access-token-gia",
@@ -135,6 +142,19 @@ func newFakeGoogle(t *testing.T, withRefresh bool) *fakeGoogle {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	mux.HandleFunc("GET /drive/v3/files/{id}", func(w http.ResponseWriter, r *http.Request) {
+		meta := map[string]any{"size": "4096", "appProperties": map[string]string{"cameraKey": "s1/i1/original.nef"}}
+		switch r.PathValue("id") {
+		case "file-abc":
+		case "trong-thung-rac":
+			meta["trashed"] = true
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(meta)
+	})
+
 	mux.HandleFunc("GET /drive/v3/about", func(w http.ResponseWriter, _ *http.Request) {
 		// Google trả số dưới dạng CHUỖI vì chúng vượt quá số nguyên an toàn của
 		// JavaScript. Đây chính là cái bẫy mà parseInt64 tồn tại để xử lý.
@@ -152,7 +172,12 @@ func newFakeGoogle(t *testing.T, withRefresh bool) *fakeGoogle {
 		g.mu.Lock()
 		g.lastUploadMeta = meta
 		g.uploadAuth = r.Header.Get("Authorization")
+		gone := g.deletedParent != "" && meta["parents"].([]any)[0] == g.deletedParent
 		g.mu.Unlock()
+		if gone {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 
 		w.Header().Set("Location", "https://upload.example/session/abc123")
 		w.WriteHeader(http.StatusOK)
@@ -259,7 +284,7 @@ func TestUploadReturnsResumableSession(t *testing.T) {
 		t.Fatalf("Link: %v", err)
 	}
 
-	target, err := s.Upload(ctx, "u1", "sessions/s1/DSC_0001.NEF", 60<<20)
+	target, err := s.Upload(ctx, "u1", storage.UploadSpec{Key: "sessions/s1/DSC_0001.NEF", Size: 60 << 20})
 	if err != nil {
 		t.Fatalf("Upload: %v", err)
 	}
@@ -282,8 +307,7 @@ func TestUploadReturnsResumableSession(t *testing.T) {
 	if !strings.HasPrefix(auth, "Bearer ") {
 		t.Errorf("request tạo phiên thiếu Authorization: %q", auth)
 	}
-	// Drive dùng id chứ không dùng đường dẫn: phần thư mục của khoá trở thành
-	// thư mục thật, và tên file chỉ còn đoạn cuối.
+	// Drive dùng id chứ không dùng đường dẫn, nên tên file chỉ còn đoạn cuối của khoá.
 	if meta["name"] != "DSC_0001.NEF" {
 		t.Errorf("tên file = %v, muốn DSC_0001.NEF", meta["name"])
 	}
@@ -292,8 +316,58 @@ func TestUploadReturnsResumableSession(t *testing.T) {
 	if len(parents) != 1 {
 		t.Fatalf("parents = %v, muốn đúng một thư mục cha", parents)
 	}
-	if parents[0] == rootID {
-		t.Error("file nằm thẳng trong thư mục gốc — phần thư mục của khoá bị bỏ qua")
+	// Không khai Folder thì file nằm ngay trong thư mục gốc của app.
+	if parents[0] != rootID {
+		t.Errorf("thư mục cha = %v, muốn thư mục gốc %q", parents[0], rootID)
+	}
+}
+
+// TestConfirmChecksFileBelongsToImage: fileId do client gửi, nên phải chứng minh nó
+// đúng là file đã cấp cho ảnh này chứ không phải một file bất kỳ app từng tạo.
+func TestConfirmChecksFileBelongsToImage(t *testing.T) {
+	ctx := context.Background()
+	s, _, g := newTestStore(t, true)
+	if err := s.Link(ctx, "u1", "ma"); err != nil {
+		t.Fatalf("Link: %v", err)
+	}
+
+	if _, err := s.Upload(ctx, "u1", storage.UploadSpec{
+		Key: "s1/i1/original.nef", Size: 4096, Name: "DSC_0001.NEF",
+	}); err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+	g.mu.Lock()
+	meta := g.lastUploadMeta
+	g.mu.Unlock()
+	if props, _ := meta["appProperties"].(map[string]any); props["cameraKey"] != "s1/i1/original.nef" {
+		t.Errorf("file không mang khoá của ảnh: %v", meta)
+	}
+	if meta["name"] != "DSC_0001.NEF" {
+		t.Errorf("tên = %v — trong Drive người dùng phải nhận ra được file", meta["name"])
+	}
+
+	size, err := s.Confirm(ctx, "u1", "s1/i1/original.nef", "file-abc")
+	if err != nil || size != 4096 {
+		t.Errorf("Confirm = %d, %v; muốn 4096", size, err)
+	}
+	for _, tc := range []struct {
+		key, id string
+		want    error
+	}{
+		{"s1/i2/original.nef", "file-abc", storage.ErrKeyMismatch},
+		{"s1/i1/original.nef", "trong-thung-rac", storage.ErrObjectNotFound},
+		{"s1/i1/original.nef", "khong-co", storage.ErrObjectNotFound},
+	} {
+		if _, err := s.Confirm(ctx, "u1", tc.key, tc.id); !errors.Is(err, tc.want) {
+			t.Errorf("Confirm(%s, %s) = %v, muốn %v", tc.key, tc.id, err, tc.want)
+		}
+	}
+}
+
+func TestLinkWithBadCode(t *testing.T) {
+	s, _, _ := newTestStore(t, true)
+	if err := s.Link(context.Background(), "u1", "ma-sai"); !errors.Is(err, ErrInvalidCode) {
+		t.Errorf("lỗi = %v, muốn ErrInvalidCode", err)
 	}
 }
 
@@ -301,7 +375,7 @@ func TestUploadWithoutLinkFails(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := newTestStore(t, true)
 
-	if _, err := s.Upload(ctx, "chua-lien-ket", "a.NEF", 100); err == nil {
+	if _, err := s.Upload(ctx, "chua-lien-ket", storage.UploadSpec{Key: "a.NEF", Size: 100}); err == nil {
 		t.Fatal("cho phép upload khi chưa liên kết Drive")
 	}
 }
@@ -391,8 +465,7 @@ func TestRevokedAccessSurfacesClearly(t *testing.T) {
 	}
 }
 
-// TestUploadCreatesDatedFolderTree: khoá là một ĐƯỜNG DẪN, và Drive phải có thư
-// mục thật cho từng cấp.
+// TestUploadCreatesDatedFolderTree: Drive phải có thư mục thật cho từng cấp của Folder.
 //
 // Với S3 dấu gạch chéo chỉ là quy ước hiển thị nên không ai để ý; với Drive,
 // bỏ qua bước này khiến cả buổi chụp đổ dồn vào một thư mục phẳng — và người
@@ -404,8 +477,8 @@ func TestUploadCreatesDatedFolderTree(t *testing.T) {
 	}
 	rootID, _ := tokens.RootFolderID(context.Background(), "u1")
 
-	key := "2026-08-30 Minh & Lan/goc/DSC_4001.NEF"
-	if _, err := s.Upload(context.Background(), "u1", key, 1024); err != nil {
+	spec := storage.UploadSpec{Key: "s1/i1/original.nef", Name: "DSC_4001.NEF", Folder: "2026-08-30 Minh & Lan/goc", Size: 1024}
+	if _, err := s.Upload(context.Background(), "u1", spec); err != nil {
 		t.Fatalf("Upload: %v", err)
 	}
 
@@ -451,7 +524,7 @@ func TestUploadReusesFolders(t *testing.T) {
 	}
 
 	for _, name := range []string{"DSC_4001.NEF", "DSC_4002.NEF", "DSC_4003.NEF"} {
-		if _, err := s.Upload(context.Background(), "u1", "2026-08-30/goc/"+name, 10); err != nil {
+		if _, err := s.Upload(context.Background(), "u1", storage.UploadSpec{Key: "k", Name: name, Folder: "2026-08-30/goc", Size: 10}); err != nil {
 			t.Fatalf("Upload %s: %v", name, err)
 		}
 	}
@@ -483,7 +556,7 @@ func TestUploadFindsExistingFolder(t *testing.T) {
 	before := len(g.createdFolders)
 	g.mu.Unlock()
 
-	if _, err := s.Upload(context.Background(), "u1", "2026-08-30/goc/DSC_4001.NEF", 10); err != nil {
+	if _, err := s.Upload(context.Background(), "u1", storage.UploadSpec{Key: "k", Name: "DSC_4001.NEF", Folder: "2026-08-30/goc", Size: 10}); err != nil {
 		t.Fatalf("Upload: %v", err)
 	}
 
@@ -497,5 +570,56 @@ func TestUploadFindsExistingFolder(t *testing.T) {
 	}
 	if parents := meta["parents"].([]any); parents[0] != "thu-muc-co-san" {
 		t.Errorf("file không vào thư mục có sẵn: %v", parents)
+	}
+}
+
+// TestUploadRecreatesDeletedFolder: người dùng xoá thư mục buổi chụp trong Drive lúc
+// server còn nhớ id cũ. Lần tải tiếp theo phải tạo lại chứ không hỏng mãi.
+func TestUploadRecreatesDeletedFolder(t *testing.T) {
+	ctx := context.Background()
+	s, _, g := newTestStore(t, true)
+	if err := s.Link(ctx, "u1", "code"); err != nil {
+		t.Fatal(err)
+	}
+	spec := storage.UploadSpec{Key: "k", Name: "a.NEF", Folder: "2026-08-30/goc", Size: 10}
+	if _, err := s.Upload(ctx, "u1", spec); err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	g.deletedParent = "folder-3"
+	g.mu.Unlock()
+	if _, err := s.Upload(ctx, "u1", spec); err != nil {
+		t.Fatalf("thư mục bị xoá thì không tải được nữa: %v", err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if p := g.lastUploadMeta["parents"].([]any)[0]; p != "folder-5" {
+		t.Errorf("file vào thư mục %v, muốn thư mục vừa tạo lại", p)
+	}
+}
+
+// TestConcurrentUploadsShareFolder: app tải nhiều file cùng lúc ngay từ đầu buổi chụp.
+func TestConcurrentUploadsShareFolder(t *testing.T) {
+	ctx := context.Background()
+	s, _, g := newTestStore(t, true)
+	if err := s.Link(ctx, "u1", "code"); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := s.Upload(ctx, "u1", storage.UploadSpec{Key: "k", Folder: "2026-08-30 Mai's/goc"}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.createdFolders) != 3 {
+		t.Errorf("tạo %d thư mục, muốn 3 (gốc + hai cấp)", len(g.createdFolders))
+	}
+	if !strings.Contains(g.searches[0], `Mai\'s`) {
+		t.Errorf("dấu nháy chưa được escape: %s", g.searches[0])
 	}
 }

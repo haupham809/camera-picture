@@ -44,24 +44,24 @@ Máy ảnh là ổ lưu trữ; điện thoại là màn hình và bộ não.
 mobile/src/capture/     Hợp đồng capture — ranh giới quan trọng nhất
   types.ts              CaptureSource, CameraCapability, ImageHandle
   NativeCaptureSource.ts Spec Turbo Module (lớp vận chuyển, cố ý nghèo nàn)
-  adapter.ts            Spec (kiểu nghèo) -> CaptureSource (kiểu giàu)
-  index.ts              Dựng adapter; xử lý trường hợp Android chưa có tether
+  createNativeCaptureSource.ts  Adapter: kiểm tra và mở gói payload native
+  index.ts              Xử lý trường hợp Android chưa có tether
 mobile/src/color/       Áp LUT và chỉnh màu trên GPU
   haldLut.ts            Shader SkSL + factory runtime effect
-  adjustments.ts        Bảy tham số chỉnh tay, quy ước [-1,1] và 0 là không đổi
+  adjust.ts             Bảy tham số chỉnh tay, công thức ở docs/adjustments.md
   LutImage.tsx          Component hiển thị ảnh đã áp LUT
 mobile/src/account/     Hợp đồng xác thực + lựa chọn lưu trữ
 mobile/src/ui/          Hệ thiết kế: màu, khoảng cách, thành phần dùng chung
 mobile/src/screens/     Các màn hình (thuần trình bày, nhận dữ liệu qua props)
 mobile/src/api/         Client gọi backend
-mobile/src/export/      Kết xuất ảnh đã chỉnh, lưu máy hoặc tải lên
+mobile/src/export/      Kết xuất trên máy và đưa sang bảng chia sẻ của iOS
 mobile/src/state/       Hook nối API và máy ảnh vào màn hình
-  store.ts              Đồng bộ delta, chỉnh sửa, lưu trữ
-  capture.ts            Tether: tìm máy, nhận ảnh, đẩy metadata
+mobile/src/features/    Chỉnh màu, chọn ảnh, so sánh, xuất, chia sẻ
 mobile/ios/CaptureSource/  Native module tầng capture (Swift) + podspec
-mobile/ios/ImageExport/    Native module ghi file ảnh xuất (Swift) + podspec
+mobile/ios/ImageExport/    Ghi file ảnh xuất (Swift) + podspec
+mobile/ios/SecureStore/    Giữ phiên đăng nhập trong Keychain (Swift) + podspec
 mobile/assets/icon/     Icon app: icon.svg là nguồn, make-icons.sh sinh bộ cỡ
-mobile/ios/bootstrap.sh    Sinh dự án Xcode và nối native module vào
+mobile/ios/bootstrap.sh    Cài pod; sinh dự án Xcode nếu chưa có
 preview/                Xem giao diện trên trình duyệt (công cụ dev)
 backend/
   cmd/api/              HTTP server
@@ -74,8 +74,9 @@ backend/
     gdrive/             Google Drive của người dùng, scope drive.file
   internal/billing/     Mua dung lượng qua IAP, quyền lợi, hạn mức
     appstore/           Xác minh JWS và chuỗi chứng thư của Apple
+  internal/xmp/         Sidecar XMP và CSV để làm tiếp trên máy tính
   internal/store/       Interface lưu trữ; store/memory cho test và chạy thử
-  internal/imaging/lut/ Parse .cube, sinh hald, áp LUT + chỉnh màu phía server
+  internal/imaging/     LUT (.cube, hald), chỉnh màu, đóng dấu phía server
   internal/protocol/    Hợp đồng dữ liệu, phản chiếu của TS
   internal/ids/         UUID v7
   internal/migrate/     Chạy migration lúc khởi động
@@ -107,85 +108,55 @@ nhìn thấy được. Quy ước layout và lý do từng dòng công thức:
 
 ## Chỉnh màu
 
-Tab thứ hai dưới đáy màn hình. Preset là **look** dùng chung cho cả buổi chụp;
-bảy thanh trượt bên dưới là **hiệu chỉnh riêng của từng tấm** — phơi sáng, tương
-phản, bão hoà, nhiệt độ, sắc, vùng sáng, vùng tối.
+Bảng màu (LUT) là **look** dùng chung; bảy thanh trượt là **hiệu chỉnh riêng của từng
+tấm**: phơi sáng, tương phản, bão hoà, nhiệt độ, sắc, vùng sáng, vùng tối. Hiệu chỉnh
+chạy trước, LUT phủ lên sau. Công thức và đơn vị: [docs/adjustments.md](docs/adjustments.md).
 
-```
-ảnh gốc → cân bằng trắng → phơi sáng → tương phản → sáng/tối → bão hoà → LUT
-```
+Trên thiết bị tất cả nằm trong một shader Skia; mạng chỉ bị chạm khi **nhả tay**. Máy
+chủ có bản Go của cùng công thức (`internal/imaging/adjust`), và cả hai bị ép khớp
+nhau bằng chung một bộ số `testdata/golden.json`.
 
-Thứ tự này có lý do: những phép trước là hiệu chỉnh cho bản chụp, còn LUT là look
-phủ lên trên. Đảo lại nghĩa là áp look lên một tấm chưa hiệu chỉnh rồi mới sửa
-sáng — khác hẳn, và khác cả cách mọi phần mềm hậu kỳ làm.
+### Ba loại look, đừng gộp
 
-Toàn bộ chạy trong **một shader Skia duy nhất** (`mobile/src/color/haldLut.ts`),
-nên kéo slider là 60 khung hình mỗi giây trên GPU, không có vòng nào qua mạng.
-Mạng chỉ bị chạm khi **nhả tay**: `Slider` có `onCommit` riêng cho việc đó, và
-giá trị được ghi vào `overrides` của bản ghi chỉnh sửa — đúng cái trường mà giao
-thức đồng bộ đã có sẵn.
+| | Dựng sẵn | Preset `.cube` | Preset thanh chỉnh |
+|---|---|---|---|
+| Là gì | LUT đi kèm app | LUT người dùng tải lên | Bộ thanh trượt người dùng lưu lại |
+| Tạo bằng | — | `POST /v1/presets {name, cube}` | `POST /v1/presets {name, basic}` |
+| Lưu vào ảnh | Id không phải uuid, không gửi lên server | `presetId` | Chép giá trị vào `overrides` |
 
-**Máy chủ chạy cùng công thức.** `lut.ApplyGraded` trong
-`backend/internal/imaging/lut/adjust.go` làm đúng bảy phép đó, đúng thứ tự đó,
-trước khi tra LUT. Hai bên không có codegen nối nhau nên `TestAdjustmentsMatchMobile`
-đọc thẳng file TypeScript và so **danh sách tham số lẫn từng hệ số** — đổi 0.25
-thành 0.30 ở một bên là test đỏ ngay.
+Xoá preset là xoá mềm: ảnh đã chỉnh còn trỏ tới nó. Id do máy chủ cấp, và preset của
+người khác trả **404 chứ không 403** — 403 xác nhận rằng id đó có thật.
 
-Vẫn còn một khoảng trống, nhưng là khoảng trống khác: **chưa có endpoint xuất
-ảnh** nào gọi `ApplyGraded`. Hàm render đã đúng và đã có test; đường ống xuất
-bản cuối (đọc RAW, render 16-bit qua libvips) là việc riêng chưa làm.
+### Màu cho ảnh chụp tiếp
 
-### Hai loại preset, đừng gộp
+Nhiếp ảnh gia đặt một màu cho buổi chụp, và mỗi ảnh nhận màu đó **vào lúc máy chủ thấy nó
+lần đầu** (`images.look`). Đổi hay tắt màu giữa buổi không đổi ảnh đã chụp; gửi lại ảnh cũ
+cũng không. Ảnh chụp lúc mất mạng nhận màu đang đặt khi nó tới được máy chủ.
 
-| | Bảng màu | Preset của bạn |
-|---|---|---|
-| Là gì | Look dựng sẵn trong app (LUT hald) | Bộ chỉnh tay người dùng tự lưu |
-| Ở đâu | Trong bundle, id dạng `"warm"` | Trên máy chủ, id là uuid |
-| Gửi lên `image_edits.preset_id` | Không — id không phải uuid | Có |
+Màu này chỉ có hiệu lực khi ảnh **chưa được chỉnh màu riêng**, tính lúc đọc: chấm sao, gắn cờ
+vẫn giữ nó; `overrides` có bất kỳ khoá màu nào, kể cả bằng 0, là màu riêng — đó là cách nói
+"tấm này để màu gốc". Luật nằm ở `internal/look` và `effectiveLook` trong `state/look.ts`.
 
-```
-POST   /v1/presets          lưu look đang kéo thành preset
-GET    /v1/presets          preset của người gọi, mới nhất trước
-DELETE /v1/presets/{id}     xoá MỀM
-```
-
-Xoá là xoá mềm vì `image_edits.preset_id` trỏ tới đây: xoá cứng làm mất dấu vết
-"tấm này dùng look nào" của những buổi chụp đã giao khách.
-
-Id và version do **máy chủ** cấp, không nhận từ client — client tự đặt id nghĩa
-là nó ghi đè được preset của người khác. Preset của người lạ trả **404 chứ không
-403**: 403 xác nhận rằng id đó có thật.
-
-Kéo tay sau khi áp preset thì liên kết bị **bỏ** (`presetId` về rỗng): từ lúc đó
-ảnh không còn là preset đó nữa, và để bản ghi nói ngược lại là nói dối.
+Preset dựng sẵn chỉ có trong app nên không đặt được cho ảnh chụp tiếp: máy chủ trả 400 cho
+id không phải uuid, còn app báo rõ thay vì âm thầm bỏ preset rồi gắn màu gốc. "Gốc" cho ảnh
+chụp tiếp chính là tắt màu (DELETE) — mặc định vốn đã là màu gốc nên không có gì để phân biệt.
 
 ## Xuất ảnh
 
-Hai đường, cùng một bước kết xuất:
-
-| | Lưu vào máy | Lên kho lưu trữ |
+| | Trên máy chủ | Lưu về máy |
 |---|---|---|
-| Kết xuất | Trên GPU thiết bị, đúng shader đang hiển thị | như bên trái |
-| Đi đâu | File trong app → bảng chia sẻ của iOS | `da-chinh/` của buổi chụp |
-| Cần gì | Không | Đã chọn nơi lưu trữ (không phải `device`) |
+| Kết xuất | Go, chạy nền, áp LUT + chỉnh màu + đóng dấu | GPU thiết bị, đúng shader đang hiển thị |
+| Đi đâu | Kho `managed`, tầng `export` | Bảng chia sẻ của iOS |
+| Cần gì | Ảnh đã đồng bộ, có MinIO | Bản iOS có `ImageExport` |
 
-Kết xuất dùng **đúng** `makeGradedShader` mà màn hình đang vẽ, nên thứ người dùng
-nhìn thấy và thứ họ nhận được là một. Viết một đường kết xuất riêng cho việc xuất
-file là cách chắc chắn để hai bên trôi khỏi nhau.
+Cả hai lấy nguồn là **JPEG**, với RAW thường là preview nhúng (~2MP): đủ gửi khách xem,
+không phải bản in. RAW vẫn nằm trên thẻ nhớ (ADR 0001) và giao diện nói rõ điều đó.
 
-Nguồn là **JPEG preview nhúng trong RAW** (~2MP) — đủ để gửi khách xem tại chỗ,
-không phải bản in. Bản in phải kết xuất từ RAW, mà RAW vẫn nằm trên thẻ nhớ
-(ADR 0001). Giao diện nói thẳng điều đó ngay cạnh hai nút, thay vì để người dùng
-phát hiện khi in ra.
+Lưu về máy đi qua **bảng chia sẻ** thay vì ghi thẳng vào thư viện ảnh, vì cách sau đòi
+quyền xem toàn bộ ảnh của người dùng.
 
-Lưu vào máy đi qua **bảng chia sẻ** chứ không tự ghi vào thư viện ảnh: ghi vào
-thư viện cần quyền truy cập toàn bộ ảnh của người dùng, và họ thường muốn gửi
-thẳng cho khách chứ không để lẫn vào cuộn camera. File tạm bị xoá ngay sau khi
-bảng chia sẻ đóng.
-
-Ghi file cần `mobile/ios/ImageExport/` — một native module Swift đúng hai hàm.
-React Native không có API ghi file và Skia chỉ trả về base64; kéo cả
-react-native-fs về cho một việc như thế là không cân xứng.
+**Làm tiếp trên máy tính:** bảng xuất của buổi chụp lấy được gói sidecar XMP mang sao, cờ
+và (tuỳ chọn, chỉ gần đúng) chỉnh màu. Ánh xạ và giới hạn: [docs/xmp-sidecar.md](docs/xmp-sidecar.md).
 
 ## Đồng bộ
 
@@ -194,13 +165,17 @@ idempotent**, vì phần lớn ảnh không bao giờ lên server.
 
 ```
 POST   /v1/sessions
-GET    /v1/sessions                      danh sách của người dùng, kèm số ảnh
+GET    /v1/sessions?q=                   tìm theo từng từ, không phân biệt dấu
+PATCH  /v1/sessions/{id}                 đổi tên buổi chụp và tên khách
+DELETE /v1/sessions/{id}                 xoá hẳn, kèm ảnh, chỉnh sửa và link
+PUT|DELETE /v1/sessions/{id}/look        đặt / tắt màu cho ảnh chụp tiếp
 POST   /v1/cameras                       ghi nhận thân máy, trả id bền do server cấp
-POST   /v1/presets  GET /v1/presets      preset của người dùng (xem phần Chỉnh màu)
 POST   /v1/sessions/{id}/images/batch    đẩy metadata, idempotent theo clientId
 GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
+GET    /v1/sessions/{id}/events          lời nhắc SSE khi buổi chụp đổi (chỉ chủ, token trong header)
+GET    /v1/sessions/{id}/xmp             ZIP sidecar XMP và CSV cho Lightroom, Capture One
 PUT    /v1/images/{id}/edit              chỉnh sửa không phá huỷ
-POST   /v1/images/{id}/assets/upload-target  xin chỗ tải lên, khoá do server đặt
+POST   /v1/images/{id}/assets/upload-url     xin chỗ tải lên, khoá do server đặt
 POST   /v1/images/{id}/assets/confirm    báo upload xong
 DELETE /v1/images/{id}                   xoá mềm
 ```
@@ -214,14 +189,20 @@ Hai quyết định đáng chú ý:
   cho cả lô, phân trang sẽ bỏ sót: client lấy nửa nhóm, đặt con trỏ bằng revision
   đó, nửa còn lại vĩnh viễn không thoả `> since`. Ảnh biến mất mà không có lỗi nào.
   `TestDeltaSyncLosesNothing` ép buộc điều này.
+- **Luồng sự kiện chỉ mang lời nhắc, không mang dữ liệu.** Mọi server nối một kênh
+  LISTEN/NOTIFY của Postgres rồi phát lời nhắc revision/feedback/job cho app đang mở buổi
+  chụp; app nhận nhắc thì kéo qua `changes`. Lời nhắc được phép mất hay trùng nên app vẫn
+  hỏi định kỳ — giãn ra khi luồng đang mở, về 20 giây khi rớt — và quyền vẫn chỉ kiểm ở
+  các endpoint dữ liệu.
 
-**File không đi qua Go API.** Client xin chỗ bằng `assets/upload-target`, upload
-thẳng lên object storage, rồi gọi `assets/confirm`. Cho một NEF 60MB chảy qua
-handler sẽ giữ goroutine và băng thông suốt thời gian upload.
+**File không đi qua Go API.** Client xin chỗ bằng `assets/upload-url`, upload thẳng lên
+nơi lưu trữ, rồi gọi `assets/confirm`. Cho một NEF 60MB chảy qua handler sẽ giữ goroutine
+và băng thông suốt thời gian upload. Ngoại lệ duy nhất là thumb và preview của ảnh trên
+Drive trong album cho khách, xem [ADR 0002](docs/adr/0002-auth-and-storage.md).
 
-### Cây thư mục trong kho lưu trữ
-
-Khoá do **máy chủ** đặt, không phải client:
+Khoá do **máy chủ** đặt (`<buổi>/<ảnh>/<tầng>`), để client không ghi đè được file của buổi
+khác. Riêng Google Drive là nơi người dùng tự mở ra xem, nên file được xếp vào thư mục
+đọc được:
 
 ```
 2026-08-30 Minh & Lan/
@@ -230,28 +211,36 @@ Khoá do **máy chủ** đặt, không phải client:
   xem-truoc/    preview và thumbnail
 ```
 
-Thư mục cha theo **ngày chụp** vì người dùng mở Drive bằng trình duyệt và phải
-tự tìm được buổi chụp của mình — một uuid trong tên thư mục là vô nghĩa với họ.
-Tên buổi chụp ghép vào sau ngày, vì hai buổi trong cùng một ngày là chuyện bình
-thường (sáng cưới, chiều kỷ yếu) và gộp chúng sẽ trộn ảnh của hai khách hàng.
+Đổi tên buổi chụp không đổi tên thư mục đã tạo; ảnh tải lên sau đó vào thư mục tên mới.
 
-Tách `goc` và `da-chinh` vì đó là hai thứ khác mục đích: một bên là bản lưu trữ,
-một bên là bản giao khách. Trộn chung thì việc gửi cho khách thành việc lọc tay
-giữa hàng nghìn file.
+## Preset, xuất ảnh, chọn ảnh, album
 
-Để client tự đặt khoá thì nó ghi đè được file của buổi chụp khác, và mỗi bản app
-lại đặt tên một kiểu. Tên buổi chụp và tên file đều do người dùng đặt nên được
-làm sạch trước khi ghép: dấu gạch chéo và `..` không được phép tạo thêm cấp thư
-mục hay leo ngược lên trên.
+```
+GET|POST /v1/presets   PUT|DELETE /v1/presets/{id}   GET /v1/presets/{id}/lut
+POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
+POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
+POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
+GET  /g/{token}                            trang khách xem, không cần tài khoản
+GET  /g/{token}/download[?favourites=1]    ZIP cả album hoặc ảnh khách đã thích
+GET  /g/{token}/photos/{id}/download       một ảnh
+```
 
-Nhà cung cấp được phép thêm tiền tố riêng trước cây này: MinIO đặt
-`users/<id>/` để tách không gian tên trong một bucket dùng chung, còn Drive
-không cần vì mỗi người dùng đã có thư mục gốc của chính họ.
+- **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
+  Nguồn là JPEG lớn nhất server có: với RAW thường là preview, hoặc JPEG máy ảnh nhúng
+  trong file RAW nếu bản gốc đã tải lên (NEF, NRW, ARW, DNG, CR2, CR3, RAF). Kết quả ghi
+  rõ `sourceTier`; `embedded` là JPEG nhúng đó, **không phải** ảnh tráng từ RAW. Công thức chỉnh màu: [docs/adjustments.md](docs/adjustments.md).
+- **Gợi ý chọn ảnh** là phân tích ảnh cổ điển, không phải AI, và không bao giờ tự sửa
+  sao hay cờ. Ngưỡng chưa hiệu chỉnh trên buổi chụp thật.
+- **Album cho khách** chỉ lưu hash của token; link sai, hết hạn và thu hồi trông giống
+  hệt nhau. Cần `PUBLIC_BASE_URL`.
+- **Màu và chữ đóng dấu trong album** được dựng lúc khách xem, giữ trong RAM chứ không
+  ghi ra kho. Dựng hỏng thì báo lỗi; không bao giờ lùi về ảnh chưa đóng dấu. Font chữ
+  là Be Vietnam Pro, nhúng trong binary, giấy phép OFL.
+- **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
+  ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
+  ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.
 
-Với S3/MinIO dấu gạch chéo chỉ là quy ước hiển thị. **Google Drive không có khái
-niệm đó**, nên provider tự tạo thư mục thật cho từng cấp, hỏi trước khi tạo
-(Drive cho phép hai thư mục trùng tên trong cùng thư mục cha) và nhớ lại id để
-hàng trăm file của một buổi chụp không hỏi đi hỏi lại cùng một cái tên.
+Cả ba cần MinIO; thiếu thì trả 501.
 
 ## Xác thực và lưu trữ
 
@@ -276,6 +265,12 @@ Bốn quyết định đáng biết:
 - **Token phiên dạng mờ, không phải JWT.** JWT không thu hồi được, nên "đăng xuất
   khỏi mọi thiết bị" sau khi mất máy sẽ không có tác dụng thật.
 
+Đăng nhập bằng mật khẩu có giới hạn lượt đoán sai theo địa chỉ, theo tài khoản và
+theo cặp địa chỉ–tài khoản (cửa sổ 15 phút); đăng ký giới hạn theo địa chỉ. Quá
+ngưỡng trả `429` kèm `Retry-After` và mã `rate_limited`; hàng đợi băm mật khẩu đầy
+trả `503` kèm mã `busy`. Đứng sau reverse proxy phải đặt `CLIENT_IP_HEADER`, nếu
+không mọi người dùng bị tính chung một địa chỉ và khoá lẫn nhau.
+
 Người dùng chọn nơi lưu ảnh: `device`, `managed`, `google_drive`, `icloud`. Mỗi
 lựa chọn khai báo **khả năng** của nó, và UI rẽ nhánh theo khả năng chứ không
 theo tên — `icloud` chẳng hạn không cho kết xuất RAW phía máy chủ, và điều đó
@@ -287,19 +282,29 @@ kéo theo kiểm định CASA tốn tiền và phải làm lại mỗi 12 tháng
 ### Hai provider đã cài
 
 **MinIO / S3 (`managed`)** — client tải lên bằng presigned URL, file không đi qua
-Go API. Một điều đã kiểm chứng bằng test với MinIO thật: **presigned PUT không
-ràng buộc kích thước.** Client khai 100 byte rồi tải lên 2MB thì S3 vẫn nhận. Nên
-kiểm hạn mức lúc cấp URL chỉ là tư vấn; cưỡng chế thật nằm ở `Confirm`, nơi server
-hỏi kích thước thật rồi xoá file nếu vượt.
+Go API. Kích thước đã khai được ký vào URL, nên tải lên sai số byte là bị từ chối.
+Hạn mức tính theo kích thước server đọc lại từ storage lúc confirm, trong cùng giao
+dịch với bản ghi asset: retry hay thay file không làm lệch con số. Xoá ảnh trả dung
+lượng ngay, file bị dọn sau khoảng một giờ.
 
 **Google Drive (`google_drive`)** — client tải thẳng lên Google qua phiên
 resumable, server không chạm vào bytes. Refresh token được **mã hoá AES-GCM và
 buộc vào ngữ cảnh** (userID + provider), nên bản mã bị chép sang dòng khác trong
-cơ sở dữ liệu là vô dụng.
+cơ sở dữ liệu là vô dụng. App tải ảnh thẳng từ Google thành file tạm ở phía native;
+bản xuất ghi vào `da-chinh` trên chính Drive đó, xuất lại thì đè lên file cũ. Người dùng
+gỡ quyền thì app, album và việc xuất đều nói là cần liên kết lại, không nói ảnh đã mất.
 
 ```bash
-docker compose up -d          # minio + postgres
-cd backend && go test ./...   # gồm cả test tích hợp
+docker compose up -d --wait   # minio + postgres
+cd backend && go test -count=1 ./...   # gồm cả test tích hợp
+```
+
+**`ok` chưa chắc là đã test.** Không kết nối được Postgres hay MinIO thì test tích hợp
+tự bỏ qua. Kiểm tra bằng `go test -count=1 -v ./... | grep SKIP`. Cổng 5433 đã bị chiếm:
+
+```bash
+export CAMERA_PG_PORT=5434
+export TEST_DATABASE_URL='postgres://camera:camera@127.0.0.1:5434/camera?sslmode=disable'
 ```
 
 Migration chạy tự động lúc khởi động, có advisory lock nên rolling deploy nhiều
@@ -314,6 +319,7 @@ bản sao cùng lúc vẫn an toàn.
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |
+| `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `CLIENT_IP_HEADER` | Gọi API từ trình duyệt; link album cho khách |
 | `GOOGLE_DRIVE_FOLDER` | Tên thư mục gốc trên Drive. Mặc định `hfoto` |
 | `APPLE_ROOT_CERT_FILE`, `APPLE_BUNDLE_ID`, `APPLE_ENVIRONMENT` | Xác minh hoá đơn App Store. Thiếu thì **mọi hoá đơn bị từ chối** |
 
@@ -339,19 +345,15 @@ Apple không có token của ta. Bảo vệ ở đây là chính chữ ký JWS.
 
 ## Chạy ứng dụng
 
-Dự án Xcode chưa có trong repo — nó không sinh ra được trên máy không có Xcode,
-mà máy phát triển chính là Windows. Trên máy Mac, dựng nó bằng một lệnh:
+Dự án Xcode (`mobile/ios/CameraPicture.xcworkspace`) nằm sẵn trong repo. Trên máy Mac có
+Xcode:
 
 ```bash
-cd mobile/ios && ./bootstrap.sh
+cd mobile && npm install && cd ios && pod install
 ```
 
-Script sinh dự án từ template React Native 0.81.4, chép phần `ios/` vào chỗ cũ
-mà giữ nguyên `CaptureSource/`, khai native module vào Podfile, đặt ba khoá quyền
-vào `Info.plist`, rồi chạy `npm install` và `pod install`. Chạy lại nhiều lần
-được. **Xong thì commit dự án vừa sinh**: mọi thay đổi làm bằng tay trong Xcode —
-thêm CascableCore qua SPM, ký tên, capability — đều nằm trong `project.pbxproj`,
-sinh lại từ đầu là mất sạch.
+`mobile/ios/bootstrap.sh` làm đúng việc đó, và chỉ sinh lại dự án từ template React Native
+khi `CameraPicture.xcodeproj` không còn.
 
 ```bash
 cd mobile && npm start    # Metro
@@ -394,6 +396,18 @@ mô phỏng được cả rớt kết nối và trường hợp không có previ
 luồng app phát triển và kiểm thử được trước khi tích hợp CascableCore. Xem
 [mobile/ios/CaptureSource/README.md](mobile/ios/CaptureSource/README.md).
 
+Tầng JavaScript của capture kiểm thử được ngay trên Windows, không cần máy ảnh:
+
+```bash
+cd preview && npm test    # capture, tether, app, chỉnh màu, tính năng nâng cao
+```
+
+Thứ hay hỏng ở ranh giới này không phải logic mà là **sự trôi dạt giữa Swift và
+TypeScript** — đổi tên trường, thêm loại sự kiện, số thành chuỗi. Loại lỗi đó
+không làm gãy build, không crash, và chỉ lộ ra khi có máy ảnh cắm vào. Vì
+`createNativeCaptureSource` nhận `Spec` và emitter qua tham số, toàn bộ phần đó
+kiểm thử được bằng đồ giả.
+
 ## Xem trước giao diện
 
 Máy phát triển là Windows nên không có iOS Simulator. `preview/` nạp **thẳng cùng
@@ -420,13 +434,12 @@ Hai điều cần biết để không hiểu nhầm bản xem trước:
 ## Tether trong app
 
 Native module trả về dữ liệu qua một biên giới cố ý nghèo nàn (`Object`,
-`Object[]` — codegen của React Native không cho hơn). `mobile/src/capture/adapter.ts`
-là chỗ duy nhất biến nó thành kiểu thật, và `mobile/src/state/capture.ts` là chỗ
-duy nhất nối nó vào màn hình.
+`Object[]` — codegen của React Native không cho hơn). `mobile/src/capture/createNativeCaptureSource.ts`
+là chỗ duy nhất biến nó thành kiểu thật.
 
 ```
-CaptureSourceModule.swift → adapter.ts → useTether → TetherScreen
-                                      ↘ images/batch (chỉ metadata)
+CaptureSourceModule.swift → createNativeCaptureSource.ts → useTether → TetherScreen
+                                                    ↘ images/batch (chỉ metadata)
 ```
 
 Bốn quyết định đáng biết:
@@ -448,29 +461,24 @@ Adapter không import `react-native`, nên toàn bộ phần giải mã, đếm 
 định tuyến sự kiện kiểm được dưới Node, không cần thiết bị:
 
 ```bash
-cd preview && npx tsx captest.ts
+cd preview && npx tsx capture-test.ts
 ```
-
-28 kiểm thử, ép đúng những tình huống khó dựng bằng máy thật: payload hỏng, sự
-kiện của bản native mới hơn, listener tự huỷ giữa lúc phát sự kiện, hai tấm tải
-song song bắn tiến độ lẫn nhau.
 
 ## Trạng thái
 
 | Phần | Trạng thái |
 |---|---|
-| Pipeline màu | Chạy được, có test đối chiếu thiết bị/server |
-| API đồng bộ | Chạy được, có test; **store mới là bản in-memory** |
-| Giao diện mobile | ✅ 7 màn hình, xem và bấm được trên trình duyệt |
-| API client | ✅ 37 kiểm thử tích hợp với backend thật |
-| Native module capture | ✅ Bridging + MockBackend; ⚠️ CascableCore là khung sườn |
-| Hợp đồng capture | ✅ Adapter + hook, 28 kiểm thử chạy dưới Node |
-| Chỉnh màu | ✅ 7 thanh trượt trên GPU; máy chủ render cùng công thức, có test chéo |
-| Preset của người dùng | ✅ Lưu / áp / xoá mềm, cô lập theo tài khoản |
-| Xuất ảnh | ✅ Lưu vào máy và tải lên kho, từ ảnh preview (~2MP) |
-| Tether đầu-cuối | Chạy được **với MockBackend**; ⚠️ chưa thử với máy ảnh thật |
-| Lược đồ Postgres | ✅ Đã chạy và test với Postgres thật |
-| Xác thực | ✅ Apple/Google/mật khẩu, phiên thu hồi được, có test phân quyền |
+| Pipeline màu + chỉnh màu | ✅ Test đối chiếu thiết bị/server; chưa xem trên máy thật |
+| API đồng bộ, tài khoản, asset, preset | ✅ Test với Postgres và MinIO thật |
+| Xuất ảnh, gợi ý chọn ảnh, album cho khách | ✅ Chạy trên server thật; chỉ đọc được JPEG, **không giải mã RAW** |
+| Giao diện mobile | ✅ Nối API thật, bấm được trên trình duyệt |
+| Luồng tether | ✅ Với máy ảnh giả; **chưa tether được với máy thật** |
+| Dự án Xcode | ⚠️ Có trong repo; chỉ mới được xác nhận build và mở trên simulator |
+| Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
+| Đăng nhập Apple/Google, IAP | ⚠️ Server xong; app cần thư viện native |
+| Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |
+| Giữ đăng nhập | ⚠️ iOS: đã viết bằng Keychain, **chưa chạy trên máy thật**. Android: tắt app là phải đăng nhập lại |
+| Google Drive | ⚠️ Xem, xuất, chọn ảnh và album đều chạy, nhưng mới test với Google giả; phần tải ảnh native **chưa chạy trên máy thật** |
 
 Đường đi của một tấm ảnh đã nối liền: máy ảnh → native module → adapter →
 `useTether` → lưới ảnh, và metadata → `images/batch`. Thứ chưa kiểm chứng được
@@ -485,14 +493,27 @@ vì kết quả có thể thay đổi kiến trúc.
 4. Đo thời gian từ lúc bấm máy đến lúc preview hiện trên điện thoại, qua USB-C và qua WiFi
 5. Kiểm chứng `previewWithoutFullDownload` — nếu CascableCore bắt buộc tải cả file RAW mới đọc được preview nhúng, **toàn bộ chiến lược lưu trữ phải thiết kế lại**
 
+## Chuyển sang máy khác
+
+Gần như mọi thứ cần thiết đã nằm trong repo — ADR, quy ước, `.env.example`, và cả
+skill với nghiên cứu đã kiểm chứng. Xem [docs/setup.md](docs/setup.md) cho các
+bước đầy đủ, gồm cả những thứ KHÔNG đi theo repo (bí mật, dữ liệu Docker, bộ nhớ
+Claude, lịch sử phiên).
+
 ## Yêu cầu môi trường
 
 Go 1.23+ (đã kiểm thử với 1.26.7), Node 20+. Phía mobile cần
 `@shopify/react-native-skia` và React Native New Architecture (Turbo Modules).
 
 ```bash
-cd backend && go test ./...
+cp .env.example .env
+openssl rand -base64 32     # dán vào STORAGE_SECRET_KEY
+docker compose up -d
+cd backend && go test -count=1 ./...
 ```
+
+Server đọc `.env` ở thư mục hiện tại hoặc thư mục cha. Biến môi trường đã đặt sẵn
+luôn thắng file, nên cấu hình thật trên production không bị file lỡ tay commit đè lên.
 
 ## Giấy phép
 

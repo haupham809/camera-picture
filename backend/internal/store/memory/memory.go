@@ -7,23 +7,21 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
 const defaultLimit = 500
-
-type presetRow struct {
-	rec       protocol.Preset
-	userID    string
-	updatedAt time.Time
-	deleted   bool
-}
 
 type imageRow struct {
 	rec       protocol.ImageRecord
@@ -36,11 +34,28 @@ type Store struct {
 	now      store.Clock
 	sessions map[string]*store.Session
 	cameras  map[string]*store.Camera
-	presets  map[string]*presetRow
 	images   map[string]*imageRow
 	// byClient khoá theo (sessionID, clientID) — nền tảng của tính idempotent.
 	byClient map[string]string
 	edits    map[string]*protocol.EditRecord
+	// gc là hàng đợi object chờ xoá, đối ứng của bảng storage_gc.
+	gc map[gcKey]gcEntry
+
+	onRevision func(sessionID string, revision int64)
+}
+
+// OnRevision đăng ký hàm nhận mỗi revision mới, đối ứng của NOTIFY ở bản Postgres. Gọi
+// trước khi dùng store. fn chạy khi store đang giữ khoá nên không được chặn.
+func (s *Store) OnRevision(fn func(sessionID string, revision int64)) { s.onRevision = fn }
+
+type gcKey struct {
+	provider storage.ProviderID
+	key      string
+}
+
+type gcEntry struct {
+	userID    string
+	notBefore time.Time
 }
 
 func New(idGen store.IDGen, clock store.Clock) *Store {
@@ -49,10 +64,10 @@ func New(idGen store.IDGen, clock store.Clock) *Store {
 		now:      clock,
 		sessions: map[string]*store.Session{},
 		cameras:  map[string]*store.Camera{},
-		presets:  map[string]*presetRow{},
 		images:   map[string]*imageRow{},
 		byClient: map[string]string{},
 		edits:    map[string]*protocol.EditRecord{},
+		gc:       map[gcKey]gcEntry{},
 	}
 }
 
@@ -96,7 +111,21 @@ func cloneImage(rec protocol.ImageRecord) protocol.ImageRecord {
 		}
 		rec.Assets = assets
 	}
+	rec.EXIF = cloneOverrides(rec.EXIF)
+	rec.Look = cloneLook(rec.Look)
 	return rec
+}
+
+func cloneLook(l *protocol.Look) *protocol.Look {
+	if l == nil {
+		return nil
+	}
+	return &protocol.Look{PresetID: l.PresetID, Overrides: cloneOverrides(l.Overrides)}
+}
+
+func cloneSession(sess store.Session) store.Session {
+	sess.Look = cloneLook(sess.Look)
+	return sess
 }
 
 // cloneOverrides sao chép map do caller cấp hoặc do store giữ, cùng lý do với
@@ -123,6 +152,9 @@ func cloneEdit(rec protocol.EditRecord) protocol.EditRecord {
 // bản ghi cùng revision, phân trang sẽ bỏ sót. Xem hợp đồng của Store.Changes.
 func (s *Store) nextRevision(sess *store.Session) int64 {
 	sess.Revision++
+	if s.onRevision != nil {
+		s.onRevision(sess.ID, sess.Revision)
+	}
 	return sess.Revision
 }
 
@@ -141,6 +173,61 @@ func (s *Store) CreateSession(_ context.Context, userID, name, clientName string
 	return *sess, nil
 }
 
+func matchesAll(text string, words []string) bool {
+	for _, w := range words {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) ListSessions(_ context.Context, userID, query string, limit int, before *store.SessionCursor) ([]store.SessionSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	words := store.SearchWords(query)
+	out := []store.SessionSummary{}
+	for _, sess := range s.sessions {
+		if sess.UserID != userID {
+			continue
+		}
+		if !matchesAll(store.FoldText(sess.Name+" "+sess.ClientName), words) {
+			continue
+		}
+		if before != nil && !newer(before.StartedAt, before.ID, sess.StartedAt, sess.ID) {
+			continue
+		}
+		out = append(out, store.SessionSummary{Session: cloneSession(*sess)})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return newer(out[i].StartedAt, out[i].ID, out[j].StartedAt, out[j].ID)
+	})
+	if n := store.ClampSessionLimit(limit); len(out) > n {
+		out = out[:n]
+	}
+
+	at := make(map[string]int, len(out))
+	for i := range out {
+		at[out[i].ID] = i
+	}
+	for _, row := range s.images {
+		if i, ok := at[row.sessionID]; ok && !row.rec.Deleted {
+			out[i].ShotCount++
+		}
+	}
+	return out, nil
+}
+
+// newer: a đứng TRƯỚC b trong danh sách mới-nhất-trước. Trùng giờ thì phân định
+// bằng ID để thứ tự là toàn phần.
+func newer(aAt time.Time, aID string, bAt time.Time, bID string) bool {
+	if !aAt.Equal(bAt) {
+		return aAt.After(bAt)
+	}
+	return aID > bID
+}
+
 func (s *Store) GetSession(_ context.Context, sessionID string) (store.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -149,47 +236,56 @@ func (s *Store) GetSession(_ context.Context, sessionID string) (store.Session, 
 	if !ok {
 		return store.Session{}, store.ErrNotFound
 	}
-	return *sess, nil
+	return cloneSession(*sess), nil
 }
 
-func (s *Store) ListSessions(_ context.Context, userID string, limit int) ([]store.SessionSummary, error) {
+func (s *Store) SetSessionLook(_ context.Context, sessionID string, look *protocol.Look) (store.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if limit <= 0 || limit > store.MaxSessionList {
-		limit = store.MaxSessionList
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return store.Session{}, store.ErrNotFound
 	}
+	sess.Look = cloneLook(look)
+	return cloneSession(*sess), nil
+}
 
-	counts := map[string]int{}
-	for _, row := range s.images {
-		if row.rec.Deleted {
+func (s *Store) RenameSession(_ context.Context, sessionID, name, clientName string) (store.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return store.Session{}, store.ErrNotFound
+	}
+	sess.Name, sess.ClientName = name, clientName
+	return cloneSession(*sess), nil
+}
+
+func (s *Store) DeleteSession(_ context.Context, sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	for id, row := range s.images {
+		if row.sessionID != sessionID {
 			continue
 		}
-		counts[row.sessionID]++
-	}
-
-	out := make([]store.SessionSummary, 0, len(s.sessions))
-	for _, sess := range s.sessions {
-		if sess.UserID != userID {
-			continue
+		for _, a := range row.rec.Assets {
+			if a.Provider == string(storage.ProviderManaged) {
+				s.deferDelete(storage.ProviderManaged, sess.UserID, a.StorageKey, s.now().Add(store.ObjectGCDelay))
+			}
 		}
-		out = append(out, store.SessionSummary{Session: *sess, ImageCount: counts[sess.ID]})
+		delete(s.byClient, clientKey(sessionID, row.rec.ClientID))
+		delete(s.edits, id)
+		delete(s.images, id)
 	}
-
-	// Mới nhất trước, và phá hoà bằng id để thứ tự là TOÀN PHẦN: hai buổi chụp
-	// tạo cùng một thời điểm mà đảo chỗ nhau giữa hai lần gọi sẽ khiến danh sách
-	// nhấp nháy, và bản pg với bản này sẽ không khớp nhau trong test tuân thủ.
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].StartedAt.Equal(out[j].StartedAt) {
-			return out[i].StartedAt.After(out[j].StartedAt)
-		}
-		return out[i].ID > out[j].ID
-	})
-
-	if len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	delete(s.sessions, sessionID)
+	return nil
 }
 
 func (s *Store) RegisterCamera(_ context.Context, userID string, in protocol.RegisterCameraRequest) (store.Camera, error) {
@@ -232,103 +328,6 @@ func (s *Store) GetCamera(_ context.Context, cameraID string) (store.Camera, err
 	return *cam, nil
 }
 
-func (s *Store) CreatePreset(_ context.Context, userID string, p protocol.Preset) (protocol.Preset, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	// Id và version do MÁY CHỦ cấp, không nhận từ client: client tự đặt id nghĩa
-	// là nó ghi đè được preset của người khác, và tự đặt version nghĩa là bản
-	// đọc sau này không tin được con số đó.
-	rec := clonePreset(p)
-	rec.ID = s.newID()
-	rec.Version = protocol.PresetVersion
-
-	s.presets[rec.ID] = &presetRow{rec: rec, userID: userID, updatedAt: s.now()}
-	return clonePreset(rec), nil
-}
-
-func (s *Store) ListPresets(_ context.Context, userID string) ([]protocol.Preset, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	rows := []*presetRow{}
-	for _, row := range s.presets {
-		if row.userID != userID || row.deleted {
-			continue
-		}
-		rows = append(rows, row)
-	}
-	// Mới nhất trước, phá hoà bằng id để thứ tự là toàn phần — cùng lý do với
-	// ListSessions: hai bản triển khai phải xếp giống nhau.
-	sort.Slice(rows, func(i, j int) bool {
-		if !rows[i].updatedAt.Equal(rows[j].updatedAt) {
-			return rows[i].updatedAt.After(rows[j].updatedAt)
-		}
-		return rows[i].rec.ID > rows[j].rec.ID
-	})
-
-	out := make([]protocol.Preset, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, clonePreset(row.rec))
-	}
-	return out, nil
-}
-
-func (s *Store) GetPreset(_ context.Context, presetID string) (protocol.Preset, string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	row, ok := s.presets[presetID]
-	if !ok || row.deleted {
-		return protocol.Preset{}, "", store.ErrNotFound
-	}
-	return clonePreset(row.rec), row.userID, nil
-}
-
-func (s *Store) SoftDeletePreset(_ context.Context, presetID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	row, ok := s.presets[presetID]
-	if !ok || row.deleted {
-		return store.ErrNotFound
-	}
-	row.deleted = true
-	return nil
-}
-
-// clonePreset sao chép SÂU trước khi trả ra ngoài.
-//
-// Trả thẳng map bên trong nghĩa là người gọi sửa được dữ liệu của store mà
-// không đi qua phương thức nào — cùng lý do với cloneImage ở trên.
-func clonePreset(p protocol.Preset) protocol.Preset {
-	out := p
-	if p.Basic != nil {
-		out.Basic = make(map[string]float64, len(p.Basic))
-		for k, v := range p.Basic {
-			out.Basic[k] = v
-		}
-	}
-	if p.LUT != nil {
-		lut := *p.LUT
-		out.LUT = &lut
-	}
-	if p.ToneCurve != nil {
-		out.ToneCurve = append([][2]float64(nil), p.ToneCurve...)
-	}
-	if p.HSL != nil {
-		out.HSL = make(map[string]map[string]float64, len(p.HSL))
-		for k, m := range p.HSL {
-			inner := make(map[string]float64, len(m))
-			for ik, iv := range m {
-				inner[ik] = iv
-			}
-			out.HSL[k] = inner
-		}
-	}
-	return out
-}
-
 func (s *Store) BatchUpsertImages(_ context.Context, sessionID string, in []protocol.ImageInput) (store.BatchResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -368,7 +367,7 @@ func (s *Store) BatchUpsertImages(_ context.Context, sessionID string, in []prot
 		}
 
 		id := s.newID()
-		rec := protocol.ImageRecord{ID: id, ClientID: item.ClientID}
+		rec := protocol.ImageRecord{ID: id, ClientID: item.ClientID, Look: cloneLook(sess.Look)}
 		applyInput(&rec, item)
 		rec.Revision = s.nextRevision(sess)
 		rec.UpdatedAt = now
@@ -406,7 +405,24 @@ func applyInput(rec *protocol.ImageRecord, in protocol.ImageInput) {
 	rec.ByteSize = in.ByteSize
 	rec.CapturedAt = in.CapturedAt
 	rec.IsRaw = in.IsRaw
-	rec.CameraID = in.CameraID
+	if in.CameraID != "" { // xem sameImage trong bản pg
+		rec.CameraID = in.CameraID
+	}
+	rec.EXIF = nil
+	if len(in.EXIF) > 0 {
+		// Qua JSON để số có cùng kiểu với bản đọc lại từ jsonb.
+		rec.EXIF, _ = canonicalJSON(in.EXIF).(map[string]any)
+	}
+}
+
+func canonicalJSON(m map[string]any) any {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	var out any
+	_ = json.Unmarshal(b, &out)
+	return out
 }
 
 func sameImage(rec protocol.ImageRecord, in protocol.ImageInput) bool {
@@ -415,7 +431,9 @@ func sameImage(rec protocol.ImageRecord, in protocol.ImageInput) bool {
 		rec.ByteSize == in.ByteSize &&
 		rec.CapturedAt.Equal(in.CapturedAt) &&
 		rec.IsRaw == in.IsRaw &&
-		rec.CameraID == in.CameraID
+		(in.CameraID == "" || rec.CameraID == in.CameraID) &&
+		(len(rec.EXIF) == 0 && len(in.EXIF) == 0 ||
+			reflect.DeepEqual(any(rec.EXIF), canonicalJSON(in.EXIF)))
 }
 
 func (s *Store) Changes(_ context.Context, sessionID string, since int64, limit int) (protocol.ChangesResponse, error) {
@@ -458,7 +476,7 @@ func (s *Store) Changes(_ context.Context, sessionID string, since int64, limit 
 
 	sort.Slice(all, func(i, j int) bool { return all[i].rev < all[j].rev })
 
-	resp := protocol.ChangesResponse{Revision: since}
+	resp := protocol.ChangesResponse{Revision: since, SessionLook: cloneLook(sess.Look)}
 	if len(all) > limit {
 		all = all[:limit]
 		resp.HasMore = true
@@ -519,28 +537,126 @@ func (s *Store) PutEdit(_ context.Context, imageID string, in protocol.PutEditRe
 	return cloneEdit(rec), nil
 }
 
-func (s *Store) ConfirmAsset(_ context.Context, imageID string, in protocol.ConfirmAssetRequest) error {
+func (s *Store) ConfirmAsset(_ context.Context, imageID string, in store.AssetCommit) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	row, ok := s.images[imageID]
-	if !ok {
+	if !ok || row.rec.Deleted {
 		return store.ErrNotFound
 	}
+	userID := s.sessions[row.sessionID].UserID
+	old, hadOld := row.rec.Assets[in.Tier]
+	managed := in.Provider == storage.ProviderManaged
+
+	delta := -managedSize(old)
+	if managed {
+		delta += in.ByteSize
+	}
+	touch := func() {
+		// Asset đổi là thay đổi client khác cần biết, nên phải cấp revision mới.
+		row.rec.Revision = s.nextRevision(s.sessions[row.sessionID])
+		row.rec.UpdatedAt = s.now()
+	}
+
+	if in.QuotaBytes >= 0 && delta > 0 && delta > in.QuotaBytes-s.used(userID) {
+		s.deferDelete(in.Provider, userID, in.StorageKey, s.now().Add(store.ObjectGCDelay))
+		if hadOld && old.Provider == string(in.Provider) && old.StorageKey == in.StorageKey {
+			delete(row.rec.Assets, in.Tier)
+			touch()
+		}
+		return storage.ErrQuotaExceeded
+	}
+
 	if row.rec.Assets == nil {
 		row.rec.Assets = map[protocol.AssetTier]protocol.AssetRecord{}
 	}
 	row.rec.Assets[in.Tier] = protocol.AssetRecord{
+		Provider:   string(in.Provider),
 		StorageKey: in.StorageKey,
 		ByteSize:   in.ByteSize,
 		Width:      in.Width,
 		Height:     in.Height,
 	}
-	// Asset mới là thay đổi client khác cần biết (ảnh đã có bản gốc trên server),
-	// nên phải cấp revision mới.
-	row.rec.Revision = s.nextRevision(s.sessions[row.sessionID])
-	row.rec.UpdatedAt = s.now()
+	delete(s.gc, gcKey{in.Provider, in.StorageKey})
+	if old.Provider == string(storage.ProviderManaged) && old.StorageKey != in.StorageKey {
+		s.deferDelete(storage.ProviderManaged, userID, old.StorageKey, s.now().Add(store.ObjectGCDelay))
+	}
+	touch()
 	return nil
+}
+
+func managedSize(a protocol.AssetRecord) int64 {
+	if a.Provider == string(storage.ProviderManaged) {
+		return a.ByteSize
+	}
+	return 0
+}
+
+func (s *Store) Used(_ context.Context, userID string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.used(userID), nil
+}
+
+// used tính lại từ đầu mỗi lần. Chậm, nhưng không thể lệch — nên nó cũng là chuẩn
+// để bộ test tuân thủ đối chiếu con số đếm dồn của bản pg.
+func (s *Store) used(userID string) int64 {
+	var total int64
+	for _, row := range s.images {
+		if s.sessions[row.sessionID].UserID != userID {
+			continue
+		}
+		for _, a := range row.rec.Assets {
+			total += managedSize(a)
+		}
+	}
+	return total
+}
+
+func (s *Store) DeferObjectDelete(_ context.Context, p storage.ProviderID, userID, key string, notBefore time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deferDelete(p, userID, key, notBefore)
+	return nil
+}
+
+func (s *Store) deferDelete(p storage.ProviderID, userID, key string, notBefore time.Time) {
+	s.gc[gcKey{p, key}] = gcEntry{userID: userID, notBefore: notBefore}
+}
+
+// PurgeObjects giữ khoá suốt lúc gọi del, nên del KHÔNG được gọi ngược vào store.
+func (s *Store) PurgeObjects(ctx context.Context, limit int, del store.DeleteObjectFunc) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	live := map[gcKey]bool{}
+	for _, row := range s.images {
+		for _, a := range row.rec.Assets {
+			live[gcKey{storage.ProviderID(a.Provider), a.StorageKey}] = true
+		}
+	}
+
+	now := s.now()
+	var purged int
+	var errs []error
+	for k, e := range s.gc {
+		if purged+len(errs) >= limit {
+			break
+		}
+		if e.notBefore.After(now) {
+			continue
+		}
+		if !live[k] {
+			if err := del(ctx, k.provider, e.userID, k.key); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			purged++
+		}
+		delete(s.gc, k)
+	}
+	return purged, errors.Join(errs...)
 }
 
 func (s *Store) GetImage(_ context.Context, imageID string) (protocol.ImageRecord, error) {
@@ -552,6 +668,19 @@ func (s *Store) GetImage(_ context.Context, imageID string) (protocol.ImageRecor
 		return protocol.ImageRecord{}, store.ErrNotFound
 	}
 	return cloneImage(row.rec), nil
+}
+
+func (s *Store) GetEdit(_ context.Context, imageID string) (protocol.EditRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.images[imageID]; !ok {
+		return protocol.EditRecord{}, store.ErrNotFound
+	}
+	if e, ok := s.edits[imageID]; ok {
+		return cloneEdit(*e), nil
+	}
+	return protocol.EditRecord{ImageID: imageID}, nil
 }
 
 func (s *Store) SessionOfImage(_ context.Context, imageID string) (string, error) {
@@ -579,6 +708,13 @@ func (s *Store) SoftDeleteImage(_ context.Context, imageID string) error {
 	}
 	if row.rec.Deleted {
 		return nil
+	}
+	userID := s.sessions[row.sessionID].UserID
+	for tier, a := range row.rec.Assets {
+		if a.Provider == string(storage.ProviderManaged) {
+			s.deferDelete(storage.ProviderManaged, userID, a.StorageKey, s.now().Add(store.ObjectGCDelay))
+			delete(row.rec.Assets, tier)
+		}
 	}
 	row.rec.Deleted = true
 	row.rec.Revision = s.nextRevision(s.sessions[row.sessionID])

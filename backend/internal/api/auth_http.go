@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/hauph/camera/backend/internal/auth"
@@ -89,12 +91,22 @@ func toPayload(u auth.User) userPayload {
 	return userPayload{ID: u.ID, Email: u.Email, EmailVerified: u.EmailVerified, Name: u.Name}
 }
 
+// maxAuthBodyBytes: các endpoint này nhận request của người CHƯA đăng nhập, nên trần 8MB
+// của phần còn lại là quá rộng. ID token của Apple và Google chỉ khoảng 1-2KB.
+const maxAuthBodyBytes = 16 << 10
+
+func decodeAuth(w http.ResponseWriter, r *http.Request, dst any) bool {
+	// Phản hồi chứa token phiên; không để proxy hay URLCache của iOS giữ lại.
+	w.Header().Set("Cache-Control", "no-store")
+	return decodeMax(w, r, dst, maxAuthBodyBytes)
+}
+
 func (s *Server) signUp(w http.ResponseWriter, r *http.Request) {
 	var req signUpRequest
-	if !decode(w, r, &req) {
+	if !decodeAuth(w, r, &req) {
 		return
 	}
-	token, user, err := s.auth.SignUpWithPassword(r.Context(), req.Email, req.Password, req.Name)
+	token, user, err := s.auth.SignUpWithPassword(r.Context(), req.Email, req.Password, req.Name, s.clientIP(r))
 	if err != nil {
 		s.failAuth(w, err)
 		return
@@ -104,10 +116,10 @@ func (s *Server) signUp(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	var req signInRequest
-	if !decode(w, r, &req) {
+	if !decodeAuth(w, r, &req) {
 		return
 	}
-	token, user, err := s.auth.SignInWithPassword(r.Context(), req.Email, req.Password)
+	token, user, err := s.auth.SignInWithPassword(r.Context(), req.Email, req.Password, s.clientIP(r))
 	if err != nil {
 		s.failAuth(w, err)
 		return
@@ -117,24 +129,12 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) signInOIDC(w http.ResponseWriter, r *http.Request) {
 	var req oidcRequest
-	if !decode(w, r, &req) {
+	if !decodeAuth(w, r, &req) {
 		return
 	}
 
-	var p auth.Provider
-	switch req.Provider {
-	case string(auth.ProviderApple):
-		p = auth.ProviderApple
-	case string(auth.ProviderGoogle):
-		p = auth.ProviderGoogle
-	default:
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "provider phải là apple hoặc google")
-		return
-	}
-	if req.IDToken == "" || req.Nonce == "" {
-		// Nonce bắt buộc: không có nó, một ID token hợp lệ bị chặn được có thể
-		// phát lại để đăng nhập dưới danh nghĩa nạn nhân.
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "cần idToken và nonce")
+	p, ok := oidcProvider(w, req.Provider, req.IDToken, req.Nonce)
+	if !ok {
 		return
 	}
 
@@ -144,6 +144,59 @@ func (s *Server) signInOIDC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, authResponse{Token: token, User: toPayload(user)})
+}
+
+// oidcProvider kiểm tra phần chung của đăng nhập và liên kết bằng ID token.
+func oidcProvider(w http.ResponseWriter, name, idToken, nonce string) (auth.Provider, bool) {
+	p := auth.Provider(name)
+	if p != auth.ProviderApple && p != auth.ProviderGoogle {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "provider phải là apple hoặc google")
+		return "", false
+	}
+	if idToken == "" || nonce == "" {
+		// Nonce bắt buộc: không có nó, một ID token hợp lệ bị chặn được có thể
+		// phát lại để đăng nhập dưới danh nghĩa nạn nhân.
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "cần idToken và nonce")
+		return "", false
+	}
+	return p, true
+}
+
+// authProviders cho màn hình đăng nhập biết nên hiện nút nào. Công khai vì được gọi
+// trước khi có phiên.
+func (s *Server) authProviders(w http.ResponseWriter, _ *http.Request) {
+	respond(w, http.StatusOK, map[string]bool{
+		"password": true,
+		"apple":    s.auth.Configured(auth.ProviderApple),
+		"google":   s.auth.Configured(auth.ProviderGoogle),
+	})
+}
+
+type linkRequest struct {
+	Provider string `json:"provider"`
+	IDToken  string `json:"idToken"`
+	Nonce    string `json:"nonce"`
+}
+
+func (s *Server) linkOIDC(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFrom(r.Context())
+	if !ok {
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
+		return
+	}
+	var req linkRequest
+	if !decodeAuth(w, r, &req) {
+		return
+	}
+	p, ok := oidcProvider(w, req.Provider, req.IDToken, req.Nonce)
+	if !ok {
+		return
+	}
+	if err := s.auth.LinkOIDC(r.Context(), user.ID, p, req.IDToken, req.Nonce); err != nil {
+		s.failAuth(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
@@ -184,13 +237,30 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 // phân biệt "email chưa đăng ký" với "sai mật khẩu" biến form đăng nhập thành
 // công cụ dò xem ai đã dùng dịch vụ.
 func (s *Server) failAuth(w http.ResponseWriter, err error) {
+	var limited auth.RateLimitError
 	switch {
+	case errors.As(err, &limited):
+		// Làm tròn LÊN: đợi đúng số giây này rồi thử lại thì phải được.
+		secs := int(math.Ceil(limited.RetryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, secs)))
+		fail(w, http.StatusTooManyRequests, protocol.ErrCodeRateLimited,
+			"thử quá nhiều lần, hãy đợi ít phút rồi thử lại")
+	case errors.Is(err, auth.ErrBusy):
+		w.Header().Set("Retry-After", "5")
+		fail(w, http.StatusServiceUnavailable, protocol.ErrCodeBusy, "máy chủ đang bận, hãy thử lại sau vài giây")
 	case errors.Is(err, auth.ErrWrongCredentials):
 		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "email hoặc mật khẩu không đúng")
 	case errors.Is(err, auth.ErrEmailTaken):
 		fail(w, http.StatusConflict, protocol.ErrCodeConflict, "email đã được dùng")
-	case errors.Is(err, auth.ErrWeakPassword):
+	case errors.Is(err, auth.ErrWeakPassword),
+		errors.Is(err, auth.ErrPasswordTooLong),
+		errors.Is(err, auth.ErrInvalidEmail):
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
+	case errors.Is(err, auth.ErrProviderNotConfigured):
+		s.notConfigured(w, "phương thức đăng nhập này")
+	case errors.Is(err, auth.ErrIdentityTaken):
+		fail(w, http.StatusConflict, protocol.ErrCodeConflict,
+			"tài khoản Apple/Google này đã liên kết với một người dùng khác")
 	case errors.Is(err, auth.ErrLinkRequiresSignIn):
 		// 409 kèm mã riêng để client hiển thị được hướng dẫn đúng: "email này đã
 		// có tài khoản, hãy đăng nhập bằng cách cũ rồi liên kết".

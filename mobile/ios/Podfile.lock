@@ -2374,6 +2374,8 @@ PODS:
     - React-perflogger (= 0.81.4)
     - React-utils (= 0.81.4)
     - SocketRocket
+  - SecureStore (0.1.0):
+    - React-Core
   - SocketRocket (0.7.1)
   - Yoga (0.0.0)
 
@@ -2453,6 +2455,7 @@ DEPENDENCIES:
   - ReactAppDependencyProvider (from `build/generated/ios`)
   - ReactCodegen (from `build/generated/ios`)
   - ReactCommon/turbomodule/core (from `../node_modules/react-native/ReactCommon`)
+  - SecureStore (from `./SecureStore`)
   - SocketRocket (~> 0.7.1)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
 
@@ -2610,6 +2613,8 @@ EXTERNAL SOURCES:
     :path: build/generated/ios
   ReactCommon:
     :path: "../node_modules/react-native/ReactCommon"
+  SecureStore:
+    :path: "./SecureStore"
   Yoga:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
@@ -2622,7 +2627,7 @@ SPEC CHECKSUMS:
   fmt: a40bb5bd0294ea969aaaba240a927bd33d878cdd
   glog: 5683914934d5b6e4240e497e0f4a3b42d1854183
   hermes-engine: 12f3992e5b78287f90671ff2d577e04bdd7bc61c
-  ImageExport: 63566ba0eb2eb27a08360b1fdced5e3733cc66cb
+  ImageExport: df081608c4747ab717680503b7ffdc018d4e7b63
   RCT-Folly: 59ec0ac1f2f39672a0c6e6cecdd39383b764646f
   RCTDeprecation: c0ed3249a97243002615517dff789bf4666cf585
   RCTRequired: 58719f5124f9267b5f9649c08bf23d9aea845b23
@@ -2688,9 +2693,10 @@ SPEC CHECKSUMS:
   ReactAppDependencyProvider: b20fba6c3d091a393925890009999472c8f94d95
   ReactCodegen: 58dc2eb138a27145826ad7d5568610159dfcadee
   ReactCommon: 00df7b9f859c9d02181844255bb89a8bca544374
+  SecureStore: 2359285a7083bfafbf772cef4a6e9c38158e0d09
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748
   Yoga: 922d794dce2af9c437f864bf4093abfa7a131adb
 
-PODFILE CHECKSUM: ddf564e6b206a14dca85681e1d41d074ab2536e6
+PODFILE CHECKSUM: a7bc08e986dc6a90cdeb9187259c260ed5157cb1
 
 COCOAPODS: 1.15.2

@@ -94,13 +94,20 @@ func (r *AuthRepo) CreateUser(ctx context.Context, email, name string, emailVeri
 }
 
 func (r *AuthRepo) LinkIdentity(ctx context.Context, rec auth.IdentityRecord) error {
-	_, err := r.pool.Exec(ctx, `
+	// Mệnh đề WHERE khiến danh tính của người khác không bị đụng tới, và 0 dòng bị ảnh
+	// hưởng là tín hiệu duy nhất cho biết điều đó. Kiểm tra trước rồi mới ghi thì hai
+	// tài khoản cùng liên kết một lúc sẽ lọt qua.
+	tag, err := r.pool.Exec(ctx, `
 		INSERT INTO identities (provider, subject, user_id, email)
 		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (provider, subject) DO UPDATE SET email = EXCLUDED.email`,
+		ON CONFLICT (provider, subject) DO UPDATE SET email = EXCLUDED.email
+		WHERE identities.user_id = EXCLUDED.user_id`,
 		string(rec.Provider), rec.Subject, rec.UserID, nullIfEmpty(rec.Email))
 	if err != nil {
 		return fmt.Errorf("liên kết danh tính: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return auth.ErrIdentityTaken
 	}
 	return nil
 }
@@ -209,6 +216,36 @@ func (r *AuthRepo) DeleteSessionsOfUser(ctx context.Context, userID string) erro
 // người dùng không bao giờ quay lại thì không ai gặp, và bảng sẽ phình mãi.
 func (r *AuthRepo) PurgeExpiredSessions(ctx context.Context) (int64, error) {
 	tag, err := r.pool.Exec(ctx, `DELETE FROM sessions_auth WHERE expires_at < now()`)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (r *AuthRepo) RememberClient(ctx context.Context, key []byte, at time.Time) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO auth_known_clients (key, last_seen) VALUES ($1, $2)
+		ON CONFLICT (key) DO UPDATE SET last_seen = EXCLUDED.last_seen`, key, at)
+	if err != nil {
+		return fmt.Errorf("ghi địa chỉ quen: %w", err)
+	}
+	return nil
+}
+
+func (r *AuthRepo) ClientKnown(ctx context.Context, key []byte, since time.Time) (bool, error) {
+	var ok bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM auth_known_clients WHERE key = $1 AND last_seen > $2)`,
+		key, since).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("tra địa chỉ quen: %w", err)
+	}
+	return ok, nil
+}
+
+// PurgeKnownClients dọn dấu vết cũ hơn before.
+func (r *AuthRepo) PurgeKnownClients(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM auth_known_clients WHERE last_seen < $1`, before)
 	if err != nil {
 		return 0, err
 	}

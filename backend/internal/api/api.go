@@ -2,16 +2,25 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hauph/camera/backend/internal/auth"
+	"github.com/hauph/camera/backend/internal/culling"
+	"github.com/hauph/camera/backend/internal/events"
+	"github.com/hauph/camera/backend/internal/export"
+	"github.com/hauph/camera/backend/internal/gallery"
+	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
@@ -27,10 +36,41 @@ type Server struct {
 	auth    *auth.Service
 	storage StorageDeps
 	log     *slog.Logger
+	presets preset.Repo
+	// clientIP lấy địa chỉ người gọi để giới hạn lượt đăng nhập.
+	clientIP func(*http.Request) string
+
+	// Tính năng tuỳ cấu hình; nil thì route trả 501. Xem features.go.
+	export  *export.Handler
+	culling *culling.Handler
+	gallery *gallery.Handler
+
+	events       *events.Hub
+	eventTimings eventTimings
 }
 
 func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Server {
-	return &Server{store: s, auth: a, storage: sd, log: log}
+	// Chưa cấu hình nơi lưu trữ nào thì `device` vẫn phải chọn được: nó không cần hạ
+	// tầng gì, và là mặc định của cả sản phẩm.
+	if sd.Registry == nil {
+		sd.Registry = storage.NewRegistry()
+	}
+	if sd.Selection == nil {
+		sd.Selection = storage.NewMemSelection()
+	}
+	return &Server{store: s, auth: a, storage: sd, log: log, clientIP: remoteIP}
+}
+
+// SetClientIP thay cách đọc địa chỉ người gọi. Đứng sau reverse proxy thì PHẢI gọi, nếu
+// không mọi người dùng chung một địa chỉ và khoá lẫn nhau.
+func (s *Server) SetClientIP(f func(*http.Request) string) { s.clientIP = f }
+
+func remoteIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 func (s *Server) Routes() http.Handler {
@@ -47,27 +87,39 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/oidc", s.signInOIDC)
 	mux.HandleFunc("POST /v1/auth/signout", s.signOut)
 
+	mux.HandleFunc("GET /v1/auth/providers", s.authProviders)
+	mux.HandleFunc("POST /v1/auth/link", s.requireAuth(s.linkOIDC))
 	mux.HandleFunc("POST /v1/auth/signout-everywhere", s.requireAuth(s.signOutEverywhere))
 	mux.HandleFunc("GET /v1/me", s.requireAuth(s.me))
 
 	// Mọi route dữ liệu đều phải xác thực. Thiếu requireAuth ở một dòng là lộ dữ
 	// liệu người dùng — TestEveryProtectedRouteRequiresAuth kiểm tra từng route.
-	mux.HandleFunc("POST /v1/sessions", s.requireAuth(s.createSession))
 	mux.HandleFunc("GET /v1/sessions", s.requireAuth(s.listSessions))
-	mux.HandleFunc("POST /v1/cameras", s.requireAuth(s.registerCamera))
-	mux.HandleFunc("POST /v1/presets", s.requireAuth(s.createPreset))
-	mux.HandleFunc("GET /v1/presets", s.requireAuth(s.listPresets))
-	mux.HandleFunc("DELETE /v1/presets/{presetID}", s.requireAuth(s.deletePreset))
+	mux.HandleFunc("POST /v1/sessions", s.requireAuth(s.createSession))
+	mux.HandleFunc("PATCH /v1/sessions/{sessionID}", s.requireAuth(s.renameSession))
+	mux.HandleFunc("PUT /v1/sessions/{sessionID}/look", s.requireAuth(s.putSessionLook))
+	mux.HandleFunc("DELETE /v1/sessions/{sessionID}/look", s.requireAuth(s.clearSessionLook))
+	mux.HandleFunc("DELETE /v1/sessions/{sessionID}", s.requireAuth(s.deleteSession))
 	mux.HandleFunc("POST /v1/sessions/{sessionID}/images/batch", s.requireAuth(s.batchImages))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))
+	mux.HandleFunc("GET /v1/sessions/{sessionID}/events", s.requireAuth(s.sessionEvents))
+	mux.HandleFunc("GET /v1/sessions/{sessionID}/xmp", s.requireAuth(s.sessionXMP))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
-	mux.HandleFunc("POST /v1/images/{imageID}/assets/upload-target", s.requireAuth(s.uploadTarget))
+	mux.HandleFunc("POST /v1/images/{imageID}/assets/upload-url", s.requireAuth(s.assetUploadURL))
+	mux.HandleFunc("POST /v1/cameras", s.requireAuth(s.registerCamera))
 	mux.HandleFunc("POST /v1/images/{imageID}/assets/confirm", s.requireAuth(s.confirmAsset))
+	mux.HandleFunc("GET /v1/images/{imageID}/assets/{tier}/download-url", s.requireAuth(s.assetDownloadURL))
 	mux.HandleFunc("DELETE /v1/images/{imageID}", s.requireAuth(s.deleteImage))
 
 	s.storageRoutes(mux)
+	s.presetRoutes(mux)
+	s.featureRoutes(mux)
 
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Phản hồi chứa chữ do người dùng nhập; đừng để trình duyệt đoán nó là HTML.
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type createSessionRequest struct {
@@ -113,9 +165,11 @@ func (s *Server) registerCamera(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if req.Manufacturer == "" || req.Model == "" {
+	// SDK máy ảnh hay độn NUL vào chuỗi, và Postgres không lưu được NUL.
+	req = req.StripNUL()
+	if req.Manufacturer == "" || req.Model == "" || len(req.Manufacturer)+len(req.Model) > 200 {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput,
-			"manufacturer và model không được rỗng")
+			"manufacturer và model không được rỗng hoặc quá dài")
 		return
 	}
 	// Ràng buộc CHECK dưới cơ sở dữ liệu cũng chặn, nhưng lỗi từ đó là 500 khó
@@ -140,80 +194,49 @@ func (s *Server) registerCamera(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, cam)
 }
 
-// createPreset lưu look người dùng vừa kéo thành một preset dùng lại được.
-func (s *Server) createPreset(w http.ResponseWriter, r *http.Request) {
-	var req protocol.Preset
+const maxSearchBytes = 200
+
+type renameSessionRequest struct {
+	Name       string `json:"name"`
+	ClientName string `json:"clientName"`
+}
+
+func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
+	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+		return
+	}
+	var req renameSessionRequest
 	if !decode(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" {
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "name không được rỗng")
+	req.Name, req.ClientName = strings.TrimSpace(req.Name), strings.TrimSpace(req.ClientName)
+	if req.Name == "" || strings.Contains(req.Name+req.ClientName, "\x00") {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "tên buổi chụp không hợp lệ")
 		return
 	}
-	if len(req.Name) > 80 {
-		// Giới hạn để một cái tên dài vô lý không phá vỡ mọi danh sách hiển thị.
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "name quá dài")
-		return
-	}
-	req.Name = strings.TrimSpace(req.Name)
-
-	user, ok := userFrom(r.Context())
-	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
-		return
-	}
-
-	p, err := s.store.CreatePreset(r.Context(), user.ID, req)
+	sess, err := s.store.RenameSession(r.Context(), r.PathValue("sessionID"), req.Name, req.ClientName)
 	if err != nil {
-		s.failStore(w, err, "CreatePreset")
+		s.failStore(w, err, "RenameSession")
 		return
 	}
-	respond(w, http.StatusCreated, p)
+	respond(w, http.StatusOK, sess)
 }
 
-func (s *Server) listPresets(w http.ResponseWriter, r *http.Request) {
-	user, ok := userFrom(r.Context())
-	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
 		return
 	}
-
-	list, err := s.store.ListPresets(r.Context(), user.ID)
-	if err != nil {
-		s.failStore(w, err, "ListPresets")
-		return
-	}
-	if list == nil {
-		list = []protocol.Preset{}
-	}
-	respond(w, http.StatusOK, map[string]any{"presets": list})
-}
-
-func (s *Server) deletePreset(w http.ResponseWriter, r *http.Request) {
-	user, ok := userFrom(r.Context())
-	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
-		return
-	}
-
-	presetID := r.PathValue("presetID")
-	_, ownerID, err := s.store.GetPreset(r.Context(), presetID)
-	if err != nil {
-		s.failStore(w, err, "GetPreset")
-		return
-	}
-	// Preset của người khác trả 404 chứ không phải 403: 403 xác nhận rằng id đó
-	// có thật, và đó là một kênh dò dữ liệu của người lạ.
-	if ownerID != user.ID {
-		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
-		return
-	}
-
-	if err := s.store.SoftDeletePreset(r.Context(), presetID); err != nil {
-		s.failStore(w, err, "SoftDeletePreset")
+	if err := s.store.DeleteSession(r.Context(), r.PathValue("sessionID")); err != nil {
+		s.failStore(w, err, "DeleteSession")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type listSessionsResponse struct {
+	Sessions []store.SessionSummary `json:"sessions"`
+	// NextBefore rỗng nghĩa là đã hết.
+	NextBefore string `json:"nextBefore"`
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
@@ -222,24 +245,62 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return
 	}
-
 	limit, err := parseInt64(r.URL.Query().Get("limit"), 0)
-	if err != nil {
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "limit phải là số nguyên")
+	if err != nil || limit < 0 {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "limit phải là số nguyên không âm")
 		return
 	}
-
-	list, err := s.store.ListSessions(r.Context(), user.ID, int(limit))
+	before, err := decodeCursor(r.URL.Query().Get("before"))
 	if err != nil {
 		s.failStore(w, err, "ListSessions")
 		return
 	}
-	// Mảng rỗng phải serialize thành [] chứ không phải null — client TypeScript
-	// vấp phải null.
-	if list == nil {
-		list = []store.SessionSummary{}
+
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(query) > maxSearchBytes || !utf8.ValidString(query) || strings.Contains(query, "\x00") {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "từ khoá tìm kiếm không hợp lệ")
+		return
 	}
-	respond(w, http.StatusOK, map[string]any{"sessions": list})
+
+	n := store.ClampSessionLimit(int(min(limit, store.MaxSessionLimit)))
+	list, err := s.store.ListSessions(r.Context(), user.ID, query, n, before)
+	if err != nil {
+		s.failStore(w, err, "ListSessions")
+		return
+	}
+	resp := listSessionsResponse{Sessions: list}
+	// Trang đầy thì CÓ THỂ còn nữa. Trường hợp vừa khít tốn thêm một lượt gọi trả về
+	// rỗng, rẻ hơn bỏ sót.
+	if len(list) == n {
+		resp.NextBefore = encodeCursor(list[len(list)-1].Session)
+	}
+	respond(w, http.StatusOK, resp)
+}
+
+// Con trỏ là chuỗi mờ với client: gộp cả giờ lẫn id, và để đổi được cách phân trang
+// sau này mà không vỡ app đã cài.
+func encodeCursor(sess store.Session) string {
+	return base64.RawURLEncoding.EncodeToString(
+		[]byte(sess.StartedAt.UTC().Format(time.RFC3339Nano) + "|" + sess.ID))
+}
+
+func decodeCursor(raw string) (*store.SessionCursor, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, store.ErrInvalidCursor
+	}
+	at, id, ok := strings.Cut(string(b), "|")
+	if !ok || id == "" || strings.Contains(id, "\x00") {
+		return nil, store.ErrInvalidCursor
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return nil, store.ErrInvalidCursor
+	}
+	return &store.SessionCursor{StartedAt: t, ID: id}, nil
 }
 
 func (s *Server) batchImages(w http.ResponseWriter, r *http.Request) {
@@ -263,6 +324,16 @@ func (s *Server) batchImages(w http.ResponseWriter, r *http.Request) {
 			IDs: map[string]string{}, Revision: sess.Revision,
 		})
 		return
+	}
+
+	for i, img := range req.Images {
+		if strings.Contains(img.ClientID, "\x00") {
+			// Không gỡ hộ như các trường khác: clientId là khoá, sửa nó là tạo ra một
+			// ảnh mà client không nhận ra.
+			fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "clientId chứa ký tự NUL")
+			return
+		}
+		req.Images[i] = img.StripNUL()
 	}
 
 	res, err := s.store.BatchUpsertImages(r.Context(), r.PathValue("sessionID"), req.Images)
@@ -325,6 +396,9 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "rating phải trong khoảng 0..5")
 		return
 	}
+	if !s.checkPresetID(w, r, req.PresetID) {
+		return
+	}
 
 	rec, err := s.store.PutEdit(r.Context(), r.PathValue("imageID"), req)
 	if err != nil {
@@ -332,31 +406,6 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, rec)
-}
-
-func (s *Server) confirmAsset(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsImage(w, r, r.PathValue("imageID")) {
-		return
-	}
-
-	var req protocol.ConfirmAssetRequest
-	if !decode(w, r, &req) {
-		return
-	}
-	if !validTier(req.Tier) {
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "tier không hợp lệ")
-		return
-	}
-	if req.StorageKey == "" {
-		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "storageKey không được rỗng")
-		return
-	}
-
-	if err := s.store.ConfirmAsset(r.Context(), r.PathValue("imageID"), req); err != nil {
-		s.failStore(w, err, "ConfirmAsset")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
@@ -417,7 +466,11 @@ func parseInt64(s string, def int64) (int64, error) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	return decodeMax(w, r, dst, maxBodyBytes)
+}
+
+func decodeMax(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	// Từ chối trường lạ thay vì bỏ qua âm thầm: client gửi `clientID` thay vì
 	// `clientId` mà không báo lỗi sẽ tạo ra ảnh trùng lặp hàng loạt, và triệu
@@ -452,7 +505,7 @@ func (s *Server) failStore(w http.ResponseWriter, err error, op string) {
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 	case errors.Is(err, store.ErrConflict):
 		fail(w, http.StatusConflict, protocol.ErrCodeConflict, err.Error())
-	case errors.Is(err, store.ErrInvalidInput):
+	case errors.Is(err, store.ErrInvalidCursor), errors.Is(err, store.ErrInvalidInput):
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
 	default:
 		s.log.Error("lỗi store", "op", op, "err", err)

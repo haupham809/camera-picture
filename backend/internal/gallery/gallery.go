@@ -1,0 +1,183 @@
+// Package gallery là album duyệt ảnh cho khách: nhiếp ảnh gia chia sẻ một buổi
+// chụp bằng đường link, khách mở bằng trình duyệt mà không cần tài khoản, đánh
+// dấu ảnh yêu thích và để lại nhận xét.
+//
+// Đây là bề mặt CÔNG KHAI duy nhất chạm vào ảnh của người dùng, nên nguyên tắc
+// xuyên suốt là: ai không có link hợp lệ thì không phân biệt được link sai, link
+// hết hạn và link đã thu hồi; ai có link thì chỉ thấy đúng những ảnh lọt qua bộ
+// lọc, không thấy tên file, khoá lưu trữ, bản gốc hay email chủ album.
+package gallery
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/hauph/camera/backend/internal/protocol"
+)
+
+var (
+	ErrNotFound = errors.New("không tìm thấy")
+	ErrInvalid  = errors.New("dữ liệu không hợp lệ")
+	// ErrLimit là chạm trần số lượng (link, nhận xét, lượt yêu thích).
+	ErrLimit = errors.New("đã đạt giới hạn")
+	// ErrLocked: album có mật khẩu và người xem chưa mở khoá, hoặc phiên đã hết hạn.
+	ErrLocked        = errors.New("album cần mật khẩu")
+	ErrWrongPassword = errors.New("mật khẩu không đúng")
+	// ErrUnavailable: file không còn, hoặc nằm ở nơi server không đọc được.
+	ErrUnavailable = errors.New("ảnh chưa xem được trên web")
+	// ErrNoDirectURL để DownloadURL báo "nơi lưu trữ này không cấp được URL mở thẳng
+	// trong trình duyệt" (ví dụ Google Drive đòi header Authorization).
+	ErrNoDirectURL = fmt.Errorf("%w: không có URL mở thẳng", ErrUnavailable)
+	// ErrStorageOffline: chủ album đã gỡ quyền đọc kho ảnh. Ảnh vẫn còn, nên khách
+	// không được thấy câu trả lời giống hệt ảnh đã xoá.
+	ErrStorageOffline = errors.New("kho ảnh của nhiếp ảnh gia đang mất kết nối")
+)
+
+// Share là một đường link đã chia sẻ. Không có trường nào chứa token thô.
+type Share struct {
+	ID            string
+	SessionID     string
+	OwnerID       string
+	Title         string
+	TokenHash     []byte
+	PasswordHash  []byte // rỗng = không đặt mật khẩu
+	MinRating     int
+	FlaggedOnly   bool
+	ShowFilenames bool
+	// Graded: khách thấy ảnh đã áp preset và chỉnh màu, không phải màu gốc của máy.
+	Graded bool
+	// Watermark là chữ đóng lên mọi ảnh khách xem. Rỗng là không đóng.
+	Watermark string
+	// AllowDownload: khách tải được ảnh, đúng bản mà album đang hiện.
+	AllowDownload bool
+	ExpiresAt     time.Time
+	CreatedAt     time.Time
+	RevokedAt     *time.Time
+}
+
+func (s Share) active(now time.Time) bool {
+	return s.RevokedAt == nil && now.Before(s.ExpiresAt)
+}
+
+// ShareSummary là thứ chủ album thấy trong danh sách link.
+type ShareSummary struct {
+	Share
+	Photos     int
+	Favourites int // số ảnh có ít nhất một lượt yêu thích
+	Comments   int
+}
+
+// Photo là một ảnh ĐÃ lọt qua bộ lọc của link.
+type Photo struct {
+	ID         string
+	Filename   string
+	CapturedAt time.Time
+	Width      int
+	Height     int
+	HasThumb   bool
+	HasPreview bool
+	Favourite  bool // theo người đang xem
+	Comments   int
+}
+
+type Comment struct {
+	ID        string
+	ImageID   string
+	Author    string
+	Text      string
+	CreatedAt time.Time
+}
+
+type FavouriteCount struct {
+	ImageID string
+	Count   int
+}
+
+type Feedback struct {
+	Favourites []FavouriteCount
+	Comments   []Comment
+}
+
+// Cursor là vị trí trong thứ tự (CapturedAt, ID). Phân trang theo khoá chứ không
+// theo OFFSET: ảnh có thể bị loại giữa hai lần tải trang, và OFFSET sẽ nhảy cóc.
+type Cursor struct {
+	CapturedAt time.Time
+	ID         string
+}
+
+type PhotoQuery struct {
+	After          *Cursor
+	Limit          int
+	FavouritesOnly bool
+}
+
+// Repo là tầng lưu trữ. Hai bản triển khai chạy chung một bộ test (repo_test.go).
+//
+// Mọi phương thức nhận ownerID trả ErrNotFound khi tài nguyên thuộc người khác.
+type Repo interface {
+	// CreateShare kiểm tra quyền sở hữu buổi chụp và trần số link CÒN HIỆU LỰC
+	// trong cùng một giao dịch với lệnh chèn.
+	CreateShare(ctx context.Context, s Share, maxActive int) error
+	SharesOfSession(ctx context.Context, ownerID, sessionID string) ([]ShareSummary, error)
+	// RevokeShare idempotent: thu hồi lần hai giữ nguyên thời điểm lần đầu.
+	RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error
+	Feedback(ctx context.Context, ownerID, shareID string) (Feedback, error)
+
+	// ActiveShare chỉ trả link còn hiệu lực. Sai, hết hạn và thu hồi đều là
+	// ErrNotFound ngay từ tầng này, nên tầng trên không có gì để lỡ tay tiết lộ.
+	ActiveShare(ctx context.Context, tokenHash []byte, now time.Time) (Share, error)
+
+	Photos(ctx context.Context, s Share, viewer []byte, q PhotoQuery) ([]Photo, error)
+	CountPhotos(ctx context.Context, s Share, viewer []byte) (total, favourites int, err error)
+	// Photo trả ErrNotFound nếu ảnh không lọt qua bộ lọc của link.
+	Photo(ctx context.Context, s Share, imageID string) (Photo, error)
+
+	SetFavourite(ctx context.Context, shareID, imageID string, viewer []byte, on bool, at time.Time, maxPerShare int) error
+	AddComment(ctx context.Context, shareID string, c Comment, maxPerShare int) error
+	Comments(ctx context.Context, shareID, imageID string) ([]Comment, error)
+
+	CreateViewerSession(ctx context.Context, shareID string, tokenHash []byte, expiresAt time.Time) error
+	ViewerSessionValid(ctx context.Context, shareID string, tokenHash []byte, now time.Time) (bool, error)
+
+	// Hit tăng bộ đếm một cách nguyên tử và trả giá trị SAU khi tăng. Đếm trước
+	// rồi mới kiểm tra mật khẩu, nếu không 100 request song song cùng thấy "còn
+	// lượt" và cùng được thử.
+	Hit(ctx context.Context, shareID, key string, now time.Time, window time.Duration) (count int, resetAt time.Time, err error)
+	ResetHits(ctx context.Context, shareID, key string) error
+}
+
+// viewableProvider: chỉ asset server cấp được URL. Ảnh trên thiết bị hoặc iCloud
+// thì server không bao giờ thấy file.
+func viewableProvider(p string) bool {
+	return p == "" || p == "managed" || p == "google_drive"
+}
+
+// validID chỉ nhận UUID viết thường dạng 8-4-4-4-12.
+//
+// Postgres còn nhận {…}, không gạch nối, chữ hoa. Chặn ở đây để hai bản Repo hành
+// xử giống nhau và để id rác thành 404 chứ không thành lỗi 500.
+func validID(id string) bool {
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
+		return false
+	}
+	raw := strings.ReplaceAll(id, "-", "")
+	if len(raw) != 32 || strings.ToLower(raw) != raw {
+		return false
+	}
+	_, err := hex.DecodeString(raw)
+	return err == nil
+}
+
+// publicTier: khách chỉ xem được hai bản đã nén. Bản gốc, proxy và export không
+// bao giờ đi qua đường này, kể cả khi đã nằm trên server.
+func publicTier(name string) (protocol.AssetTier, bool) {
+	switch t := protocol.AssetTier(name); t {
+	case protocol.TierThumb, protocol.TierPreview:
+		return t, true
+	}
+	return "", false
+}

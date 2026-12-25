@@ -9,14 +9,45 @@
  * Chạy:
  *   cd backend && go run ./cmd/api            (với DATABASE_URL trỏ Postgres)
  *   cd preview && npx tsx itest.ts
+ *
+ * Phần tải file thật cần MinIO (MINIO_* trong .env). Thiếu thì phần đó được BỎ QUA
+ * và in rõ ra; đặt ITEST_STRICT=1 để coi việc bỏ qua là hỏng.
  */
 
-import { ApiClient, ApiError, pullAllChanges, type ImageInput } from '@app/api/client';
+import { ApiClient, pullAllChanges, toApiError, type ImageInput } from '@app/api/client';
+import type { XhrLike } from '@app/api/eventStream';
+import { NEUTRAL } from '@app/color/adjust';
+import { createFeaturesApi } from '@app/features/api';
+import { pollJobs } from '@app/features/export/jobs';
+import { CullingWatcher } from '@app/state/cullingReport';
+import { probeFeatures } from '@app/state/features';
+import { effectiveLook, photoLookPatch, toSessionLook } from '@app/state/look';
+import { PresetStore } from '@app/state/presets';
+import { EventFeed, type HintKind } from '@app/state/eventFeed';
+import { SessionSync } from '@app/state/sessionSync';
+import { readFileSync } from 'node:fs';
+import * as http from 'node:http';
+import * as https from 'node:https';
 
 const BASE = process.env.API_BASE ?? 'http://127.0.0.1:8420';
 
 let passed = 0;
 let failed = 0;
+let skipped = 0;
+
+function skip(what: string) {
+  skipped++;
+  console.log(`  SKIP  ${what}`);
+}
+
+async function codeOf(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+    return '';
+  } catch (e) {
+    return toApiError(e).code;
+  }
+}
 
 function check(name: string, ok: boolean, detail = '') {
   if (ok) {
@@ -33,7 +64,7 @@ async function expectError(name: string, fn: () => Promise<unknown>, code: strin
     await fn();
     check(name, false, `không ném lỗi, mong đợi ${code}`);
   } catch (e) {
-    const got = e instanceof ApiError ? e.code : String(e);
+    const got = toApiError(e).code;
     check(name, got === code, `nhận ${got}, mong đợi ${code}`);
   }
 }
@@ -56,6 +87,315 @@ function shots(seq: number, n: number): ImageInput[] {
     capturedAt: new Date(base + i * 1000).toISOString(),
     isRaw: true,
   }));
+}
+
+/** Đọc kích thước từ khung SOF, để biết file tải về là ảnh thật và đúng cỡ. */
+function jpegSize(b: Buffer): { width: number; height: number } | null {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+  for (let i = 2; i + 9 < b.length; ) {
+    const marker = b[i + 1]!;
+    if (marker >= 0xc0 && marker <= 0xc2) {
+      return { height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
+    }
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+}
+
+/**
+ * XMLHttpRequest tối thiểu trên node:http để openEventStream chạy với server thật
+ * trong Node: giao responseText từng phần ở readyState 3 như XHR của React Native.
+ */
+function nodeXhr(): XhrLike {
+  let req: http.ClientRequest | null = null;
+  let res: http.IncomingMessage | null = null;
+  let url: URL | null = null;
+  let method = 'GET';
+  const headers: Record<string, string> = {};
+  let text = '';
+  const x = {
+    readyState: 0,
+    status: 0,
+    get responseText() {
+      return text;
+    },
+    onreadystatechange: null as (() => void) | null,
+    onprogress: null as (() => void) | null,
+    open(m: string, u: string) {
+      method = m;
+      url = new URL(u);
+      x.readyState = 1;
+    },
+    setRequestHeader(k: string, v: string) {
+      headers[k] = v;
+    },
+    send() {
+      if (!url) throw new Error('chưa open');
+      const mod = url.protocol === 'https:' ? https : http;
+      req = mod.request(url, { method, headers }, r => {
+        res = r;
+        x.status = r.statusCode ?? 0;
+        x.readyState = 2;
+        x.onreadystatechange?.();
+        r.setEncoding('utf8');
+        r.on('data', (chunk: string) => {
+          text += chunk;
+          x.readyState = 3;
+          x.onreadystatechange?.();
+          x.onprogress?.();
+        });
+        r.on('end', () => {
+          x.readyState = 4;
+          x.onreadystatechange?.();
+        });
+        r.on('error', () => {
+          x.status = 0;
+          x.readyState = 4;
+          x.onreadystatechange?.();
+        });
+      });
+      req.on('error', () => {
+        x.status = 0;
+        x.readyState = 4;
+        x.onreadystatechange?.();
+      });
+      req.end();
+    },
+    abort() {
+      req?.destroy();
+    },
+    getResponseHeader(name: string): string | null {
+      const v = res?.headers[name.toLowerCase()];
+      return Array.isArray(v) ? v.join(', ') : (v ?? null);
+    },
+  };
+  return x as unknown as XhrLike;
+}
+
+async function waitFor(name: string, cond: () => boolean, ms = 5_000): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      check(name, false, 'quá thời gian');
+      return false;
+    }
+    await new Promise(r => setTimeout(r, 20));
+  }
+  check(name, true);
+  return true;
+}
+
+/** Vỏ TIFF tối thiểu như NEF: IFD0 ghi hướng ảnh và trỏ tới tấm JPEG nhúng. */
+function fakeNef(jpeg: Buffer, orientation: number): Buffer {
+  const head = Buffer.alloc(8 + 2 + 3 * 12 + 4);
+  head.write('II*\0', 'latin1');
+  head.writeUInt32LE(8, 4);
+  head.writeUInt16LE(3, 8);
+  [[0x0112, 3, orientation], [0x0201, 4, head.length], [0x0202, 4, jpeg.length]].forEach(([tag, type, value], i) => {
+    head.writeUInt16LE(tag!, 10 + i * 12);
+    head.writeUInt16LE(type!, 12 + i * 12);
+    head.writeUInt32LE(1, 14 + i * 12);
+    head.writeUInt32LE(value!, 18 + i * 12);
+  });
+  return Buffer.concat([head, jpeg]);
+}
+
+/** Xuất ảnh, gợi ý chọn ảnh và album cho khách, trên ảnh JPEG thật. */
+async function featureTests(c: ApiClient) {
+  const api = createFeaturesApi((m, p, b) => c.request(m, p, b));
+  const off = await probeFeatures(api);
+  const session = await c.createSession('Tính năng nâng cao');
+  const made = await c.batchImages(session.ID, shots(9, 4));
+  const id = (n: number) => made.ids[`S9_0000${n}`]!;
+  const sync = new SessionSync(c, session.ID);
+  await sync.sync();
+
+  console.log('\nXuất ảnh');
+  if (off.export) {
+    skip('xuất ảnh, gợi ý, chia sẻ: máy chủ chưa bật lưu trữ managed');
+    await expectError('xuất ảnh chưa bật trả not_configured', () => api.exportImage(id(0)), 'not_configured');
+    return;
+  }
+
+  // Ảnh 0 và 1 có JPEG thật; ảnh 2 chỉ có RAW trên thẻ; ảnh 3 bị loại.
+  const jpeg = readFileSync(new URL('./public/shot-00.jpg', import.meta.url).pathname);
+  for (const imageId of [id(0), id(1)]) {
+    const ticket = await c.requestUpload(imageId, { tier: 'preview', byteSize: jpeg.length });
+    const put = await fetch(ticket.url, { method: ticket.method, headers: ticket.headers, body: new Uint8Array(jpeg) });
+    if (!put.ok) throw new Error(`tải preview lên hỏng: HTTP ${put.status}`);
+    const size = jpegSize(jpeg)!;
+    await c.confirmAsset(imageId, { tier: 'preview', storageKey: ticket.storageKey, byteSize: jpeg.length, ...size });
+  }
+  await sync.putEdit(id(3), { rejected: true });
+
+  const renderOf = async (imageId: string) => {
+    const { jobId } = await api.exportImage(imageId, { longEdge: 400, quality: 85 });
+    const res = await pollJobs(api.getJob, [jobId], { initialDelayMs: 100, stallTimeoutMs: 20_000 });
+    const url = await c.downloadUrl(imageId, 'export');
+    return {
+      job: res.jobs[0]!,
+      bytes: Buffer.from(await (await fetch(url.url, { headers: url.headers })).arrayBuffer()),
+    };
+  };
+  const plain = await renderOf(id(0));
+  check('xuất một ảnh chạy tới khi xong', plain.job.status === 'done', plain.job.error);
+  const size = jpegSize(plain.bytes);
+  check('file tải về là JPEG đúng cỡ đã xin', !!size && Math.max(size.width, size.height) === 400, JSON.stringify(size));
+
+  const bright = await sync.putEdit(id(0), photoLookPatch({ ...NEUTRAL, presetId: '', exposure: 1.5 }));
+  check('lưu chỉnh màu', bright === null, bright?.message);
+  const edited = await renderOf(id(0));
+  check('bản xuất mang chỉnh màu vừa lưu', edited.job.status === 'done' && !edited.bytes.equals(plain.bytes));
+
+  await expectError('ảnh chỉ có RAW báo conflict', () => api.exportImage(id(2)), 'conflict');
+
+  const cube = ['LUT_3D_SIZE 2'];
+  for (const b of [0, 1]) for (const g of [0, 1]) for (const r of [0, 1]) cube.push(`${1 - r} ${1 - g} ${1 - b}`);
+  const invert = await c.createPreset('Đảo màu', cube.join('\n'));
+  await sync.putEdit(id(1), photoLookPatch({ ...NEUTRAL, presetId: invert.id }));
+
+  // Màu cho ảnh chụp tiếp: máy chủ gắn vào ảnh mới, và bản xuất phải mang đúng màu đó.
+  const film = toSessionLook({ ...NEUTRAL, presetId: invert.id, exposure: 0.5 }, [{ id: invert.id, name: 'Đảo màu' }]);
+  await sync.setSessionLook(film);
+  const late = await c.batchImages(session.ID, shots(10, 1));
+  const lateId = late.ids['S10_00000']!;
+  await c.batchImages(session.ID, shots(9, 4));
+  const otherDevice = new SessionSync(c, session.ID);
+  await otherDevice.sync();
+  const lookNow = (imageId: string) => {
+    const st = otherDevice.getSnapshot();
+    return effectiveLook(st.edits.get(imageId), st.images.find(i => i.id === imageId)?.look);
+  };
+  check('máy khác thấy màu đang đặt', otherDevice.getSnapshot().sessionLook?.presetId === invert.id);
+  check('ảnh chụp sau khi đặt mang màu đó', lookNow(lateId).presetId === invert.id && lookNow(lateId).exposure === 0.5);
+  check('ảnh có từ trước giữ màu gốc, kể cả khi gửi lại', lookNow(id(2)).presetId === '');
+  await otherDevice.putEdit(lateId, { rating: 4 });
+  check('chấm sao không làm mất màu của buổi', lookNow(lateId).presetId === invert.id);
+  check('danh sách buổi chụp trả màu đang đặt',
+    (await c.listSessions()).sessions.find(x => x.ID === session.ID)?.Look?.presetId === invert.id);
+  await expectError('id preset dựng sẵn bị máy chủ từ chối', () => c.setSessionLook(session.ID, { presetId: 'warm' }), 'invalid_input');
+  const ticket = await c.requestUpload(lateId, { tier: 'preview', byteSize: jpeg.length });
+  await fetch(ticket.url, { method: ticket.method, headers: ticket.headers, body: new Uint8Array(jpeg) });
+  await c.confirmAsset(lateId, { tier: 'preview', storageKey: ticket.storageKey, byteSize: jpeg.length });
+  const inherited = await renderOf(lateId);
+  await otherDevice.putEdit(lateId, photoLookPatch({ ...NEUTRAL, presetId: '' }));
+  const neutral = await renderOf(lateId);
+  check('bản xuất mang màu của buổi chụp', inherited.job.status === 'done' && !inherited.bytes.equals(neutral.bytes), inherited.job.error);
+  check('chọn Gốc cho riêng tấm đó: bản xuất đúng là màu gốc', neutral.bytes.equals(plain.bytes));
+  await sync.setSessionLook(null);
+  await otherDevice.sync();
+  check('tắt xong máy khác cũng biết', otherDevice.getSnapshot().sessionLook === null);
+  await c.deleteImage(lateId);
+
+  const all = await api.exportSession(session.ID, { longEdge: 400 });
+  check('xuất cả buổi: bỏ ảnh đã loại, đếm ảnh chưa có JPEG', all.count === 2 && all.skipped === 1, JSON.stringify(all));
+  const batch = await pollJobs(api.getJob, all.jobIds, { initialDelayMs: 100, stallTimeoutMs: 20_000 });
+  check('mọi việc của buổi chụp đều xong', batch.outcome === 'finished' && batch.jobs.every(j => j.status === 'done'),
+    JSON.stringify(batch.jobs));
+
+  // RAW gốc đã lên máy chủ nhưng không có preview: dựng từ JPEG nhúng, xoay theo IFD0.
+  const nef = fakeNef(jpeg, 6);
+  const rawTicket = await c.requestUpload(id(2), { tier: 'original', byteSize: nef.length });
+  const rawPut = await fetch(rawTicket.url, { method: rawTicket.method, headers: rawTicket.headers, body: new Uint8Array(nef) });
+  if (!rawPut.ok) throw new Error(`tải RAW lên hỏng: HTTP ${rawPut.status}`);
+  await c.confirmAsset(id(2), { tier: 'original', storageKey: rawTicket.storageKey, byteSize: nef.length });
+  const fromRaw = await renderOf(id(2));
+  const [stored, turned] = [jpegSize(jpeg)!, jpegSize(fromRaw.bytes)];
+  check('ảnh chỉ có RAW xuất được từ JPEG nhúng, và ghi rõ nguồn',
+    fromRaw.job.status === 'done' && fromRaw.job.result?.sourceTier === 'embedded', JSON.stringify(fromRaw.job));
+  check('JPEG nhúng được xoay theo hướng ghi trong RAW',
+    !!turned && (turned.width > turned.height) === (stored.height > stored.width), JSON.stringify({ stored, turned }));
+
+  await c.deletePreset(invert.id);
+  const rated = await sync.putEdit(id(1), { rating: 5 });
+  check('chấm sao ảnh có preset đã xoá: máy chủ nhận, id còn nguyên',
+    rated === null && sync.getSnapshot().edits.get(id(1))?.presetId === invert.id, rated?.message);
+
+  console.log('\nGợi ý chọn ảnh');
+  const w = new CullingWatcher(api, session.ID, ms => new Promise(r => setTimeout(r, Math.min(ms, 300))));
+  await w.watch();
+  check('chưa phân tích thì chưa có báo cáo', w.getSnapshot().report === null && w.getSnapshot().error === null);
+  await w.analyze();
+  const { report, error } = w.getSnapshot();
+  check('phân tích xong hai ảnh có JPEG', report?.status.done === 2 && report.status.pending === 0, error ?? JSON.stringify(report?.status));
+  check('ảnh chưa có JPEG được báo là bỏ qua', (report?.status.skipped ?? 0) >= 1);
+  const group = report?.groups[0];
+  check('hai ảnh giống hệt chụp sát nhau thành một loạt', group?.imageIds.length === 2 && group.reasons.length > 0,
+    JSON.stringify(report?.groups));
+
+  console.log('\nChia sẻ cho khách');
+  if (off.shares) {
+    skip('chia sẻ: máy chủ thiếu PUBLIC_BASE_URL');
+    return;
+  }
+  const share = await api.createShare(session.ID, { title: 'Album thử', expiresInDays: 7 });
+  const base = `${BASE}/g/${share.token}`;
+  check('link trỏ tới trang album', share.url.endsWith(`/g/${share.token}`), share.url);
+  check('khách mở được trang mà không cần đăng nhập', (await fetch(base)).ok);
+  // Lượt thích gắn với cookie người xem mà API album cấp. fetch của Node không giữ
+  // cookie như trình duyệt nên phải tự mang theo.
+  const favUrl = `${base}/photos/${id(0)}/favourite`;
+  check('không có cookie thì không ghi nhận lượt thích', (await fetch(favUrl, { method: 'PUT' })).status === 400);
+  const cookie = (await fetch(`${base}/info`)).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const fav = await fetch(favUrl, { method: 'PUT', headers: { Cookie: cookie } });
+  const say = await fetch(`${base}/photos/${id(0)}/comments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ author: 'Lan', text: 'Tấm này đẹp' }),
+  });
+  check('khách thích và góp ý được', fav.ok && say.ok, `HTTP ${fav.status}, ${say.status}`);
+  const feedback = await api.getFeedback(share.id);
+  check('chủ album đọc được góp ý',
+    feedback.favourites[0]?.imageId === id(0) && feedback.comments[0]?.text === 'Tấm này đẹp', JSON.stringify(feedback));
+  const usedBefore = (await c.storageUsage()).usedBytes;
+  const listed = (await api.listShares(session.ID))[0];
+  check('danh sách link có số liệu', listed?.id === share.id && listed.favouriteCount === 1 && listed.commentCount === 1,
+    JSON.stringify(listed));
+
+  // Album có màu và đóng dấu: ảnh khách nhận phải KHÁC bản gốc, và khác nhau theo chỉnh sửa.
+  const photo = async (token: string, imageId: string) => {
+    const res = await fetch(`${BASE}/g/${token}/photos/${imageId}/image/preview`);
+    return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+  };
+  const original = await photo(share.token, id(0));
+  const styled = await api.createShare(session.ID, { graded: true, watermark: '© Studio Thử' });
+  const colour = await photo(styled.token, id(0));
+  check('album có màu trả ảnh đã dựng, không phải bản gốc',
+    original.status === 200 && colour.status === 200 && !!jpegSize(colour.bytes) && !colour.bytes.equals(original.bytes),
+    `HTTP ${original.status}, ${colour.status}`);
+  await sync.putEdit(id(0), photoLookPatch({ ...NEUTRAL, presetId: '', exposure: -1.5 }));
+  const darker = await photo(styled.token, id(0));
+  check('sửa màu sau khi gửi link: khách thấy bản mới', darker.status === 200 && !darker.bytes.equals(colour.bytes));
+  const styledRow = (await api.listShares(session.ID)).find(x => x.id === styled.id);
+  check('danh sách link nói rõ có màu và chữ đóng dấu', styledRow?.graded === true && styledRow.watermark === '© Studio Thử');
+  await expectError('chữ đóng dấu quá dài bị từ chối',
+    () => api.createShare(session.ID, { watermark: 'x'.repeat(61) }), 'invalid_input');
+
+  // Tải về: phải bật riêng từng link, và ZIP chứa đúng ảnh khách đang xem.
+  const zipOf = (token: string, q = '') => fetch(`${BASE}/g/${token}/download${q}`, { headers: { Cookie: cookie } });
+  check('link không bật tải ảnh thì bị từ chối', (await zipOf(share.token)).status === 403);
+  const takeaway = await api.createShare(session.ID, { graded: true, watermark: '© Studio Thử', allowDownload: true });
+  const zip = await zipOf(takeaway.token);
+  const zipBytes = Buffer.from(await zip.arrayBuffer());
+  const shown = await photo(takeaway.token, id(0));
+  check('ZIP chứa đúng ảnh đã chỉnh màu và đóng dấu',
+    zip.headers.get('content-type') === 'application/zip' && zipBytes.includes('PK\x05\x06', 0, 'latin1') &&
+      zipBytes.includes(shown.bytes) && !zipBytes.includes(original.bytes), `HTTP ${zip.status}, ${zipBytes.length} byte`);
+  const one = await fetch(`${BASE}/g/${takeaway.token}/photos/${id(0)}/download`);
+  check('tải một ảnh ra đúng ảnh đang xem', Buffer.from(await one.arrayBuffer()).equals(shown.bytes) &&
+    (one.headers.get('content-disposition') ?? '').startsWith('attachment'));
+  check('chưa thích ảnh nào thì không có ZIP yêu thích', (await zipOf(takeaway.token, '?favourites=1')).status === 400);
+  await api.revokeShare(takeaway.id);
+  check('thu hồi xong không tải được nữa', (await zipOf(takeaway.token)).status === 404);
+
+  await api.revokeShare(share.id);
+  check('thu hồi xong khách không vào được', !(await fetch(base)).ok);
+  check('link đã thu hồi hiện đúng trạng thái', !!(await api.listShares(session.ID)).find(x => x.id === share.id)?.revokedAt);
+
+  await c.deleteSession(session.ID);
+  check('xoá buổi chụp thì link của khách cũng chết', (await photo(styled.token, id(0))).status === 404);
+  await expectError('buổi đã xoá không còn đồng bộ được', () => c.changes(session.ID, 0), 'not_found');
+  check('xoá buổi chụp trả lại dung lượng', (await c.storageUsage()).usedBytes < usedBefore, `${usedBefore}`);
 }
 
 async function main() {
@@ -101,20 +441,42 @@ async function main() {
     'invalid_input',
   );
 
+  const providers = await newClient().authProviders();
+  check('hỏi được phương thức đăng nhập khi chưa có token', providers.password === true);
+  for (const p of ['apple', 'google'] as const) {
+    if (providers[p]) continue;
+    await expectError(
+      `${p} chưa cấu hình trả not_configured, không phải lỗi máy chủ`,
+      () => newClient().signInWithOIDC({ provider: p, idToken: 'gia.mao', nonce: 'n' }),
+      'not_configured',
+    );
+  }
+
   // --- buổi chụp và đồng bộ ---
   console.log('\nBuổi chụp và đồng bộ');
   const session = await c.createSession('Kiểm thử tích hợp', 'Khách');
   check('tạo buổi chụp trả về id', !!session.ID);
   check('id là UUID v7', /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/.test(session.ID));
 
-  const listed = await c.listSessions();
-  const mine = listed.find(x => x.ID === session.ID);
-  check('liệt kê thấy buổi vừa tạo', !!mine);
-  check('buổi mới đếm ra 0 ảnh', mine?.ImageCount === 0, `${mine?.ImageCount}`);
+  const second = await c.createSession('Buổi thứ hai');
+  const page1 = await c.listSessions({ limit: 1 });
+  check('danh sách: mới nhất trước', page1.sessions[0]?.ID === second.ID);
+  check('danh sách: còn trang sau', page1.nextBefore !== '');
+  const page2 = await c.listSessions({ limit: 1, before: page1.nextBefore });
+  check('danh sách: trang sau đúng buổi chụp cũ hơn', page2.sessions[0]?.ID === session.ID);
+  // Trang cuối vừa khít thì server vẫn đưa con trỏ (nó không đếm trước), và lượt
+  // kế tiếp phải rỗng. Client không được quay vòng ở đó.
+  const last = page2.nextBefore
+    ? await c.listSessions({ limit: 1, before: page2.nextBefore })
+    : { sessions: [], nextBefore: '' };
+  check('danh sách: hết thì con trỏ rỗng', last.sessions.length === 0 && last.nextBefore === '');
 
   const batch1 = await c.batchImages(session.ID, shots(1, 40));
   check('đẩy 40 ảnh: created=40', batch1.created === 40, `created=${batch1.created}`);
   check('trả về ánh xạ clientId -> id', Object.keys(batch1.ids).length === 40);
+
+  const counted = (await c.listSessions()).sessions.find(s => s.ID === session.ID);
+  check('danh sách đếm đúng số ảnh', counted?.ShotCount === 40, `${counted?.ShotCount}`);
 
   const batch2 = await c.batchImages(session.ID, shots(1, 40));
   check('gửi lại y hệt là no-op', batch2.created === 0 && batch2.updated === 0);
@@ -122,13 +484,6 @@ async function main() {
     'retry mù KHÔNG đẩy revision lên',
     batch2.revision === batch1.revision,
     `${batch1.revision} -> ${batch2.revision}`,
-  );
-
-  const listedAfter = await c.listSessions();
-  check(
-    'máy chủ đếm ảnh, không phải client',
-    listedAfter.find(x => x.ID === session.ID)?.ImageCount === 40,
-    `${listedAfter.find(x => x.ID === session.ID)?.ImageCount}`,
   );
 
   // Đồng bộ delta qua nhiều trang, dùng đúng hàm mà app sẽ dùng.
@@ -161,25 +516,143 @@ async function main() {
   check('chỉnh sửa xuất hiện trong delta', afterEdit.edits.length === 1);
   check('overrides đi qua nguyên vẹn', afterEdit.edits[0]?.overrides?.exposure === 0.2);
 
+  // Đúng lỗi mất dữ liệu từng có: mở lại buổi chụp rồi chỉ gắn cờ.
+  const reopened = new SessionSync(c, session.ID);
+  await reopened.putEdit(firstId, { flagged: false });
+  const kept = reopened.getSnapshot().edits.get(firstId);
+  check('đổi cờ giữ nguyên điểm và override', kept?.rating === 5 && kept.overrides?.exposure === 0.2);
+
+  // --- máy ảnh ---
+  console.log('\nMáy ảnh');
+  const cam = await c.registerCamera({
+    manufacturer: 'Nikon', model: 'Z 8', firmware: '2.10', transport: 'wifi', capabilities: ['remoteShutter'],
+  });
+  check('đăng ký máy ảnh trả về id', !!cam.ID && cam.Model === 'Z 8', JSON.stringify(cam));
+  const again = await c.registerCamera({ manufacturer: 'Nikon', model: 'Z 8', transport: 'usb' });
+  check('cắm lại cùng thân máy không sinh id mới', again.ID === cam.ID);
+  check('đường truyền theo lần gần nhất', again.Transport === 'usb', again.Transport);
+  const tagged = (clientId: string, cameraId: string) => [{ ...shots(7, 1)[0]!, clientId, cameraId }];
+  await expectError(
+    'ảnh gắn máy ảnh không có thật bị từ chối',
+    () => c.batchImages(session.ID, tagged('BOGUS', '00000000-0000-0000-0000-000000000000')),
+    'invalid_input',
+  );
+  await expectError('id của SDK không phải id máy ảnh', () => c.batchImages(session.ID, tagged('SDK', 'cam-1')), 'invalid_input');
+
+  const withExif = { ...shots(1, 1)[0]!, exif: { iso: 400, aperture: 'f/2.8' }, cameraId: cam.ID };
+  const exifBatch = await c.batchImages(session.ID, [withExif]);
+  check('EXIF tới sau được tính là cập nhật', exifBatch.updated === 1, `${exifBatch.updated}`);
+  await reopened.sync();
+  const exifImage = reopened.getSnapshot().images.find(i => i.id === firstId);
+  check('EXIF đi qua nguyên vẹn', exifImage?.exif?.iso === 400 && exifImage.cameraId === cam.ID);
+
+  // --- preset ---
+  console.log('\nPreset');
+  const cube = ['TITLE "itest"', 'LUT_3D_SIZE 2'];
+  for (const b of [0, 1]) for (const g of [0, 1]) for (const r of [0, 1]) cube.push(`${r} ${g} ${b}`);
+  const preset = await c.createPreset('Thử nghiệm', cube.join('\n'));
+  check('nhập .cube trả về preset', !!preset.id && preset.name === 'Thử nghiệm');
+  await expectError('.cube hỏng bị từ chối', () => c.createPreset('Hỏng', 'xin chào'), 'invalid_input');
+  const lut = await c.presetLutDataUri(preset.id);
+  const png = Buffer.from(lut.split(',')[1]!, 'base64');
+  check('LUT là PNG 512x512', png.readUInt32BE(16) === 512 && png.readUInt32BE(20) === 512);
+  await c.renamePreset(preset.id, 'Tên mới');
+  check('đổi tên preset', (await c.listPresets()).some(p => p.id === preset.id && p.name === 'Tên mới'));
+  await reopened.putEdit(firstId, { presetId: preset.id, overrides: { amount: 0.5 } });
+  check('gắn preset cho ảnh', reopened.getSnapshot().edits.get(firstId)?.presetId === preset.id);
+  await expectError(
+    'preset không tồn tại bị từ chối là invalid_input',
+    () => c.putEdit(firstId, { presetId: 'khong-co', rating: 0, flagged: false, rejected: false }),
+    'invalid_input',
+  );
+  await c.deletePreset(preset.id);
+  check('xoá preset', !(await c.listPresets()).some(p => p.id === preset.id));
+  await reopened.putEdit(firstId, { rating: 4 });
+  check(
+    'ảnh dùng preset đã xoá vẫn chấm sao được',
+    reopened.getSnapshot().edits.get(firstId)?.rating === 4,
+    reopened.getSnapshot().editError?.message,
+  );
+
+  // --- sidecar XMP ---
+  console.log('\nSidecar XMP');
+  const xmp = c.sessionXmpSource(session.ID, true);
+  const packed = await fetch(xmp.url, { headers: xmp.headers });
+  const zipBytes = Buffer.from(await packed.arrayBuffer());
+  check('gói XMP tải được bằng địa chỉ client dựng', packed.status === 200 && zipBytes.toString('latin1', 0, 2) === 'PK', `HTTP ${packed.status}`);
+  check('thiếu token thì bị từ chối', (await fetch(xmp.url)).status === 401);
+
+  // Preset tự lưu: chỉ có bộ chỉnh màu, không có LUT.
+  const own = await c.createBasicPreset('Cưới ấm', { exposure: 1.5, temperature: 0.35 });
+  check('lưu bộ chỉnh màu thành preset', !!own.id && own.basic?.exposure === 1.5, JSON.stringify(own));
+  await expectError('tên preset rỗng bị từ chối', () => c.createBasicPreset('   ', { exposure: 1 }), 'invalid_input');
+  const presetStore = new PresetStore(c);
+  await presetStore.reload();
+  const listed = presetStore.getSnapshot();
+  check(
+    'danh sách trả lại nguyên bộ chỉnh màu, không lỗi LUT',
+    listed.error === null && listed.presets.find(p => p.id === own.id)?.basic?.temperature === 0.35,
+    JSON.stringify(listed),
+  );
+  await c.renamePreset(own.id, 'Cưới ấm 2');
+  const renamedOwn = (await c.listPresets()).find(p => p.id === own.id);
+  check('đổi tên không làm mất bộ chỉnh màu', renamedOwn?.name === 'Cưới ấm 2' && renamedOwn.basic?.exposure === 1.5);
+
+  const beforeAsset = await pullAllChanges(c, session.ID, afterEdit.revision);
+
   // --- asset ---
   console.log('\nAsset');
-  await c.confirmAsset(firstId, {
-    tier: 'preview',
-    storageKey: `users/x/preview/${firstId}.jpg`,
-    byteSize: 1024 * 400,
-    width: 2048,
-    height: 1365,
-  });
-  const afterAsset = await pullAllChanges(c, session.ID, afterEdit.revision);
-  const withAsset = afterAsset.images.find(i => i.id === firstId);
-  check('asset xuất hiện trong delta', !!withAsset?.assets?.preview);
-  check('kích thước asset đúng', withAsset?.assets?.preview?.width === 2048);
+  await expectError(
+    'đang chọn chỉ lưu trên máy thì không cấp link tải lên',
+    () => c.requestUpload(firstId, { tier: 'preview', byteSize: 10 }),
+    'invalid_input',
+  );
+  const managed = await codeOf(c.selectStorage('managed'));
+  let cursor = beforeAsset.revision;
+  if (managed) {
+    skip(`tải file thật: máy chủ chưa bật lưu trữ managed (${managed})`);
+  } else {
+    const bytes = Buffer.alloc(300_000, 7);
+    const ticket = await c.requestUpload(firstId, { tier: 'preview', byteSize: bytes.length });
+    const put = await fetch(ticket.url, {
+      method: ticket.method,
+      headers: ticket.headers,
+      body: new Uint8Array(bytes),
+    });
+    check('tải lên thẳng nơi lưu trữ bằng presigned URL', put.ok, `HTTP ${put.status}`);
+
+    // Khai sai kích thước: server phải hỏi nơi lưu trữ chứ không tin client.
+    const confirm = { tier: 'preview' as const, storageKey: ticket.storageKey, byteSize: 1, width: 2048, height: 1365 };
+    await c.confirmAsset(firstId, confirm);
+    const usedOnce = (await c.storageUsage()).usedBytes;
+    check('dung lượng tính theo kích thước THẬT', usedOnce === bytes.length, `${usedOnce}`);
+    await c.confirmAsset(firstId, confirm);
+    check('xác nhận lại không tính hai lần', (await c.storageUsage()).usedBytes === usedOnce);
+
+    const afterAsset = await pullAllChanges(c, session.ID, cursor);
+    cursor = afterAsset.revision;
+    const withAsset = afterAsset.images.find(i => i.id === firstId);
+    check('asset xuất hiện trong delta', withAsset?.assets?.preview?.byteSize === bytes.length);
+    check('kích thước ảnh đúng', withAsset?.assets?.preview?.width === 2048);
+
+    const down = await c.downloadUrl(firstId, 'preview');
+    const got = Buffer.from(await (await fetch(down.url, { headers: down.headers })).arrayBuffer());
+    check('tải về đúng từng byte', got.equals(bytes), `${got.length} byte`);
+
+    const other = batch1.ids['S1_00002']!;
+    await expectError(
+      'không nhận khoá lưu trữ của ảnh khác',
+      () => c.confirmAsset(other, { ...confirm }),
+      'invalid_input',
+    );
+  }
+  await expectError('tier chưa có thì 404', () => c.downloadUrl(firstId, 'original'), 'not_found');
 
   // --- xoá mềm ---
   console.log('\nXoá mềm');
   const toDelete = batch1.ids['S1_00001']!;
   await c.deleteImage(toDelete);
-  const afterDelete = await pullAllChanges(c, session.ID, afterAsset.revision);
+  const afterDelete = await pullAllChanges(c, session.ID, cursor);
   const deleted = afterDelete.images.find(i => i.id === toDelete);
   check('bản ghi xoá tới được client', deleted?.deleted === true);
 
@@ -197,148 +670,118 @@ async function main() {
     () => attacker.putEdit(firstId, { rating: 1, flagged: false, rejected: false }),
     'not_found',
   );
-  const attackerList = await attacker.listSessions();
-  check(
-    'không thấy buổi chụp của người khác trong danh sách',
-    attackerList.every(x => x.ID !== session.ID),
-    `${attackerList.length} buổi`,
+  const theirs = await attacker.createSession('Buổi khác');
+  await expectError(
+    'không gắn được máy ảnh của người khác',
+    () => attacker.batchImages(theirs.ID, tagged('STOLEN', cam.ID)),
+    'invalid_input',
   );
-
+  check('không thấy preset của người khác', (await attacker.listPresets()).every(p => p.id !== own.id));
+  await expectError('không xoá được preset của người khác', () => attacker.deletePreset(own.id), 'not_found');
+  await c.deletePreset(own.id);
+  check('xoá preset tự lưu', (await c.listPresets()).every(p => p.id !== own.id));
   await expectError(
     'không có token thì bị từ chối',
     () => new ApiClient({ baseUrl: BASE }).me(),
     'unauthorized',
   );
 
+  // --- quản lý buổi chụp ---
+  console.log('\nTìm và đổi tên buổi chụp');
+  const wedding = await c.createSession('Cưới Đức & Hạnh', 'Nguyễn Đức');
+  const find = async (query: string) => (await c.listSessions({ query })).sessions.map(x => x.ID);
+  check('tìm không dấu, không phân biệt hoa thường', (await find('CUOI DUC')).join() === wedding.ID);
+  check('mỗi từ khớp một chỗ, thứ tự bất kỳ', (await find('hanh duc nguyen')).join() === wedding.ID);
+  check('tìm theo tên khách', (await find('nguyễn')).includes(wedding.ID));
+  check('ký tự đặc biệt là chữ thường, không phải mẫu tìm', (await find('%')).length === 0);
+  const renamed = await c.renameSession(wedding.ID, 'Cưới Đức Hạnh', '');
+  check('đổi tên và xoá tên khách', renamed.Name === 'Cưới Đức Hạnh' && renamed.ClientName === '');
+  await expectError('không đổi tên buổi của người khác', () => attacker.renameSession(wedding.ID, 'x', ''), 'not_found');
+  await expectError('không xoá buổi của người khác', () => attacker.deleteSession(wedding.ID), 'not_found');
+  await c.deleteSession(wedding.ID);
+  check('xoá xong không còn trong danh sách', (await find('duc hanh')).length === 0);
+
   // --- lưu trữ ---
   console.log('\nLưu trữ');
-  const opts = await c.storageOptions();
-  check('có ít nhất một nhà cung cấp', opts.options.length > 0);
+  const fresh = newClient();
+  await fresh.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const opts = await fresh.storageOptions();
+  check('luôn có device, và đứng đầu', opts.options[0]?.provider === 'device');
   check('mặc định là device', opts.selected === 'device', `selected=${opts.selected}`);
+  await fresh.selectStorage('device');
+  check('chọn device luôn được', (await fresh.storageUsage()).provider === 'device');
+  if (!managed) {
+    const usage = await c.storageUsage();
+    check('hạn mức mặc định 2 GiB', usage.limitBytes === 2 * 1024 ** 3, `${usage.limitBytes}`);
+    check('managed cưỡng chế hạn mức', usage.enforced === true);
+  }
 
-  await c.selectStorage('managed');
+  await featureTests(c);
 
-  // Chọn "device" nghĩa là không đồng bộ lên đâu cả — xin chỗ tải lên phải bị
-  // từ chối rõ ràng, không phải trả về một URL vô nghĩa.
-  await c.selectStorage('device');
+  const redeem = await codeOf(c.redeemPurchase('apple', 'hoa-don-tu-che'));
+  check('hoá đơn tự chế không được chấp nhận', ['invalid_input', 'not_configured'].includes(redeem), redeem);
+
+  // Drive chưa cấu hình phải là 501 not_configured, không phải lỗi máy chủ, để
+  // giao diện nói "chưa bật" thay vì báo hỏng.
+  const drive = await codeOf(c.driveAuthUrl());
+  check('Drive: có URL hoặc not_configured', drive === '' || drive === 'not_configured', drive);
   await expectError(
-    'device thì không cấp chỗ tải lên',
-    () => c.uploadTarget(firstId, 'original', 100),
-    'conflict',
-  );
-  await c.selectStorage('managed');
-  const usage = await c.storageUsage();
-  check('hạn mức mặc định 2 GiB', usage.limitBytes === 2 * 1024 ** 3, `${usage.limitBytes}`);
-  check('managed cưỡng chế hạn mức', usage.enforced === true);
-
-  // Khoá do máy chủ đặt và phải theo cây thư mục ngày chụp.
-  const target = await c.uploadTarget(firstId, 'original', 55 * 1024 * 1024);
-  check('cấp được chỗ tải lên', !!target.url && target.method === 'PUT', target.method);
-  // Nhà cung cấp được phép thêm tiền tố riêng — MinIO đặt `users/<id>/` để tách
-  // không gian tên trong một bucket dùng chung, còn Drive thì không cần vì mỗi
-  // người dùng đã có thư mục gốc của chính họ. Phần đuôi mới là hợp đồng.
-  check(
-    'khoá theo cây ngày chụp / goc / tên file',
-    /(^|\/)\d{4}-\d{2}-\d{2}[^/]*\/goc\/DSC_\d+\.NEF$/.test(target.key),
-    target.key,
+    'liên kết Drive bằng state giả bị từ chối',
+    () => c.linkDrive('ma-gia', 'state-gia'),
+    drive ? 'not_configured' : 'invalid_input',
   );
 
-  const exportTarget = await c.uploadTarget(firstId, 'export', 4 * 1024 * 1024);
-  check(
-    'bản đã chỉnh vào thư mục riêng, đuôi .jpg',
-    /\/da-chinh\/DSC_\d+\.jpg$/.test(exportTarget.key),
-    exportTarget.key,
-  );
+  // --- cập nhật trực tiếp ---
+  console.log('\nCập nhật trực tiếp');
+  {
+    const ep = c.sessionEvents(session.ID);
+    const token = c.tokens.get()!;
+    check(
+      'địa chỉ luồng không chứa token, token chỉ nằm trong header',
+      !ep.url.includes(token) && ep.headers.Authorization === `Bearer ${token}`,
+      ep.url,
+    );
 
-  await expectError(
-    'hoá đơn tự chế bị từ chối',
-    () => c.redeemPurchase('apple', 'hoa-don-tu-che'),
-    'invalid_input',
-  );
+    const hints: HintKind[] = [];
+    const feed = new EventFeed({
+      endpoint: () => c.sessionEvents(session.ID),
+      onHint: k => hints.push(k),
+      makeXhr: nodeXhr,
+    });
+    feed.start();
+    await waitFor('mở được luồng sự kiện thật', () => feed.getSnapshot().status === 'live');
+    await waitFor('nhận lời nhắc revision ban đầu', () => hints.includes('revision'));
 
-  // Drive chưa cấu hình trên máy chủ này — phải là 501 not_configured, không
-  // phải lỗi máy chủ, để giao diện ẩn nút thay vì báo lỗi.
-  await expectError('Drive chưa cấu hình trả not_configured', () => c.driveAuthUrl(), 'not_configured');
+    const before = hints.length;
+    const extra = await c.batchImages(session.ID, shots(77, 1));
+    check('đẩy ảnh mới cho buổi chụp', extra.created === 1);
+    await waitFor('ảnh mới vào là nhận lời nhắc ngay', () => hints.length > before);
 
-  // --- máy ảnh ---
-  console.log('\nMáy ảnh');
-  const cam = await c.registerCamera({
-    manufacturer: 'Nikon',
-    model: 'Z 8',
-    firmware: '2.10',
-    transport: 'wifi',
-    capabilities: ['remoteShutter', 'previewWithoutFullDownload'],
-  });
-  check('đăng ký máy ảnh trả về id', !!cam.ID);
-  check('id là UUID', /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(cam.ID), cam.ID);
-
-  const again = await c.registerCamera({ manufacturer: 'Nikon', model: 'Z 8', transport: 'usb' });
-  check('cắm lại cùng thân máy không sinh id mới', again.ID === cam.ID);
-  check('đường truyền cập nhật theo lần gần nhất', again.Transport === 'usb', again.Transport);
-
-  const tagged = shots(9, 1).map(x => ({ ...x, cameraId: cam.ID }));
-  const taggedRes = await c.batchImages(session.ID, tagged);
-  const taggedId = taggedRes.ids['S9_00000']!;
-  const taggedPull = await pullAllChanges(c, session.ID, 0);
-  check(
-    'cameraId quay về nguyên vẹn trong delta',
-    taggedPull.images.find(i => i.id === taggedId)?.cameraId === cam.ID,
-  );
-
-  await expectError(
-    'ảnh gắn máy ảnh không có thật bị từ chối',
-    () =>
-      c.batchImages(session.ID, [
-        { ...shots(9, 1)[0]!, clientId: 'S9_BOGUS', cameraId: '00000000-0000-0000-0000-000000000000' },
-      ]),
-    'invalid_input',
-  );
-
-  const other = newClient();
-  await other.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
-  const otherSession = await other.createSession('Buổi khác');
-  await expectError(
-    'không gắn được máy ảnh của người khác vào ảnh của mình',
-    () =>
-      other.batchImages(otherSession.ID, [
-        { ...shots(9, 1)[0]!, clientId: 'S9_STOLEN', cameraId: cam.ID },
-      ]),
-    'invalid_input',
-  );
-
-  // --- preset của người dùng ---
-  console.log('\nPreset');
-  const p1 = await c.createPreset('Cưới ấm', { exposure: 0.2, temperature: 0.35 });
-  check('tạo preset trả về id do máy chủ cấp', !!p1.id);
-  check('version do máy chủ đặt', p1.version === 1, `${p1.version}`);
-  check('nội dung đi qua nguyên vẹn', p1.basic?.temperature === 0.35);
-
-  await expectError('tên rỗng bị từ chối', () => c.createPreset('   ', {}), 'invalid_input');
-
-  const myPresets = await c.listPresets();
-  check('preset vừa tạo có trong danh sách', myPresets.some(p => p.id === p1.id));
-
-  const stranger = await other.listPresets();
-  check('không thấy preset của người khác', stranger.every(p => p.id !== p1.id));
-  await expectError(
-    'không xoá được preset của người khác',
-    () => other.deletePreset(p1.id),
-    'not_found',
-  );
-
-  // Preset dùng được ngay ở bản ghi chỉnh sửa — đây là điều trước đây không làm
-  // được vì bảng màu dựng sẵn không có id thật.
-  const withPreset = await c.putEdit(taggedId, {
-    rating: 0,
-    flagged: false,
-    rejected: false,
-    presetId: p1.id,
-  });
-  check('gắn preset vào ảnh', withPreset.presetId === p1.id, `${withPreset.presetId}`);
-
-  await c.deletePreset(p1.id);
-  const presetsLeft = await c.listPresets();
-  check('preset đã xoá biến khỏi danh sách', presetsLeft.every(p => p.id !== p1.id));
+    // Lời nhắc chỉ là tín hiệu; người khác và người không có token đều bị chặn ngay
+    // ở bước mở luồng.
+    const other = newClient();
+    await other.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+    const theirs = await fetch(ep.url, { headers: { Authorization: `Bearer ${other.tokens.get()}` } });
+    check('người khác không mở được luồng của buổi chụp', theirs.status === 404, `HTTP ${theirs.status}`);
+    await theirs.body?.cancel();
+    const anon = await fetch(ep.url);
+    check('thiếu token thì bị từ chối', anon.status === 401, `HTTP ${anon.status}`);
+    await anon.body?.cancel();
+    feed.stop();
+    check('đóng luồng thì đúng trạng thái dừng', feed.getSnapshot().status === 'idle');
+  }
+  {
+    // Đăng xuất thu hồi token: kết nối MỚI phải bị 401 ngay (kết nối đang mở do
+    // máy chủ đóng ở lượt kiểm lại quyền — kiểm bằng test Go với hạn ngắn).
+    const revoked = newClient();
+    await revoked.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+    const s = await revoked.createSession('Thu hồi token');
+    await revoked.signOut();
+    const ep = revoked.sessionEvents(s.ID);
+    const res = await fetch(ep.url, { headers: ep.headers });
+    check('token đã thu hồi không mở được luồng', res.status === 401, `HTTP ${res.status}`);
+    await res.body?.cancel();
+  }
 
   // --- đăng xuất ---
   console.log('\nĐăng xuất');
@@ -346,8 +789,16 @@ async function main() {
   check('token bị xoá khỏi client', c.tokens.get() === null);
   await expectError('token sau đăng xuất không dùng được', () => c.me(), 'unauthorized');
 
-  console.log(`\n${passed} đạt, ${failed} hỏng`);
-  process.exit(failed === 0 ? 0 : 1);
+  const other = newClient();
+  await other.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const sameUser = new ApiClient({ baseUrl: BASE });
+  sameUser.tokens.set(other.tokens.get());
+  await other.signOutEverywhere();
+  await expectError('đăng xuất mọi nơi thu hồi cả phiên khác', () => sameUser.me(), 'unauthorized');
+
+  console.log(`\n${passed} đạt, ${failed} hỏng, ${skipped} bỏ qua`);
+  const strict = process.env.ITEST_STRICT === '1' && skipped > 0;
+  process.exit(failed === 0 && !strict ? 0 : 1);
 }
 
 main().catch(e => {

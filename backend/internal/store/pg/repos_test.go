@@ -92,7 +92,7 @@ func TestAuthServiceEndToEnd(t *testing.T) {
 	repo := pg.NewAuthRepo(newPool(t), time.Now)
 	svc := auth.NewService(repo, map[auth.Provider]*auth.Verifier{}, time.Now)
 
-	token, user, err := svc.SignUpWithPassword(ctx, "Nguoi.Dung@Example.COM", "mat-khau-du-dai-12", "Người Dùng")
+	token, user, err := svc.SignUpWithPassword(ctx, "Nguoi.Dung@Example.COM", "mat-khau-du-dai-12", "Người Dùng", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng ký: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestAuthServiceEndToEnd(t *testing.T) {
 	}
 
 	// Phiên thứ hai từ thiết bị khác.
-	token2, _, err := svc.SignInWithPassword(ctx, "nguoi.dung@example.com", "mat-khau-du-dai-12")
+	token2, _, err := svc.SignInWithPassword(ctx, "nguoi.dung@example.com", "mat-khau-du-dai-12", "192.0.2.1")
 	if err != nil {
 		t.Fatalf("đăng nhập: %v", err)
 	}
@@ -152,6 +152,41 @@ func TestPurgeExpiredSessions(t *testing.T) {
 	}
 	if _, err := repo.SessionByTokenHash(ctx, live); err != nil {
 		t.Errorf("phiên còn hạn bị dọn nhầm: %v", err)
+	}
+}
+
+func TestKnownClients(t *testing.T) {
+	ctx := context.Background()
+	repo := pg.NewAuthRepo(newPool(t), time.Now)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	old, fresh := []byte("dia-chi-cu"), []byte("dia-chi-moi")
+
+	known := func(key []byte, since time.Time) bool {
+		t.Helper()
+		ok, err := repo.ClientKnown(ctx, key, since)
+		if err != nil {
+			t.Fatalf("ClientKnown: %v", err)
+		}
+		return ok
+	}
+	for _, c := range []struct {
+		key []byte
+		at  time.Time
+	}{{old, now.Add(-48 * time.Hour)}, {fresh, now.Add(-48 * time.Hour)}, {fresh, now}} {
+		if err := repo.RememberClient(ctx, c.key, c.at); err != nil {
+			t.Fatalf("RememberClient: %v", err)
+		}
+	}
+
+	since := now.Add(-24 * time.Hour)
+	if known(old, since) || !known(fresh, since) || known([]byte("la"), since) {
+		t.Error("chỉ địa chỉ vừa đăng nhập lại mới được coi là quen")
+	}
+	if n, err := repo.PurgeKnownClients(ctx, since); err != nil || n != 1 {
+		t.Errorf("dọn %d (%v), muốn 1", n, err)
+	}
+	if known(old, time.Time{}) || !known(fresh, since) {
+		t.Error("dọn nhầm dấu vết")
 	}
 }
 
@@ -247,47 +282,6 @@ func TestRefusesToStoreTokenWithoutCipher(t *testing.T) {
 	u, _ := authRepo.CreateUser(ctx, "a@example.com", "A", true)
 	if err := repo.SaveRefreshToken(ctx, u.ID, "token"); err == nil {
 		t.Fatal("lưu refresh token dạng thô khi chưa cấu hình khoá mã hoá")
-	}
-}
-
-// TestUsageIsAtomic: hai upload hoàn tất cùng lúc phải cộng đủ cả hai. Đọc-rồi-
-// ghi từ Go sẽ làm mất một lần cộng, và mất mát đó tích luỹ một chiều cho tới khi
-// người dùng dùng được nhiều hơn mức đã mua.
-func TestUsageIsAtomic(t *testing.T) {
-	ctx := context.Background()
-	pool := newPool(t)
-	authRepo := pg.NewAuthRepo(pool, time.Now)
-	repo := pg.NewStorageRepo(pool, newCipher(t), time.Now)
-
-	u, _ := authRepo.CreateUser(ctx, "a@example.com", "A", true)
-
-	const n = 50
-	const each = 1024
-	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
-		go func() { errs <- repo.Add(ctx, u.ID, each) }()
-	}
-	for i := 0; i < n; i++ {
-		if err := <-errs; err != nil {
-			t.Fatalf("Add: %v", err)
-		}
-	}
-
-	used, err := repo.Used(ctx, u.ID)
-	if err != nil {
-		t.Fatalf("Used: %v", err)
-	}
-	if used != n*each {
-		t.Errorf("đã dùng = %d, muốn %d — mất %d byte do cộng không nguyên tử",
-			used, n*each, n*each-used)
-	}
-
-	// Trừ quá tay không được ra số âm.
-	if err := repo.Add(ctx, u.ID, -1_000_000); err != nil {
-		t.Fatalf("Add âm: %v", err)
-	}
-	if used, _ := repo.Used(ctx, u.ID); used != 0 {
-		t.Errorf("đã dùng = %d sau khi trừ quá tay, muốn 0", used)
 	}
 }
 

@@ -21,6 +21,7 @@ target 'CameraPicture' do
   # node_modules, nên autolink không thấy. Xem CaptureSource/CaptureSource.podspec.
   pod 'CaptureSource', :path => './CaptureSource'
   pod 'ImageExport', :path => './ImageExport'
+  pod 'SecureStore', :path => './SecureStore'
 
   use_react_native!(
     :path => config[:reactNativePath],

@@ -1,6 +1,8 @@
 import { Image, StyleSheet, Text, View } from 'react-native';
-import { isNeutral, toWebFilter } from './adjustments';
 import type { GradedImageProps } from './GradedImageProps';
+import { ImagePlaceholder } from './ImagePlaceholder';
+import { useDisplayUri } from './previewSource';
+import { cssAdjustFilter } from './webFilter';
 
 /**
  * Bản dùng cho BẢN XEM TRƯỚC TRÊN TRÌNH DUYỆT.
@@ -22,44 +24,80 @@ export function GradedImage({
   style,
   showApproximationBadge = true,
 }: GradedImageProps) {
+  const display = useDisplayUri(uri);
   const clamped = Math.min(1, Math.max(0, amount));
   const filter = preset?.webFilter ?? 'none';
   const graded = filter !== 'none' && clamped > 0;
+  const adjust = cssAdjustFilter(adjustments);
 
-  // Chỉnh màu áp cho CẢ HAI lớp, còn preset chỉ áp cho lớp trên. Lớp dưới là ảnh
-  // gốc; nếu chỉ lớp trên được chỉnh thì kéo `amount` về 0 sẽ làm biến mất luôn
-  // cả phần hiệu chỉnh — trong khi trên máy thật hai thứ đó độc lập nhau.
-  const adjFilter = adjustments && !isNeutral(adjustments) ? toWebFilter(adjustments) : 'none';
-  const base = adjFilter === 'none' ? {} : { filter: adjFilter };
-  const top = adjFilter === 'none' ? filter : `${adjFilter} ${filter}`;
+  // <Image source={{uri: ''}}> khiến trình duyệt tải lại chính trang hiện tại.
+  if (!display.uri) {
+    return (
+      <ImagePlaceholder
+        width={width}
+        height={height}
+        style={style}
+        missing={display.missing}
+        unlinked={display.unlinked}
+      />
+    );
+  }
+
+  // Preset từ máy chủ chỉ có LUT, không có webFilter. Nói thẳng là màu chưa được
+  // áp, kẻo người xem tưởng preset của họ không có tác dụng.
+  const badge =
+    preset?.lutUri && !preset.webFilter
+      ? 'bản xem trước không áp LUT'
+      : 'màu xấp xỉ · bản xem trước';
 
   return (
     <View style={[{ width, height, overflow: 'hidden' }, style]}>
-      <Image
-        source={{ uri }}
-        style={[
-          StyleSheet.absoluteFillObject,
-          { width, height },
-          // @ts-expect-error `filter` chỉ tồn tại ở react-native-web
-          base,
-        ]}
-      />
+      <Filtered uri={display.uri} width={width} height={height} filter={adjust} />
       {graded ? (
-        <Image
-          source={{ uri }}
-          style={[
-            StyleSheet.absoluteFillObject,
-            { width, height, opacity: clamped },
-            // @ts-expect-error `filter` chỉ tồn tại ở react-native-web
-            { filter: top },
-          ]}
+        <Filtered
+          uri={display.uri}
+          width={width}
+          height={height}
+          filter={adjust ? `${adjust} ${filter}` : filter}
+          opacity={clamped}
         />
       ) : null}
       {showApproximationBadge ? (
         <View style={s.badge} pointerEvents="none">
-          <Text style={s.badgeText}>màu xấp xỉ · bản xem trước</Text>
+          <Text style={s.badgeText}>{badge}</Text>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * Bộ lọc nằm ở View bọc ngoài, KHÔNG đặt lên <Image>: react-native-web chép `filter`
+ * của Image vào cả khung lẫn lớp ảnh bên trong, nên màu bị áp hai lần (+1.7 EV thành
+ * trắng xoá).
+ */
+function Filtered({
+  uri,
+  width,
+  height,
+  filter,
+  opacity = 1,
+}: {
+  uri: string;
+  width: number;
+  height: number;
+  filter: string;
+  opacity?: number;
+}) {
+  return (
+    <View
+      style={[
+        StyleSheet.absoluteFillObject,
+        { width, height, opacity },
+        filter ? { filter } : null,
+      ]}
+    >
+      <Image source={{ uri }} style={{ width, height }} />
     </View>
   );
 }

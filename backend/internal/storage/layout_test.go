@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hauph/camera/backend/internal/protocol"
 )
@@ -35,14 +36,14 @@ func TestSanitizeBlocksPathEscape(t *testing.T) {
 		"C:/Users",
 	}
 	for _, name := range cases {
-		key := KeyFor(day, name, protocol.TierOriginal, "DSC_4001.NEF")
+		key := FolderPath(day, name, protocol.TierOriginal)
 		for _, seg := range strings.Split(key, "/") {
 			if seg == "." || seg == ".." || seg == "" {
 				t.Errorf("tên %q tạo ra đoạn đường dẫn nguy hiểm %q trong khoá %q", name, seg, key)
 			}
 		}
-		// Khoá luôn phải có đúng ba đoạn: buổi chụp / thư mục con / tên file.
-		if n := strings.Count(key, "/"); n != 2 {
+		// Luôn đúng hai đoạn: buổi chụp / thư mục con.
+		if n := strings.Count(key, "/"); n != 1 {
 			t.Errorf("tên %q làm khoá có %d dấu gạch chéo: %q", name, n, key)
 		}
 	}
@@ -63,22 +64,6 @@ func TestFolderForTier(t *testing.T) {
 	}
 }
 
-// TestKeyForShape: bản gốc và bản đã chỉnh của CÙNG một ảnh nằm cạnh nhau trong
-// cùng thư mục cha, khác nhau đúng ở thư mục con.
-func TestKeyForShape(t *testing.T) {
-	day := time.Date(2026, 8, 30, 15, 0, 0, 0, time.UTC)
-
-	orig := KeyFor(day, "Minh & Lan", protocol.TierOriginal, "DSC_4001.NEF")
-	edit := KeyFor(day, "Minh & Lan", protocol.TierExport, "DSC_4001.jpg")
-
-	if orig != "2026-08-30 Minh & Lan/goc/DSC_4001.NEF" {
-		t.Errorf("khoá ảnh gốc: %q", orig)
-	}
-	if edit != "2026-08-30 Minh & Lan/da-chinh/DSC_4001.jpg" {
-		t.Errorf("khoá ảnh đã chỉnh: %q", edit)
-	}
-}
-
 func TestSanitizeTrimsAndCollapses(t *testing.T) {
 	day := time.Date(2026, 8, 30, 0, 0, 0, 0, time.UTC)
 
@@ -89,9 +74,9 @@ func TestSanitizeTrimsAndCollapses(t *testing.T) {
 	}
 
 	// Tên dài bị cắt, và không được để lại khoảng trắng ở cuối sau khi cắt.
-	long := SessionFolder(day, strings.Repeat("a", 200))
-	if len(long) > len("2026-08-30 ")+maxFolderNameLen {
-		t.Errorf("tên dài không bị cắt: %d ký tự", len(long))
+	long := SessionFolder(day, strings.Repeat("ẫ", 200))
+	if n := utf8.RuneCountInString(long); n != len("2026-08-30 ")+maxFolderNameLen || !utf8.ValidString(long) {
+		t.Errorf("tên dài cắt sai: %d ký tự, %q", n, long)
 	}
 	if strings.HasSuffix(long, " ") {
 		t.Error("cắt xong còn khoảng trắng ở cuối")

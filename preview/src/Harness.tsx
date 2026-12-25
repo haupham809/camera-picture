@@ -1,14 +1,22 @@
 import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { App } from '@app/App';
+import { App, type AppProps } from '@app/App';
+import { NEUTRAL } from '@app/color/adjust';
+import { createDemoCaptureSource } from '@app/capture/demoCaptureSource';
+import { PresetsScreen } from '@app/screens/PresetsScreen';
+import type { ShotView } from '@app/screens/types';
+import { applyCull, toRequest } from '@app/features/cull/selection';
+import { fromRecord, type PhotoLook } from '@app/state/look';
+import { toBasic } from '@app/state/presets';
+import { idleSnapshot } from '@app/state/tetherController';
+import type { Tether } from '@app/state/useTether';
+import { copyText, pickCubeFile, tabTokenStore } from './webAdapters';
 import { SignInScreen } from '@app/screens/SignInScreen';
 import { SessionsScreen } from '@app/screens/SessionsScreen';
 import { TetherScreen } from '@app/screens/TetherScreen';
 import { PhotoScreen } from '@app/screens/PhotoScreen';
 import { StorageScreen } from '@app/screens/StorageScreen';
 import { ClientReviewScreen } from '@app/screens/ClientReviewScreen';
-import { ColorScreen } from '@app/screens/ColorScreen';
-import { NEUTRAL_ADJUSTMENTS } from '@app/color/adjustments';
 import {
   demoCamera,
   demoPresets,
@@ -26,6 +34,10 @@ import type { StorageProvider } from '@app/account/types';
  * mà không phải bấm qua từng bước. Không có hash thì chạy ứng dụng thật với điều
  * hướng đầy đủ và gọi backend thật.
  *
+ * `#app-demo` cũng là ứng dụng thật với backend thật, nhưng cắm máy ảnh GIẢ, để đi
+ * hết luồng chụp → đồng bộ → chấm sao mà không cần thiết bị. Đổi địa chỉ backend
+ * bằng VITE_API_BASE; backend phải có địa chỉ bản xem trước trong CORS_ORIGINS.
+ *
  * Điểm quan trọng: các màn hình ở đây là ĐÚNG những màn hình chạy trên máy thật,
  * chỉ khác nguồn dữ liệu. Chúng thuần trình bày và nhận dữ liệu qua props, nên
  * bản xem trước không thể trôi lệch khỏi sản phẩm.
@@ -35,21 +47,56 @@ import type { StorageProvider } from '@app/account/types';
  * điện thoại giả — nhét khung giả vào sẽ khiến useWindowDimensions trả sai và bố
  * cục ở đây khác bố cục trên máy thật, tức là bản xem trước nói dối.
  */
+const env = (import.meta as { env?: { VITE_API_BASE?: string } }).env;
+
+// Dựng ngoài component: App đòi các adapter giữ nguyên tham chiếu, và một máy ảnh
+// giả mới ở mỗi lần vẽ sẽ kết nối lại không ngừng.
+const appProps: AppProps = {
+  ...(env?.VITE_API_BASE ? { baseUrl: env.VITE_API_BASE } : {}),
+  tokens: tabTokenStore,
+  pickCubeFile,
+  copyText,
+};
+let demoSource: ReturnType<typeof createDemoCaptureSource> | null = null;
+
+/** Máy ảnh phải tải cả RAW mới xem được, và không báo pin: chỉ vài đường capture có. */
+const heavyTether: Tether = {
+  ...idleSnapshot(),
+  available: true,
+  camera: { id: 'c', manufacturer: 'Nikon', model: 'Z 8', transport: 'usb', capabilities: ['remoteShutter'] },
+  previewNeedsFullDownload: true,
+  connect: async () => {},
+  disconnect: async () => {},
+  retry: () => {},
+  triggerShutter: async () => {},
+  browseCard: async () => [],
+  importItems: () => 0,
+  storageChanged: () => {},
+};
+
+const locked = { enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
+
 export function Harness() {
-  const shots = demoShots(12);
-  const shot = shots[0]!;
-  const [presetId, setPresetId] = useState('warm');
+  const [shots] = useState(() => demoShots(12));
+  const [shot, setShot] = useState<ShotView>(shots[0]!);
+  const [look, setLook] = useState<PhotoLook>({ ...NEUTRAL, presetId: 'warm', amount: 0.85 });
+  const [newShots, setNewShots] = useState<PhotoLook | null>({ ...NEUTRAL, presetId: 'film', amount: 0.7, exposure: 0.3 });
+  const [presets, setPresets] = useState(demoPresets);
+  const { presetId } = look;
   const [storage, setStorage] = useState<StorageProvider>('managed');
-  const [adjustments, setAdjustments] = useState(NEUTRAL_ADJUSTMENTS);
-  const [amount, setAmount] = useState(0.85);
-  const [colorShotId, setColorShotId] = useState<string | null>(null);
-  const [savedId, setSavedId] = useState<string | null>(null);
   const hash = typeof window !== 'undefined' ? window.location.hash.replace('#', '') : '';
 
   const screen = (() => {
     switch (hash) {
       case 'signin':
-        return <SignInScreen onSubmit={() => {}} onProvider={() => {}} />;
+        return (
+          <SignInScreen
+            apple={locked}
+            google={locked}
+            onEmail={async () => {}}
+            onOidc={async () => {}}
+          />
+        );
 
       case 'sessions':
         return (
@@ -57,6 +104,7 @@ export function Harness() {
             sessions={demoSessions}
             onOpenSession={() => {}}
             onOpenSettings={() => {}}
+            onCreateSession={async () => {}}
           />
         );
 
@@ -67,7 +115,8 @@ export function Harness() {
             shots={shots}
             camera={demoCamera}
             presets={demoPresets}
-            presetId={presetId}
+            newShotsLook={newShots}
+            onSetNewShotsLook={async l => setNewShots(l ? fromRecord(l) : null)}
             onOpenShot={() => {}}
             onBack={() => {}}
           />
@@ -82,85 +131,21 @@ export function Harness() {
             shots={[]}
             camera={null}
             presets={demoPresets}
-            presetId={presetId}
             onOpenShot={() => {}}
             onBack={() => {}}
           />
         );
 
       case 'tether-fulldownload':
-        // Máy ảnh KHÔNG lấy được preview nếu chưa tải cả file RAW, và không đọc
-        // được mức pin. Hai trạng thái này chỉ xuất hiện với một số đường capture
-        // nhất định, nên nếu không xem trước được thì sẽ không ai nhìn thấy chúng
-        // cho tới khi cắm đúng cái máy ảnh đó vào — lúc đó thì đã ở buổi chụp thật.
         return (
           <TetherScreen
             title="Minh & Lan — Tiệc cưới"
-            shots={shots}
-            camera={{ model: 'Nikon Z8', transport: 'usb' }}
-            previewNeedsFullDownload
+            shots={shots.map(x => ({ ...x, uri: '' }))}
+            camera={null}
+            tether={heavyTether}
             presets={demoPresets}
-            presetId={presetId}
             onOpenShot={() => {}}
             onBack={() => {}}
-          />
-        );
-
-      case 'color':
-        return (
-          <ColorScreen
-            shots={shots}
-            selectedId={colorShotId}
-            onSelect={setColorShotId}
-            presets={demoPresets}
-            presetId={presetId}
-            onPresetChange={setPresetId}
-            amount={amount}
-            onAmountChange={setAmount}
-            adjustments={adjustments}
-            onAdjust={setAdjustments}
-            onCommit={() => {}}
-            onReset={() => setAdjustments(NEUTRAL_ADJUSTMENTS)}
-            saved={[
-              { id: 'p1', name: 'Cưới ấm' },
-              { id: 'p2', name: 'Trong nhà 3200K' },
-            ]}
-            savedId={savedId}
-            onApplySaved={setSavedId}
-            onSavePreset={() => {}}
-            onDeletePreset={() => setSavedId(null)}
-            onExportDevice={() => {}}
-            onExportStorage={() => {}}
-            // Bản xem trước không xuất được: màu ở đây là xấp xỉ bằng CSS filter
-            // nên file xuất ra sẽ khác hẳn thứ máy thật tạo.
-            exportDisabledReason="Xuất ảnh chỉ chạy trên máy thật."
-          />
-        );
-
-      case 'color-empty':
-        // Trạng thái chưa có ảnh nào để chỉnh — màn hình đầu tiên người dùng
-        // thấy nếu mở tab này trước khi mở buổi chụp.
-        return (
-          <ColorScreen
-            shots={[]}
-            selectedId={null}
-            onSelect={() => {}}
-            presets={demoPresets}
-            presetId={presetId}
-            onPresetChange={setPresetId}
-            amount={amount}
-            onAmountChange={setAmount}
-            adjustments={adjustments}
-            onAdjust={setAdjustments}
-            onCommit={() => {}}
-            onReset={() => {}}
-            saved={[]}
-            savedId={null}
-            onApplySaved={() => {}}
-            onSavePreset={() => {}}
-            onDeletePreset={() => {}}
-            onExportDevice={() => {}}
-            onExportStorage={() => {}}
           />
         );
 
@@ -168,9 +153,26 @@ export function Harness() {
         return (
           <PhotoScreen
             shot={shot}
-            presets={demoPresets}
-            presetId={presetId}
-            onPresetChange={setPresetId}
+            presets={presets}
+            look={look}
+            onLookChange={(_id, next) => setLook(next)}
+            newShotsLook={newShots}
+            onSetNewShotsLook={async l => setNewShots(l ? fromRecord(l) : null)}
+            onCull={action =>
+              setShot(x => {
+                const { rating, flagged, rejected } = applyCull(
+                  toRequest({ ...x, imageId: x.id, revision: 0, updatedAt: '' }),
+                  action,
+                );
+                return { ...x, rating, flagged, rejected };
+              })
+            }
+            position={{ index: 1, total: shots.length }}
+            onNext={() => {}}
+            onExport={() => {}}
+            onCopyLook={() => {}}
+            onManagePresets={() => {}}
+            onSavePreset={async (name, a) => setPresets(p => [...p, { id: `own-${p.length}`, name, basic: toBasic(a) }])}
             onBack={() => {}}
             onClientMode={() => {}}
           />
@@ -182,6 +184,8 @@ export function Harness() {
             shot={shot}
             presets={demoPresets}
             presetId={presetId}
+            amount={look.amount}
+            adjustments={look}
             onExit={() => {}}
           />
         );
@@ -192,13 +196,38 @@ export function Harness() {
             options={demoStorageOptions}
             selected={storage}
             usage={demoUsage}
-            onSelect={setStorage}
+            onSelect={async p => setStorage(p)}
+            purchases={null}
+            drive={{ open: async () => {}, finish: async () => {}, status: null }}
+            account={{
+              email: 'minh@example.com',
+              linkable: [],
+              link: async () => false,
+              signOut: () => {},
+              signOutEverywhere: async () => {},
+            }}
             onBack={() => {}}
           />
         );
 
+      case 'presets':
+        return (
+          <PresetsScreen
+            presets={[...demoPresets.filter(p => p.id !== 'none'), { id: 'own', name: 'Cưới ấm', basic: { exposure: 0.5 } }]}
+            onRetry={() => {}}
+            onCreate={async () => {}}
+            onRename={async () => {}}
+            onDelete={async () => {}}
+            onBack={() => {}}
+          />
+        );
+
+      case 'app-demo':
+        demoSource ??= createDemoCaptureSource({ existingItems: 6 });
+        return <App {...appProps} captureSource={demoSource} />;
+
       default:
-        return <App />;
+        return <App {...appProps} />;
     }
   })();
 

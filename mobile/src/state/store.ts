@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ApiClient,
-  ApiError,
-  pullAllChanges,
-  type EditRecord,
-  type ImageRecord,
-  type Preset,
-  type SessionSummary,
-} from '../api/client';
-import type { StorageOption, StorageProvider, StorageUsage, User } from '../account/types';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
+import { ApiError, toApiError, type ApiClient } from '../api/client';
+import type { AuthProviders, StorageProvider } from '../account/types';
+import type { Observable } from './observable';
+import { createFeaturesApi } from '../features/api';
+import { BatchEditor } from './batchEditor';
+import { CullingWatcher } from './cullingReport';
+import { EventFeed, pollDelayMs, type FeedState } from './eventFeed';
+import { ExportTracker } from './exportTracker';
+import { probeFeatures, type FeaturesOff } from './features';
+import { ORIGINAL_PRESET, PresetStore, type PresetsState } from './presets';
+import { SessionList, type SessionListState } from './sessionList';
+import { SessionSync, type EditPatch, type SessionSyncState } from './sessionSync';
 
 /**
  * Tầng trạng thái nối API vào màn hình.
@@ -17,10 +20,10 @@ import type { StorageOption, StorageProvider, StorageUsage, User } from '../acco
  * gì về mạng. Nhờ vậy bản xem trước trong trình duyệt truyền dữ liệu mẫu vào
  * đúng những màn hình đó, và thứ nhìn thấy khi review chính là thứ chạy thật —
  * không phải một bản sao có thể trôi lệch theo thời gian.
+ *
+ * File này chỉ còn phần dính với React. Logic nằm ở các lớp bên cạnh
+ * (sessionSync, sessionList, presets), kiểm thử được trong Node.
  */
-
-/** Nhịp kéo delta khi đang mở một buổi chụp. */
-const SYNC_INTERVAL_MS = 5_000;
 
 export interface AsyncState<T> {
   data: T | null;
@@ -28,8 +31,16 @@ export interface AsyncState<T> {
   error: ApiError | null;
 }
 
-function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): AsyncState<T> & { reload: () => void } {
-  const [state, setState] = useState<AsyncState<T>>({ data: null, loading: true, error: null });
+/** `fn = null` nghĩa là chưa đến lúc tải (chưa đăng nhập, màn hình chưa mở). */
+function useAsync<T>(
+  fn: (() => Promise<T>) | null,
+  deps: unknown[],
+): AsyncState<T> & { reload: () => void } {
+  const [state, setState] = useState<AsyncState<T>>({
+    data: null,
+    loading: fn !== null,
+    error: null,
+  });
   const [tick, setTick] = useState(0);
 
   // Giữ tham chiếu hàm trong ref để không phải đưa nó vào deps — nếu đưa vào,
@@ -38,6 +49,10 @@ function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): AsyncState<T> & { r
   fnRef.current = fn;
 
   useEffect(() => {
+    if (!fnRef.current) {
+      setState({ data: null, loading: false, error: null });
+      return;
+    }
     let cancelled = false;
     setState(s => ({ ...s, loading: true }));
 
@@ -50,13 +65,7 @@ function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): AsyncState<T> & { r
         if (!cancelled) setState({ data, loading: false, error: null });
       })
       .catch(e => {
-        if (!cancelled) {
-          setState({
-            data: null,
-            loading: false,
-            error: e instanceof ApiError ? e : new ApiError('internal', String(e)),
-          });
-        }
+        if (!cancelled) setState({ data: null, loading: false, error: toApiError(e) });
       });
 
     return () => {
@@ -68,212 +77,237 @@ function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): AsyncState<T> & { r
   return { ...state, reload: useCallback(() => setTick(t => t + 1), []) };
 }
 
-export function useMe(client: ApiClient | null): AsyncState<User> {
-  return useAsync(async () => {
-    if (!client) throw new ApiError('unauthorized', 'chưa đăng nhập');
-    return client.me();
-  }, [client]);
+const noSubscription = () => () => {};
+
+export function useObservable<S>(store: Observable<S> | null, idle: S): S {
+  const read = store ? store.getSnapshot : () => idle;
+  return useSyncExternalStore(store ? store.subscribe : noSubscription, read, read);
+}
+
+/** Phương thức đăng nhập máy chủ đã bật. */
+export function useAuthProviders(
+  client: ApiClient | null,
+): AsyncState<AuthProviders> & { reload: () => void } {
+  return useAsync(client ? () => client.authProviders() : null, [client]);
 }
 
 export function useStorage(client: ApiClient | null) {
-  const options = useAsync(async () => {
-    if (!client) throw new ApiError('unauthorized', 'chưa đăng nhập');
-    return client.storageOptions();
-  }, [client]);
+  const options = useAsync(client ? () => client.storageOptions() : null, [client]);
+  const usage = useAsync(client ? () => client.storageUsage() : null, [client]);
+  const { reload: reloadOptions } = options;
+  const { reload: reloadUsage } = usage;
 
-  const usage = useAsync(async () => {
-    if (!client) throw new ApiError('unauthorized', 'chưa đăng nhập');
-    return client.storageUsage();
-  }, [client]);
+  const reload = useCallback(() => {
+    reloadOptions();
+    reloadUsage();
+  }, [reloadOptions, reloadUsage]);
 
+  /** NÉM lỗi: màn hình phải nói được vì sao lựa chọn không đổi. */
   const select = useCallback(
     async (p: StorageProvider) => {
       if (!client) return;
       await client.selectStorage(p);
-      options.reload();
-      usage.reload();
+      reload();
     },
-    [client, options, usage],
+    [client, reload],
   );
 
   return {
-    options: options.data?.options ?? ([] as StorageOption[]),
+    options: options.data?.options ?? [],
     selected: options.data?.selected ?? ('device' as StorageProvider),
-    usage: usage.data as StorageUsage | null,
-    loading: options.loading || usage.loading,
-    // Drive chưa cấu hình trên máy chủ trả 501; đó KHÔNG phải lỗi cần hiện cho
-    // người dùng, chỉ là tính năng chưa bật.
+    usage: usage.data,
+    loading: options.loading,
+    // Lỗi đọc dung lượng không chặn việc chọn nơi lưu, nên không báo ở đây. Phần
+    // chưa cấu hình (501) cũng vậy: đó là tính năng chưa bật, không phải lỗi.
     error: options.error?.isNotConfigured ? null : options.error,
     select,
+    reload,
   };
 }
 
-/**
- * Đồng bộ delta cho một buổi chụp.
- *
- * Giữ con trỏ revision và gộp các thay đổi vào bản đồ cục bộ. Đây là chỗ DUY
- * NHẤT trong app biết về con trỏ — rải logic này ra nhiều màn hình là cách chắc
- * chắn để hai màn hình lệch con trỏ nhau và một trong hai bỏ sót ảnh.
- */
+const IDLE_SYNC: SessionSyncState = {
+  images: [],
+  edits: new Map(),
+  revision: 0,
+  loading: false,
+  loaded: false,
+  error: null,
+  editError: null,
+  editErrorImageId: null,
+  sessionLook: null,
+};
+
+const IDLE_FEED: FeedState = { status: 'idle' };
+
+/** Đồng bộ delta cho buổi chụp đang mở. */
 export function useSessionSync(client: ApiClient | null, sessionId: string | null) {
-  const [images, setImages] = useState<Map<string, ImageRecord>>(new Map());
-  const [edits, setEdits] = useState<Map<string, EditRecord>>(new Map());
-  const [revision, setRevision] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
+  // Giữ lại các buổi đã mở thay vì dựng mới mỗi lần vào: chấm sao, thoát ra rồi
+  // vào lại ngay thì lệnh ghi còn đang bay, và một đối tượng mới sẽ đọc điểm CŨ
+  // từ server rồi ghi đè điểm mới ở lần gắn cờ kế tiếp.
+  const opened = useMemo(() => new Map<string, SessionSync>(), [client]);
 
-  // Con trỏ giữ trong ref chứ không chỉ trong state: hàm sync đọc nó, và nếu đọc
-  // từ state thì closure sẽ bắt giá trị cũ và kéo lại cùng một trang mãi mãi.
-  const cursor = useRef(0);
+  const session = useMemo(() => {
+    if (!client || !sessionId) return null;
+    const have = opened.get(sessionId);
+    if (have) return have;
+    const made = new SessionSync(client, sessionId);
+    opened.set(sessionId, made);
+    return made;
+  }, [client, sessionId, opened]);
 
-  const sync = useCallback(async () => {
-    if (!client || !sessionId) return;
-    setLoading(true);
-    try {
-      const page = await pullAllChanges(client, sessionId, cursor.current);
-      cursor.current = page.revision;
-      setRevision(page.revision);
-
-      if (page.images.length > 0) {
-        setImages(prev => {
-          const next = new Map(prev);
-          for (const img of page.images) {
-            // Ảnh đã xoá vẫn phải xử lý, không bỏ qua: đó là cách client biết
-            // gỡ nó khỏi danh sách.
-            if (img.deleted) next.delete(img.id);
-            else next.set(img.id, img);
-          }
-          return next;
-        });
-      }
-      if (page.edits.length > 0) {
-        setEdits(prev => {
-          const next = new Map(prev);
-          for (const e of page.edits) next.set(e.imageId, e);
-          return next;
-        });
-      }
-      setError(null);
-    } catch (e) {
-      setError(e instanceof ApiError ? e : new ApiError('internal', String(e)));
-    } finally {
-      setLoading(false);
-    }
-  }, [client, sessionId]);
-
-  // Đổi buổi chụp thì phải xoá sạch trạng thái cũ, kể cả con trỏ. Giữ lại con
-  // trỏ của buổi trước sẽ khiến buổi mới không kéo được gì cả.
-  useEffect(() => {
-    cursor.current = 0;
-    setImages(new Map());
-    setEdits(new Map());
-    setRevision(0);
-  }, [sessionId]);
-
-  useEffect(() => {
-    void sync();
-  }, [sync]);
-
-  /**
-   * Kéo delta định kỳ trong lúc buổi chụp đang mở.
-   *
-   * Không có vòng lặp này, client chỉ đồng bộ đúng MỘT lần lúc mở buổi chụp.
-   * Hai hậu quả, cái sau tệ hơn cái trước:
-   *
-   *  - Ảnh do thiết bị khác đẩy lên (iPad của trợ lý) không bao giờ hiện ra,
-   *    dù giao thức delta sinh ra chính là để làm việc đó.
-   *  - Ảnh của chính máy này, sau khi đẩy metadata lên, vẫn nằm ở trạng thái
-   *    "máy chủ chưa biết" mãi mãi. Màn hình chỉnh màu chỉ làm việc được với id
-   *    do máy chủ cấp, nên nó sẽ trống trơn trong khi lưới ảnh đầy ắp.
-   *
-   * 5 giây là mức đủ nhanh để không ai để ý, và vẫn rẻ: mỗi lần chỉ là một
-   * truy vấn theo con trỏ revision, thường trả về rỗng.
-   */
-  useEffect(() => {
-    if (!client || !sessionId) return;
-    const timer = setInterval(() => void sync(), SYNC_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [client, sessionId, sync]);
-
-  /**
-   * Cập nhật lạc quan cho chỉnh sửa.
-   *
-   * Người dùng chấm sao khi đang lướt hàng trăm ảnh; chờ mạng phản hồi mới đổi
-   * giao diện là trải nghiệm chậm rõ rệt. Ghi vào state ngay, và nếu server từ
-   * chối thì hoàn tác — thay vì để người dùng tưởng đã lưu.
-   */
-  const putEdit = useCallback(
-    async (imageId: string, patch: Partial<EditRecord>) => {
-      if (!client) return;
-      const before = edits.get(imageId);
-      const merged: EditRecord = {
-        imageId,
-        rating: patch.rating ?? before?.rating ?? 0,
-        flagged: patch.flagged ?? before?.flagged ?? false,
-        rejected: patch.rejected ?? before?.rejected ?? false,
-        presetId: patch.presetId ?? before?.presetId,
-        overrides: patch.overrides ?? before?.overrides,
-        revision: before?.revision ?? 0,
-        updatedAt: new Date().toISOString(),
-      };
-      setEdits(prev => new Map(prev).set(imageId, merged));
-
-      try {
-        const saved = await client.putEdit(imageId, {
-          rating: merged.rating,
-          flagged: merged.flagged,
-          rejected: merged.rejected,
-          presetId: merged.presetId,
-          overrides: merged.overrides,
-        });
-        setEdits(prev => new Map(prev).set(imageId, saved));
-        cursor.current = Math.max(cursor.current, saved.revision);
-        setRevision(cursor.current);
-      } catch (e) {
-        setEdits(prev => {
-          const next = new Map(prev);
-          if (before) next.set(imageId, before);
-          else next.delete(imageId);
-          return next;
-        });
-        setError(e instanceof ApiError ? e : new ApiError('internal', String(e)));
-      }
-    },
-    [client, edits],
-  );
-
-  const list = useMemo(
+  const state = useObservable(session, IDLE_SYNC);
+  const feed = useMemo(
     () =>
-      [...images.values()].sort((a, b) =>
-        // Mới nhất lên đầu: trong lúc chụp, tấm vừa vào là tấm người dùng muốn thấy.
-        b.capturedAt.localeCompare(a.capturedAt),
-      ),
-    [images],
+      client && session
+        ? new EventFeed({
+            endpoint: () => client.sessionEvents(session.sessionId),
+            onHint: () => void session.sync(),
+          })
+        : null,
+    [client, session],
+  );
+  const feedState = useObservable(feed, IDLE_FEED);
+
+  useEffect(() => {
+    if (!session) return;
+    void session.sync();
+  }, [session]);
+
+  // Luồng lời nhắc chỉ sống trong lúc màn hình buổi chụp mở, và nhường pin/mạng
+  // khi app vào nền; quay lại thì nối ngay và kéo bù.
+  useEffect(() => {
+    if (!feed) return;
+    if (AppState.currentState && AppState.currentState !== 'active') feed.setForeground(false);
+    const sub = AppState.addEventListener('change', next => feed.setForeground(next === 'active'));
+    feed.start();
+    return () => {
+      sub?.remove();
+      feed.stop();
+    };
+  }, [feed]);
+
+  // Có luồng trực tiếp thì nhịp kéo giãn ra; rớt luồng là quay lại 20 giây ngay.
+  const pollMs = pollDelayMs(feedState.status);
+  useEffect(() => {
+    if (!session) return;
+    const timer = setInterval(() => void session.sync(), pollMs);
+    return () => clearInterval(timer);
+  }, [session, pollMs]);
+
+  const sync = useCallback(async () => session?.sync(), [session]);
+  const putEdit = useCallback(
+    async (imageId: string, patch: EditPatch) => (await session?.putEdit(imageId, patch)) ?? null,
+    [session],
   );
 
-  return { images: list, edits, revision, loading, error, sync, putEdit };
+  return { ...state, sync, putEdit, session, feed: feedState.status };
+}
+
+const IDLE_LIST: SessionListState = {
+  sessions: [],
+  loading: false,
+  loadingMore: false,
+  hasMore: false,
+  error: null,
+  query: '',
+};
+
+/** Danh sách buổi chụp. Tải lại mỗi lần màn hình danh sách hiện ra. */
+export function useSessions(client: ApiClient | null, visible: boolean) {
+  const list = useMemo(() => (client ? new SessionList(client) : null), [client]);
+  const state = useObservable(list, IDLE_LIST);
+
+  // Số ảnh trong danh sách đổi sau mỗi buổi chụp, nên quay lại là phải tải lại.
+  useEffect(() => {
+    if (visible) void list?.reload();
+  }, [list, visible]);
+
+  return {
+    ...state,
+    reload: useCallback(() => void list?.reload(), [list]),
+    loadMore: useCallback(() => void list?.loadMore(), [list]),
+    search: useCallback((q: string) => list?.search(q), [list]),
+    rename: useCallback(
+      async (id: string, name: string, clientName: string) => list?.rename(id, name, clientName),
+      [list],
+    ),
+    remove: useCallback(async (id: string) => list?.remove(id), [list]),
+  };
+}
+
+const IDLE_PRESETS: PresetsState = {
+  presets: [ORIGINAL_PRESET],
+  loading: false,
+  loaded: false,
+  error: null,
+};
+
+export function usePresets(client: ApiClient | null) {
+  const store = useMemo(() => (client ? new PresetStore(client) : null), [client]);
+  const state = useObservable(store, IDLE_PRESETS);
+  useEffect(() => {
+    void store?.reload();
+  }, [store]);
+  return { ...state, store };
 }
 
 /**
- * Preset đã lưu của người dùng.
+ * Xuất ảnh, gợi ý, chia sẻ và sửa hàng loạt cho buổi chụp đang mở.
  *
- * Tách khỏi bảng màu dựng sẵn trong app: bảng màu là look (LUT), còn đây là
- * những bộ chỉnh tay người dùng tự lưu và mang sang tấm khác.
+ * Chỉ dựng đối tượng, KHÔNG đăng ký theo dõi: mỗi lượt hỏi tiến độ mà vẽ lại cả lưới
+ * vài trăm ảnh thì đang chụp cũng giật. Màn hình nào cần thì tự `useObservable`.
  */
-export function usePresets(
-  client: ApiClient | null,
-): AsyncState<Preset[]> & { reload: () => void } {
-  return useAsync(async () => {
-    if (!client) throw new ApiError('unauthorized', 'chưa đăng nhập');
-    return client.listPresets();
-  }, [client]);
-}
+export function useSessionTools(client: ApiClient | null, session: SessionSync | null) {
+  const api = useMemo(
+    () => (client ? createFeaturesApi((m, p, b) => client.request(m, p, b)) : null),
+    [client],
+  );
 
-export function useSessions(
-  client: ApiClient | null,
-): AsyncState<SessionSummary[]> & { reload: () => void } {
-  return useAsync(async () => {
-    if (!client) throw new ApiError('unauthorized', 'chưa đăng nhập');
-    return client.listSessions();
-  }, [client]);
+  const [off, setOff] = useState<FeaturesOff>({});
+  const inSession = session !== null;
+  useEffect(() => {
+    if (!api || !inSession) return;
+    let cancelled = false;
+    void probeFeatures(api).then(found => {
+      if (!cancelled) setOff(found);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, inSession]);
+
+  // Giữ theo buổi chụp: ra danh sách rồi quay lại vẫn thấy lượt xuất đang chạy.
+  const trackers = useMemo(() => new Map<string, ExportTracker>(), [api]);
+  // Đăng xuất là phải thôi hỏi, nếu không câu 401 về muộn sẽ báo "phiên hết hạn" cho
+  // người vừa chủ động thoát.
+  useEffect(() => () => trackers.forEach(t => t.stop()), [trackers]);
+  const exporter = useMemo(() => {
+    if (!api || !session) return null;
+    const have = trackers.get(session.sessionId);
+    if (have) return have;
+    const made = new ExportTracker(api);
+    trackers.set(session.sessionId, made);
+    return made;
+  }, [api, session, trackers]);
+
+  const culling = useMemo(
+    () => (api && session ? new CullingWatcher(api, session.sessionId) : null),
+    [api, session],
+  );
+  useEffect(() => () => culling?.stop(), [culling]);
+
+  const batch = useMemo(
+    () =>
+      session
+        ? new BatchEditor(async (id, patch) => {
+            const error = await session.putEdit(id, patch);
+            // Lô tự báo số ảnh hỏng; để lại lỗi riêng lẻ là báo hai lần.
+            if (error) session.dismissEditError();
+            return error;
+          })
+        : null,
+    [session],
+  );
+
+  return { api, off, exporter, culling, batch };
 }

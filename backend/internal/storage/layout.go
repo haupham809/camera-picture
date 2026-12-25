@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"path"
 	"strings"
 	"time"
 	"unicode"
@@ -9,7 +8,7 @@ import (
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
-// Cấu trúc thư mục trong kho lưu trữ, giống nhau ở mọi nhà cung cấp:
+// Cây thư mục người dùng thấy trong Drive của họ:
 //
 //	2026-08-30 Minh & Lan/
 //	  goc/          ảnh gốc lấy từ máy ảnh
@@ -69,24 +68,15 @@ func FolderForTier(tier protocol.AssetTier) string {
 	}
 }
 
-// ObjectKey dựng khoá đầy đủ của một file.
-//
-// Với S3/MinIO đây là khoá object (dấu gạch chéo chỉ là quy ước hiển thị); với
-// Drive, mỗi đoạn là một thư mục thật. Cả hai dùng chung một chuỗi để đường dẫn
-// nhìn thấy trong Drive khớp với khoá lưu trong cơ sở dữ liệu.
-func ObjectKey(sessionFolder, folder, filename string) string {
-	return path.Join(sanitizeSegment(sessionFolder), folder, sanitizeSegment(filename))
-}
-
-// KeyFor là đường tắt cho trường hợp thường gặp nhất.
-func KeyFor(startedAt time.Time, sessionName string, tier protocol.AssetTier, filename string) string {
-	return ObjectKey(SessionFolder(startedAt, sessionName), FolderForTier(tier), filename)
+// FolderPath là đường dẫn thư mục của một file, tính từ thư mục gốc của app.
+func FolderPath(startedAt time.Time, sessionName string, tier protocol.AssetTier) string {
+	return SessionFolder(startedAt, sessionName) + "/" + FolderForTier(tier)
 }
 
 // sanitizeSegment làm sạch một đoạn đường dẫn.
 //
-// Ba thứ bắt buộc phải chặn, và cả ba đều bắt nguồn từ dữ liệu do NGƯỜI DÙNG
-// đặt (tên buổi chụp, tên file trên thẻ):
+// Ba thứ bắt buộc phải chặn, và cả ba đều bắt nguồn từ tên buổi chụp do NGƯỜI DÙNG
+// đặt:
 //
 //  1. Dấu gạch chéo — cho phép đi thì tên buổi chụp "a/b" tạo thêm một cấp thư
 //     mục, và ".." leo ngược lên trên cả thư mục gốc.
@@ -134,8 +124,9 @@ func sanitizeSegment(s string) string {
 	// dấu chấm bị ẩn trên hệ tệp kiểu Unix, và một cái tên mở đầu bằng gạch
 	// ngang trông như lỗi.
 	out := strings.Trim(b.String(), " .-")
-	if len(out) > maxFolderNameLen {
-		out = strings.Trim(out[:maxFolderNameLen], " .-")
+	// Cắt theo ký tự: cắt theo byte sẽ chẻ đôi một chữ có dấu và ra tên hỏng.
+	if r := []rune(out); len(r) > maxFolderNameLen {
+		out = strings.Trim(string(r[:maxFolderNameLen]), " .-")
 	}
 	return out
 }

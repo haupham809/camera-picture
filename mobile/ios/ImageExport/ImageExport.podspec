@@ -1,5 +1,5 @@
 #
-# Tầng capture đóng gói thành pod cục bộ.
+# Phần ghi và gửi file ảnh đóng gói thành pod cục bộ.
 #
 # Vì sao là pod chứ không phải kéo file vào Xcode bằng tay: kéo tay có nghĩa là
 # dự án chỉ build được trên máy của người đã kéo, và không ai kiểm chứng được
@@ -35,9 +35,4 @@ Pod::Spec.new do |s|
   s.source_files = '*.{swift,h,m,mm}'
 
   s.dependency 'React-Core'
-
-  # CascableCore KHÔNG khai ở đây. Nó là SDK thương mại phân phối qua Swift
-  # Package Manager (Cascable/cascablecore-distribution) và không được commit
-  # vào repo — thêm nó vào target app trong Xcode sau khi có license.
-  # Xem docs/adr/0001-capture-strategy.md.
 end

@@ -95,30 +95,26 @@ fi
 
 # --- Nối native module vào Podfile ------------------------------------------
 #
-# `use_native_modules!` chỉ autolink những gì nằm trong node_modules. CaptureSource
-# nằm trong repo nên phải khai tường minh.
+# `use_native_modules!` chỉ autolink những gì nằm trong node_modules. Các module
+# của app nằm trong repo nên phải khai tường minh.
 
 PODFILE="$IOS_DIR/Podfile"
 [ -f "$PODFILE" ] || die "không thấy Podfile ở $PODFILE"
 
-if grep -q "pod 'ImageExport'" "$PODFILE"; then
-  say "Podfile đã khai native module của repo"
-else
-  say "Thêm native module của repo vào Podfile"
-  awk '
+# Kiểm từng pod một: Podfile từ lần chạy trước có thể mới khai một phần.
+for POD in CaptureSource ImageExport SecureStore; do
+  if grep -q "pod '$POD'" "$PODFILE"; then
+    say "Podfile đã khai $POD"
+    continue
+  fi
+  say "Thêm $POD vào Podfile"
+  awk -v line="  pod '$POD', :path => './$POD'" '
     { print }
-    /use_native_modules!/ && !done {
-      print "";
-      print "  # Native module nằm trong repo, không phải trong node_modules, nên";
-      print "  # autolink không thấy. Xem podspec trong từng thư mục.";
-      print "  pod '\''CaptureSource'\'', :path => '\''./CaptureSource'\''";
-      print "  pod '\''ImageExport'\'', :path => '\''./ImageExport'\''";
-      done = 1;
-    }
+    /use_native_modules!/ && !done { print line; done = 1 }
   ' "$PODFILE" > "$PODFILE.tmp" && mv "$PODFILE.tmp" "$PODFILE"
 
-  grep -q "pod 'ImageExport'" "$PODFILE" || die "không chèn được vào Podfile — sửa tay: pod 'CaptureSource' và pod 'ImageExport'"
-fi
+  grep -q "pod '$POD'" "$PODFILE" || die "không chèn được vào Podfile — sửa tay: pod '$POD', :path => './$POD'"
+done
 
 # --- Định danh app ------------------------------------------------------------
 #
@@ -179,6 +175,8 @@ plist_set_string CFBundleDisplayName 'hfoto'
 
 plist_set_string NSCameraUsageDescription 'Kết nối với máy ảnh của bạn để nhận ảnh trong lúc chụp.'
 plist_set_string NSLocalNetworkUsageDescription 'Kết nối Wi-Fi trực tiếp tới máy ảnh của bạn.'
+# Mục "Lưu hình ảnh" trong bảng chia sẻ cần quyền này; thiếu là iOS tắt app ngay.
+plist_set_string NSPhotoLibraryAddUsageDescription 'Lưu ảnh đã chỉnh màu vào thư viện ảnh của bạn.'
 
 /usr/libexec/PlistBuddy -c 'Delete :NSBonjourServices' "$PLIST" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c 'Add :NSBonjourServices array' "$PLIST"

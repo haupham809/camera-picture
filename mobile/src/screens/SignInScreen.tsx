@@ -1,7 +1,10 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Button, Divider, Field } from '../ui/components';
-import { colors, radius, spacing, typography } from '../ui/theme';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { ProviderState } from '../state/authOptions';
+import { credentialProblem } from '../state/messages';
+import { Button, Divider, Field, Input, Notice } from '../ui/components';
+import { colors, spacing, typography } from '../ui/theme';
+import { useAction } from '../ui/useAction';
 
 /**
  * Màn hình đăng nhập.
@@ -14,118 +17,154 @@ import { colors, radius, spacing, typography } from '../ui/theme';
  * Xem docs/adr/0002-auth-and-storage.md.
  */
 export function SignInScreen({
-  onSubmit,
-  onProvider,
-  busy = false,
-  error = null,
+  apple,
+  google,
+  onEmail,
+  onOidc,
+  notice,
 }: {
-  /**
-   * Đăng nhập hoặc đăng ký bằng email.
-   *
-   * Màn hình KHÔNG tự gọi mạng: nó nhận hàm này và hiển thị `busy`/`error` do
-   * bên ngoài truyền vào. Nhờ vậy bản xem trước trong trình duyệt dựng được mọi
-   * trạng thái — kể cả trạng thái lỗi — mà không cần máy chủ.
-   */
-  onSubmit: (email: string, password: string, mode: 'signIn' | 'signUp') => void;
-  /** Apple/Google. Không truyền thì hai nút đó bị vô hiệu hoá. */
-  onProvider?: (provider: 'apple' | 'google') => void;
-  busy?: boolean;
-  error?: string | null;
+  apple: ProviderState;
+  google: ProviderState;
+  /** Ném lỗi khi hỏng — màn hình này tự hiển thị. */
+  onEmail: (email: string, password: string, isSignUp: boolean) => Promise<void>;
+  onOidc: (provider: 'apple' | 'google') => Promise<void>;
+  /** Ví dụ: vì sao người dùng bị đưa về đây giữa chừng. */
+  notice?: string | null;
 }) {
   const [mode, setMode] = useState<'choose' | 'email'>('choose');
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const { busy, error, setError, run } = useAction();
+
+  const submit = () => {
+    const problem = credentialProblem(email, password, isSignUp);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    void run(() => onEmail(email.trim(), password, isSignUp), isSignUp ? 'signup' : 'signin');
+  };
+
+  const goto = (next: 'choose' | 'email') => {
+    setError(null);
+    setMode(next);
+  };
 
   return (
-    <ScrollView contentContainerStyle={s.wrap}>
+    <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
       <View style={s.brand}>
         <Text style={s.logo}>◐</Text>
         <Text style={s.title}>hfoto</Text>
         <Text style={s.tagline}>Màu của bạn, ngay tại buổi chụp</Text>
       </View>
 
-      {mode === 'choose' ? (
-        <View style={s.stack}>
-          <Button
-            label="Đăng nhập với Apple"
-            icon=""
-            disabled={busy || !onProvider}
-            onPress={() => onProvider?.('apple')}
-          />
-          <Button
-            label="Đăng nhập với Google"
-            icon="G"
-            variant="secondary"
-            disabled={busy || !onProvider}
-            onPress={() => onProvider?.('google')}
-          />
+      <View style={s.stack}>
+        {notice ? <Notice tone="info">{notice}</Notice> : null}
+        {error ? <Notice tone="danger">{error}</Notice> : null}
 
-          <View style={s.orRow}>
-            <View style={s.orLine} />
-            <Text style={s.orText}>hoặc</Text>
-            <View style={s.orLine} />
-          </View>
-
-          <Button label="Dùng email" variant="ghost" onPress={() => setMode('email')} />
-        </View>
-      ) : (
-        <View style={s.stack}>
-          <Field label="Email">
-            <TextInput
-              value={email}
-              onChangeText={setEmail}
-              style={s.input}
-              placeholder="ban@example.com"
-              placeholderTextColor={colors.textFaint}
-              autoCapitalize="none"
-              keyboardType="email-address"
+        {mode === 'choose' ? (
+          <>
+            <Button
+              label="Đăng nhập với Apple"
+              icon=""
+              disabled={!apple.enabled || busy}
+              onPress={() => void run(() => onOidc('apple'), 'oidc')}
             />
-          </Field>
-
-          <Field
-            label="Mật khẩu"
-            hint={isSignUp ? 'Tối thiểu 12 ký tự. Độ dài quan trọng hơn ký tự đặc biệt.' : undefined}
-          >
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              style={s.input}
-              secureTextEntry
-              placeholder="••••••••••••"
-              placeholderTextColor={colors.textFaint}
+            <Button
+              label="Đăng nhập với Google"
+              icon="G"
+              variant="secondary"
+              disabled={!google.enabled || busy}
+              onPress={() => void run(() => onOidc('google'), 'oidc')}
             />
-          </Field>
+            {apple.reason || google.reason ? (
+              <Text style={s.reason}>
+                {apple.reason === google.reason
+                  ? `Apple và Google chưa dùng được: ${lowerFirst(apple.reason)}`
+                  : [
+                      apple.reason && `Apple: ${lowerFirst(apple.reason)}`,
+                      google.reason && `Google: ${lowerFirst(google.reason)}`,
+                    ]
+                      .filter(Boolean)
+                      .join('\n')}
+              </Text>
+            ) : null}
 
-          <Button
-            label={isSignUp ? 'Tạo tài khoản' : 'Đăng nhập'}
-            loading={busy}
-            // Chặn ở đây thay vì báo lỗi sau khi gọi máy chủ: một vòng mạng chỉ
-            // để biết ô còn trống là lãng phí, và người dùng thấy chậm.
-            disabled={busy || email.trim() === '' || password === ''}
-            onPress={() => onSubmit(email.trim(), password, isSignUp ? 'signUp' : 'signIn')}
-          />
+            <View style={s.orRow}>
+              <View style={s.orLine} />
+              <Text style={s.orText}>hoặc</Text>
+              <View style={s.orLine} />
+            </View>
 
-          <Pressable onPress={() => setIsSignUp(v => !v)} style={s.switchRow}>
-            <Text style={s.switchText}>
-              {isSignUp ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký'}
-            </Text>
-          </Pressable>
+            <Button label="Dùng email" variant="ghost" onPress={() => goto('email')} />
+          </>
+        ) : (
+          <>
+            <Field label="Email">
+              <Input
+                value={email}
+                onChangeText={setEmail}
+                placeholder="ban@example.com"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                keyboardType="email-address"
+              />
+            </Field>
 
-          <Divider />
-          <Button label="Quay lại" variant="ghost" onPress={() => setMode('choose')} />
-        </View>
-      )}
+            <Field
+              label="Mật khẩu"
+              hint={
+                isSignUp
+                  ? 'Tối thiểu 12 ký tự. Độ dài quan trọng hơn ký tự đặc biệt.'
+                  : undefined
+              }
+            >
+              <Input
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                autoCapitalize="none"
+                placeholder="••••••••••••"
+                autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                onSubmitEditing={submit}
+              />
+            </Field>
 
-      {/* Lỗi hiện ở CẢ hai chế độ: đăng nhập Apple/Google hỏng thì thông báo
-          cũng phải thấy được, không chỉ riêng luồng email. */}
-      {error ? <Text style={s.error}>{error}</Text> : null}
+            <Button
+              label={isSignUp ? 'Tạo tài khoản' : 'Đăng nhập'}
+              loading={busy}
+              onPress={submit}
+            />
+
+            <Pressable
+              onPress={() => {
+                setError(null);
+                setIsSignUp(v => !v);
+              }}
+              style={s.switchRow}
+            >
+              <Text style={s.switchText}>
+                {isSignUp ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký'}
+              </Text>
+            </Pressable>
+
+            <Divider />
+            <Button label="Quay lại" variant="ghost" onPress={() => goto('choose')} />
+          </>
+        )}
+      </View>
 
       <Text style={s.legal}>
         Tiếp tục nghĩa là bạn đồng ý với Điều khoản sử dụng và Chính sách quyền riêng tư.
       </Text>
     </ScrollView>
   );
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 const s = StyleSheet.create({
@@ -146,24 +185,7 @@ const s = StyleSheet.create({
   orLine: { flex: 1, height: 1, backgroundColor: colors.border },
   orText: { ...typography.caption, color: colors.textFaint },
 
-  input: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    color: colors.text,
-    fontSize: 15,
-  },
-
-  error: {
-    ...typography.caption,
-    color: colors.danger,
-    textAlign: 'center',
-    marginTop: spacing.lg,
-    lineHeight: 18,
-  },
+  reason: { ...typography.caption, color: colors.textMuted, textAlign: 'center', lineHeight: 18 },
 
   switchRow: { alignItems: 'center', paddingVertical: spacing.sm },
   switchText: { ...typography.caption, color: colors.accent },

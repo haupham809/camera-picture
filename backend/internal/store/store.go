@@ -13,15 +13,32 @@ import (
 	"time"
 
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
 )
 
 var (
 	ErrNotFound = errors.New("không tìm thấy")
 	ErrConflict = errors.New("xung đột")
+	// ErrInvalidCursor: con trỏ phân trang do client gửi không dùng được.
+	ErrInvalidCursor = errors.New("con trỏ phân trang không hợp lệ")
 	// ErrInvalidInput dành cho dữ liệu mà chỉ tầng store mới kiểm được — ví dụ
 	// ảnh trỏ tới máy ảnh của người khác. Tách khỏi ErrNotFound để tầng HTTP trả
 	// 400 chứ không phải 404: đây là lỗi của client, không phải thiếu tài nguyên.
 	ErrInvalidInput = errors.New("dữ liệu không hợp lệ")
+)
+
+const (
+	// ObjectGCDelay là thời gian chờ trước khi xoá object không còn ai dùng.
+	//
+	// Phải DÀI HƠN hạn của URL upload (30 phút): xoá sớm hơn thì client vẫn còn URL
+	// hợp lệ để ghi lại đúng khoá đó, và object mới sẽ không còn ai dọn.
+	ObjectGCDelay = time.Hour
+	// UploadGrace là hạn để client xác nhận một upload. Dài hẳn, vì buổi chụp thật
+	// có thể mất mạng nhiều giờ giữa lúc tải xong và lúc báo được cho server.
+	UploadGrace = 24 * time.Hour
+
+	DefaultSessionLimit = 50
+	MaxSessionLimit     = 200
 )
 
 type Session struct {
@@ -33,6 +50,8 @@ type Session struct {
 	// Revision là đồng hồ logic của buổi chụp. Xem chú thích trong
 	// migrations/0001_init.sql về việc vì sao không dùng timestamp.
 	Revision int64
+	// Look là màu cho ảnh chụp tiếp; nil là không đặt.
+	Look *protocol.Look
 }
 
 // Camera là một thân máy đã ghép nối với tài khoản.
@@ -50,21 +69,6 @@ type Camera struct {
 	LastSeenAt   time.Time
 }
 
-// SessionSummary là buổi chụp kèm số ảnh, dành riêng cho màn hình danh sách.
-//
-// Đếm ở tầng store chứ không để client tự đếm: client chỉ có những ảnh nó đã
-// đồng bộ, mà phần lớn buổi chụp thì nó chưa đồng bộ gì cả — con số hiển thị sẽ
-// là 0 cho mọi buổi chụp cũ.
-type SessionSummary struct {
-	Session
-	// Không tính ảnh đã xoá mềm: người dùng đã xoá thì không muốn thấy chúng
-	// trong số đếm nữa.
-	ImageCount int
-}
-
-// MaxSessionList là trần số buổi chụp trả về trong một lần liệt kê.
-const MaxSessionList = 200
-
 // BatchResult tách created và updated để client biết lô vừa gửi có thật sự thay
 // đổi gì không — hữu ích khi chẩn đoán vòng lặp retry.
 type BatchResult struct {
@@ -74,16 +78,74 @@ type BatchResult struct {
 	Revision int64
 }
 
+// ClampSessionLimit đặt ở đây để mọi bản triển khai phân trang giống hệt nhau.
+func ClampSessionLimit(n int) int {
+	switch {
+	case n <= 0:
+		return DefaultSessionLimit
+	case n > MaxSessionLimit:
+		return MaxSessionLimit
+	default:
+		return n
+	}
+}
+
+// SessionSummary là một dòng trong danh sách buổi chụp.
+type SessionSummary struct {
+	Session
+	// ShotCount chỉ đếm ảnh chưa xoá.
+	ShotCount int
+}
+
+// SessionCursor trỏ tới buổi chụp CUỐI của trang trước.
+//
+// Phân trang theo khoá chứ không theo OFFSET: người dùng tạo buổi chụp mới trong
+// lúc đang cuộn thì OFFSET trượt đi một dòng và trang sau lặp lại bản ghi. Có ID
+// vì hai buổi chụp trùng StartedAt là chuyện có thật.
+type SessionCursor struct {
+	StartedAt time.Time
+	ID        string
+}
+
+// AssetCommit là một asset ĐÃ được nơi lưu trữ xác minh.
+//
+// Tách khỏi protocol.ConfirmAssetRequest có chủ ý: kiểu kia là lời khai của client,
+// kiểu này là sự thật, và trộn hai thứ chính là cách hạn mức từng bị bỏ qua.
+type AssetCommit struct {
+	Tier       protocol.AssetTier
+	Provider   storage.ProviderID
+	StorageKey string
+	ByteSize   int64
+	Width      int
+	Height     int
+	// QuotaBytes là hạn mức phải cưỡng chế; âm nghĩa là không áp dụng.
+	QuotaBytes int64
+}
+
+// DeleteObjectFunc xoá một object khỏi nơi lưu trữ. Xoá object không tồn tại phải
+// được coi là thành công, vì lần dọn trước có thể đã xoá xong rồi mới đứt.
+type DeleteObjectFunc func(ctx context.Context, p storage.ProviderID, userID, key string) error
+
 type Store interface {
+	// ListSessions trả các buổi chụp của người dùng, mới nhất trước.
+	//
+	// query lọc theo tên buổi chụp và tên khách, theo từng từ, không phân biệt hoa thường
+	// và dấu (xem SearchWords). Rỗng là không lọc.
+	ListSessions(ctx context.Context, userID, query string, limit int, before *SessionCursor) ([]SessionSummary, error)
 	CreateSession(ctx context.Context, userID, name, clientName string, startedAt time.Time) (Session, error)
 	GetSession(ctx context.Context, sessionID string) (Session, error)
-
-	// ListSessions trả về buổi chụp của MỘT người dùng, mới nhất trước.
+	RenameSession(ctx context.Context, sessionID, name, clientName string) (Session, error)
+	// SetSessionLook đặt màu cho ảnh chụp tiếp; nil là tắt.
 	//
-	// Lọc theo userID nằm ở đây chứ không ở tầng HTTP: quên một lần lọc ở tầng
-	// trên là lộ toàn bộ buổi chụp của người khác, còn quên ở đây thì mọi bản
-	// triển khai đều trượt bộ test tuân thủ.
-	ListSessions(ctx context.Context, userID string, limit int) ([]SessionSummary, error)
+	// Ảnh đã có trong buổi KHÔNG đổi: mỗi ảnh nhận màu đang đặt vào lúc
+	// BatchUpsertImages tạo ra nó, và gửi lại ảnh đó không bao giờ đổi màu này.
+	SetSessionLook(ctx context.Context, sessionID string, look *protocol.Look) (Session, error)
+	// DeleteSession xoá HẲN buổi chụp cùng ảnh, chỉnh sửa và link chia sẻ của nó, trả
+	// lại dung lượng ngay và lên lịch xoá file managed.
+	//
+	// Khác xoá từng ảnh, ở đây không cần giữ bia mộ: client đang mở buổi chụp này sẽ
+	// nhận 404 cho cả buổi. File trong Drive của người dùng không bị đụng tới.
+	DeleteSession(ctx context.Context, sessionID string) error
 
 	// RegisterCamera ghi nhận một thân máy và trả về bản ghi của nó.
 	//
@@ -94,27 +156,6 @@ type Store interface {
 	RegisterCamera(ctx context.Context, userID string, in protocol.RegisterCameraRequest) (Camera, error)
 
 	GetCamera(ctx context.Context, cameraID string) (Camera, error)
-
-	// CreatePreset lưu một look của người dùng và trả về bản ghi đã có id.
-	//
-	// Nhận thẳng protocol.Preset chứ không có kiểu request riêng: preset là một
-	// tài liệu có version, và `body` trong cơ sở dữ liệu chính là tài liệu đó.
-	// Thêm một kiểu trung gian nghĩa là có hai định nghĩa cho cùng một thứ.
-	CreatePreset(ctx context.Context, userID string, p protocol.Preset) (protocol.Preset, error)
-
-	// ListPresets trả về preset CHƯA XOÁ của một người dùng, mới nhất trước.
-	//
-	// Lọc theo người dùng nằm ở đây chứ không ở tầng HTTP, cùng lý do với
-	// ListSessions: quên một lần lọc là lộ toàn bộ preset của người khác.
-	ListPresets(ctx context.Context, userID string) ([]protocol.Preset, error)
-
-	// SoftDeletePreset đánh dấu xoá. KHÔNG xoá hẳn: ảnh đã chỉnh vẫn trỏ tới
-	// preset này, và xoá cứng sẽ làm mất dấu vết "tấm này dùng look nào".
-	SoftDeletePreset(ctx context.Context, presetID string) error
-
-	// GetPreset trả về preset và id CHỦ SỞ HỮU — cái sau cần cho việc kiểm quyền
-	// trước khi xoá, và để nó ở đây thì tầng HTTP không phải tự truy ngược.
-	GetPreset(ctx context.Context, presetID string) (protocol.Preset, string, error)
 
 	// BatchUpsertImages ghi metadata một lô ảnh. PHẢI idempotent theo ClientID:
 	// buổi chụp thật hay rớt mạng và client buộc phải retry mù.
@@ -130,12 +171,34 @@ type Store interface {
 	Changes(ctx context.Context, sessionID string, since int64, limit int) (protocol.ChangesResponse, error)
 
 	PutEdit(ctx context.Context, imageID string, in protocol.PutEditRequest) (protocol.EditRecord, error)
-	ConfirmAsset(ctx context.Context, imageID string, in protocol.ConfirmAssetRequest) error
+
+	// ConfirmAsset gắn asset vào ảnh VÀ cập nhật dung lượng đã dùng trong cùng một
+	// bước nguyên tử. Dung lượng thay đổi đúng bằng (mới - cũ), nên retry mù cộng
+	// 0 và thay tier không cộng dồn bản cũ.
+	//
+	// Vượt hạn mức thì trả storage.ErrQuotaExceeded và lên lịch xoá object. Asset cũ
+	// còn nguyên, TRỪ KHI bản mới đã ghi đè lên chính khoá của nó — khi đó bản cũ
+	// không còn tồn tại nên asset bị gỡ. Ảnh đã xoá trả ErrNotFound.
+	ConfirmAsset(ctx context.Context, imageID string, in AssetCommit) error
+
+	// Used trả dung lượng managed đã dùng của người dùng.
+	Used(ctx context.Context, userID string) (int64, error)
+
+	// DeferObjectDelete lên lịch xoá một object vào thời điểm notBefore, trừ khi nó
+	// được ConfirmAsset trước đó. Gọi lại sẽ dời lịch.
+	DeferObjectDelete(ctx context.Context, p storage.ProviderID, userID, key string, notBefore time.Time) error
+	// PurgeObjects xoá các object đã tới hạn, tối đa limit. Object đang được một
+	// asset dùng thì KHÔNG bao giờ bị xoá. Xoá lỗi thì thử lại ở lần chạy sau.
+	PurgeObjects(ctx context.Context, limit int, del DeleteObjectFunc) (int, error)
 
 	GetImage(ctx context.Context, imageID string) (protocol.ImageRecord, error)
+	// GetEdit trả bản ghi rỗng (Revision 0) khi ảnh chưa từng được chỉnh.
+	GetEdit(ctx context.Context, imageID string) (protocol.EditRecord, error)
 	// SessionOfImage cần cho việc phân quyền và cấp phát revision.
 	SessionOfImage(ctx context.Context, imageID string) (string, error)
 
+	// SoftDeleteImage giữ lại bản ghi nhưng giải phóng asset managed: trả lại dung
+	// lượng ngay và lên lịch xoá object. File trong Drive của người dùng không bị đụng.
 	SoftDeleteImage(ctx context.Context, imageID string) error
 }
 

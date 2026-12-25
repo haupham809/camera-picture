@@ -1,0 +1,117 @@
+/* Bảng màu và khoảng cách lấy từ mobile/src/ui/theme.ts. Nền tối trung tính là yêu
+   cầu chức năng: khách đang phán xét MÀU, giao diện sáng hay ngả sắc sẽ làm lệch. */
+:root {
+  --canvas: #141416; --background: #0b0b0d; --surface: #1a1a1d; --raised: #232327;
+  --border: #2e2e33; --control: #74747d; --text: #f2f2f4; --muted: #a0a0a8; --accent: #4c8dff;
+  --danger: #ff5c5c; --flagged: #f0b849;
+  --row: 150px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { background: var(--background); color: var(--text); -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 400 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+h1 { font-size: 22px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+h1:focus { outline: none; }
+.defs { position: absolute; width: 0; height: 0; }
+svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.btn, .icon { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font: inherit; font-weight: 600; color: var(--text); background: var(--raised); border: 1px solid var(--border);
+  border-radius: 10px; padding: 0 16px; cursor: pointer; touch-action: manipulation; }
+.icon { padding: 0; background: transparent; border-color: transparent; }
+.btn[aria-pressed="true"] { border-color: var(--text); }
+/* Chữ tối trên nền nhấn: trắng trên #4c8dff chỉ đạt 3,2:1. */
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--background); }
+button:disabled, [aria-disabled="true"] { opacity: .4; cursor: default; }
+.heart[aria-pressed="true"] svg { fill: var(--flagged); stroke: var(--flagged); }
+
+.center { max-width: 420px; margin: 0 auto; padding: 18vh 24px 32px; display: grid; gap: 12px; }
+.center p { color: var(--muted); }
+form { display: grid; gap: 8px; }
+label { font-size: 13px; font-weight: 600; color: var(--muted); }
+/* 16px: nhỏ hơn thì Safari trên iPhone tự phóng to trang khi chạm vào ô nhập. */
+input, textarea { width: 100%; min-height: 44px; font: inherit; font-size: 16px; color: var(--text); background: var(--canvas);
+  border: 1px solid var(--control); border-radius: 10px; padding: 10px 12px; }
+textarea { resize: vertical; }
+::placeholder { color: var(--muted); opacity: 1; }
+.error { color: var(--danger) !important; }
+.error:empty { display: none; }
+.hint { font-size: 13px; color: var(--muted); }
+
+#gallery > header { padding: max(24px, env(safe-area-inset-top)) 16px 12px; display: grid; gap: 4px; }
+#summary { color: var(--muted); }
+.filters { display: flex; gap: 8px; margin-top: 12px; }
+.downloads { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+#fav-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Lưới giữ đúng tỉ lệ từng ảnh. Cắt vuông cho gọn là giấu mất bố cục — thứ khách
+   đang được nhờ đánh giá. */
+#grid { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; }
+#grid::after { content: ""; flex: 1e6 1 0; }
+#grid li { position: relative; overflow: hidden; background: var(--canvas); border-radius: 6px; }
+.open { display: block; position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; border-radius: 6px; }
+.open:focus-visible { outline-offset: -3px; }
+.open img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.open.failed img { visibility: hidden; }
+.open .fail { display: none; }
+.open.failed .fail { display: block; padding: 0 8px; font-size: 13px; }
+.tile-heart { position: absolute; right: 0; bottom: 0; width: 48px; height: 48px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: #fff; cursor: pointer; touch-action: manipulation; }
+/* Đĩa tối sau biểu tượng để đọc được trên cả ảnh trắng lẫn ảnh đen. */
+.tile-heart::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: rgb(11 11 13 / .66); }
+.tile-heart svg { position: relative; width: 20px; height: 20px; }
+.tile-heart:focus-visible { outline-offset: -5px; border-radius: 50%; }
+.tile-notes { position: absolute; left: 6px; bottom: 9px; height: 30px; display: flex; align-items: center; gap: 4px; padding: 0 9px; border-radius: 15px; background: rgb(11 11 13 / .66); font-size: 13px; font-weight: 600; pointer-events: none; }
+.tile-notes svg { width: 16px; height: 16px; }
+.empty { padding: 48px 24px; text-align: center; color: var(--muted); }
+#more-wrap { min-height: 1px; padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); text-align: center; }
+
+dialog { width: 100vw; max-width: none; height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; background: var(--canvas); color: var(--text); overflow: hidden; }
+dialog[open] { display: flex; flex-direction: column; }
+dialog::backdrop { background: var(--canvas); }
+.viewer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: env(safe-area-inset-top) 8px 0 16px; }
+.viewer-bar h2 { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.stage { flex: 1 1 0; min-height: 0; position: relative; display: grid; place-items: center; align-content: center; gap: 12px; touch-action: pinch-zoom; }
+.stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.stage img.pending { visibility: hidden; }
+#photo-status { color: var(--muted); }
+.viewer-actions { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+.viewer-actions .btn { padding: 0 12px; white-space: nowrap; }
+#notes { display: none; flex: 0 1 auto; max-height: 60%; overflow-y: auto; overscroll-behavior: contain; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); }
+.notes-open #notes { display: block; }
+#notes h3 { font-size: 17px; font-weight: 600; margin-bottom: 8px; }
+#notes-list { display: grid; gap: 12px; margin-bottom: 16px; }
+#notes-list .who { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#notes-list .who b { color: var(--text); }
+#notes-list .what { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.toast { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 10px; background: var(--raised); border: 1px solid var(--control); color: var(--text); pointer-events: none; }
+/* Trong khung xem, mép dưới là chỗ của nút và ô nhận xét. */
+dialog .toast { bottom: auto; top: calc(52px + env(safe-area-inset-top)); }
+.toast:empty { display: none; }
+
+@media (max-width: 359px) {
+  .viewer-actions .btn { padding: 0 10px; gap: 4px; }
+  .viewer-actions .btn svg { display: none; }
+  .viewer-actions .heart[aria-pressed="true"] { color: var(--flagged); border-color: var(--flagged); }
+}
+@media (min-width: 900px) {
+  :root { --row: 240px; }
+  #gallery > header { padding: 32px 24px 16px; grid-template-columns: 1fr auto; align-items: end; }
+  #summary { grid-column: 1; }
+  .filters { grid-column: 2; grid-row: 1 / 3; margin: 0; }
+  .downloads { grid-column: 1 / -1; margin-top: 8px; }
+  #grid { gap: 8px; padding: 0 24px; }
+  /* Màn rộng đủ chỗ để nhận xét nằm cạnh ảnh, không cần nút bật tắt. */
+  .viewer-body { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 340px; }
+  .stage { grid-area: 1 / 1; }
+  .viewer-actions { grid-area: 2 / 1; justify-content: center; gap: 12px; }
+  #notes, .notes-open #notes { display: block; grid-area: 1 / 2 / 3; max-height: none; border-top: 0; border-left: 1px solid var(--border); }
+  #notes-toggle { display: none; }
+}
+@media (hover: hover) {
+  .btn:hover:not(:disabled), .icon:hover:not(:disabled) { border-color: var(--control); }
+}
