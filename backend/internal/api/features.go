@@ -122,6 +122,7 @@ func (s *Server) SetGallery(d gallery.Deps, objects ObjectStore) error {
 		files := s.Files(objects)
 		g := newGalleryRenderer(s.store, files.Ref, files, exportLUTs{s.presets})
 		d.Render, d.Fetch = g.render, g.fetch
+		d.Open = s.galleryOpener(files)
 	}
 	h, err := gallery.New(d)
 	if err != nil {

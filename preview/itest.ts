@@ -371,6 +371,23 @@ async function featureTests(c: ApiClient) {
   await expectError('chữ đóng dấu quá dài bị từ chối',
     () => api.createShare(session.ID, { watermark: 'x'.repeat(61) }), 'invalid_input');
 
+  // Tải về: phải bật riêng từng link, và ZIP chứa đúng ảnh khách đang xem.
+  const zipOf = (token: string, q = '') => fetch(`${BASE}/g/${token}/download${q}`, { headers: { Cookie: cookie } });
+  check('link không bật tải ảnh thì bị từ chối', (await zipOf(share.token)).status === 403);
+  const takeaway = await api.createShare(session.ID, { graded: true, watermark: '© Studio Thử', allowDownload: true });
+  const zip = await zipOf(takeaway.token);
+  const zipBytes = Buffer.from(await zip.arrayBuffer());
+  const shown = await photo(takeaway.token, id(0));
+  check('ZIP chứa đúng ảnh đã chỉnh màu và đóng dấu',
+    zip.headers.get('content-type') === 'application/zip' && zipBytes.includes('PK\x05\x06', 0, 'latin1') &&
+      zipBytes.includes(shown.bytes) && !zipBytes.includes(original.bytes), `HTTP ${zip.status}, ${zipBytes.length} byte`);
+  const one = await fetch(`${BASE}/g/${takeaway.token}/photos/${id(0)}/download`);
+  check('tải một ảnh ra đúng ảnh đang xem', Buffer.from(await one.arrayBuffer()).equals(shown.bytes) &&
+    (one.headers.get('content-disposition') ?? '').startsWith('attachment'));
+  check('chưa thích ảnh nào thì không có ZIP yêu thích', (await zipOf(takeaway.token, '?favourites=1')).status === 400);
+  await api.revokeShare(takeaway.id);
+  check('thu hồi xong không tải được nữa', (await zipOf(takeaway.token)).status === 404);
+
   await api.revokeShare(share.id);
   check('thu hồi xong khách không vào được', !(await fetch(base)).ok);
   check('link đã thu hồi hiện đúng trạng thái', !!(await api.listShares(session.ID)).find(x => x.id === share.id)?.revokedAt);

@@ -94,6 +94,7 @@
       document.title = info.title || 'Album ảnh';
       const until = new Date(info.expiresAt).toLocaleDateString('vi-VN', { day: 'numeric', month: 'numeric', year: 'numeric' });
       $('summary').textContent = `${info.total} ảnh. Xem được đến ${until}.`;
+      $('downloads').hidden = $('download-one').hidden = !info.download;
       show('gallery');
       if (focus) $('title').focus();
       renderCounts();
@@ -264,7 +265,45 @@
 
   function renderCounts() {
     $('fav-count').textContent = String(state.favs);
+    $('download-fav').setAttribute('aria-disabled', String(state.favs === 0));
   }
+
+  // ---- tải về ----
+
+  async function download(button, path, started) {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      // Hỏi trước bằng HEAD: lỗi của chính lượt tải chỉ hiện trong danh sách tải xuống
+      // của trình duyệt, không kèm lý do.
+      await api(path, { method: 'HEAD' });
+      const a = document.createElement('a');
+      a.href = base + path;
+      a.download = '';
+      a.click();
+      toast(started);
+    } catch (err) {
+      // HEAD không có thân nên mã lỗi phải suy từ HTTP status.
+      if (err.status === 401) err.code = 'password_required';
+      if (handled(err)) return;
+      if (err.status === 400) toast('Chưa có ảnh nào để tải.');
+      else if (err.status === 429) toast('Đang có nhiều lượt tải cùng lúc. Hãy đợi vài phút rồi thử lại.');
+      else toast(explain(err));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  const zipStarted = 'Đang tải file ZIP. Album nhiều ảnh có thể mất vài phút.';
+  $('download-all').addEventListener('click', (e) => download(e.currentTarget, '/download', zipStarted));
+  $('download-fav').addEventListener('click', (e) => {
+    if (state.favs === 0) toast('Chạm vào trái tim trên ảnh để chọn ảnh muốn tải.');
+    else download(e.currentTarget, '/download?favourites=1', zipStarted);
+  });
+  $('download-one').addEventListener('click', (e) => {
+    const p = state.photos[state.index];
+    if (p) download(e.currentTarget, `/photos/${p.id}/download`, 'Đang tải ảnh.');
+  });
 
   // ---- yêu thích ----
 

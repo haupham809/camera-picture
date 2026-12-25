@@ -24,7 +24,7 @@ import { afterCull, nextId, position, previousId } from '@app/features/cull/navi
 import * as S from '@app/features/cull/selection';
 import { flagLabels, rejectable } from '@app/features/cull/suggestions';
 import { isTransient, pollJobs, summarize } from '@app/features/export/jobs';
-import { coverageProblem, expiryText, passwordProblem, rankPicks, shareState } from '@app/features/share/status';
+import { coverageProblem, downloadHint, expiryText, passwordProblem, rankPicks, shareState, shareTraits } from '@app/features/share/status';
 
 let passed = 0;
 let failed = 0;
@@ -322,6 +322,14 @@ console.log('\nChia sẻ');
   eq('đúng giờ hết hạn là hết hạn', [shareState(at(0), now), expiryText(at(0), now)], ['expired', 'Đã hết hạn']);
   eq('thu hồi thắng còn hạn', shareState({ ...at(50), revokedAt: '2026-08-22T00:00:00Z' }, now), 'revoked');
   check('mật khẩu ngắn bị chặn, bỏ trống thì không', passwordProblem('1234567') !== null && passwordProblem('') === null && passwordProblem('đủtámkýtự') === null);
+  eq('tóm tắt link', [
+    shareTraits({ id: 'a' }),
+    shareTraits({ id: 'a', allowDownload: false, graded: true }),
+    shareTraits({ id: 'a', allowDownload: true, watermark: 'Hậu' }),
+  ], ['', 'Màu đã chỉnh', 'Đóng dấu "Hậu" · Cho tải ảnh']);
+  check('nói trước ảnh khách tải về có đóng dấu hay không',
+    downloadHint(true, ' Hậu ').includes('có chữ đóng dấu') &&
+      downloadHint(true, '  ').includes('không có chữ đóng dấu') && !downloadHint(false, '').includes('tải'));
   check('album trống hoặc thiếu ảnh thì báo trước',
     !!coverageProblem({ visible: 0, matching: 5 })?.includes('trống') && !!coverageProblem({ visible: 2, matching: 5 })?.includes('2/5'));
   check('đủ ảnh hoặc chưa có ảnh nào khớp thì im lặng',
@@ -357,6 +365,9 @@ console.log('\nLời gọi API');
 
   await api.createShare('s', { graded: false, watermark: '© Hậu' });
   eq('tắt màu phải được gửi đi, không rơi mất', last()![2], { graded: false, watermark: '© Hậu' });
+
+  await api.createShare('s', { allowDownload: true });
+  eq('cho tải ảnh được gửi đi', last()![2], { allowDownload: true });
 
   reply = { shares: null };
   eq('danh sách link null', await api.listShares('s'), []);

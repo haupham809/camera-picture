@@ -80,6 +80,8 @@ export interface CreateShareOptions {
   graded?: boolean;
   /** Dòng chữ đóng lên góc mọi ảnh trong album. */
   watermark?: string;
+  /** Khách tải được ảnh về máy. Máy chủ mặc định là KHÔNG. */
+  allowDownload?: boolean;
 }
 
 export interface CreatedShare {
@@ -104,6 +106,7 @@ export interface ShareSummary {
   commentCount?: number;
   graded?: boolean;
   watermark?: string;
+  allowDownload?: boolean;
 }
 
 export interface ShareComment {

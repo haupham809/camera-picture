@@ -70,6 +70,8 @@ type service struct {
 	cost int
 	// canRender: có Deps.Render.
 	canRender bool
+	// canDownload: có Deps.Open.
+	canDownload bool
 }
 
 type createInput struct {
@@ -81,6 +83,7 @@ type createInput struct {
 	ShowFilenames bool
 	Graded        bool
 	Watermark     string
+	AllowDownload bool
 }
 
 // createShare trả kèm token thô. Đây là lần DUY NHẤT nó tồn tại phía server.
@@ -112,6 +115,10 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		return Share{}, "", fmt.Errorf("%w: máy chủ này không áp màu và đóng dấu cho album được", ErrInvalid)
 	}
 
+	if in.AllowDownload && !s.canDownload {
+		return Share{}, "", fmt.Errorf("%w: máy chủ này không cho khách tải ảnh được", ErrInvalid)
+	}
+
 	var pwHash []byte
 	if in.Password != "" {
 		if utf8.RuneCountInString(in.Password) < minPasswordRunes {
@@ -134,7 +141,7 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		ID: ids.New(), SessionID: sessionID, OwnerID: ownerID, Title: title,
 		TokenHash: hashToken(token), PasswordHash: pwHash,
 		MinRating: in.MinRating, FlaggedOnly: in.FlaggedOnly, ShowFilenames: in.ShowFilenames,
-		Graded: in.Graded, Watermark: mark,
+		Graded: in.Graded, Watermark: mark, AllowDownload: in.AllowDownload,
 		CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour),
 	}
 	if err := s.repo.CreateShare(ctx, sh, maxActiveShares); err != nil {

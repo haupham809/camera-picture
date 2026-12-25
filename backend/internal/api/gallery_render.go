@@ -43,6 +43,7 @@ type galleryRenderer struct {
 	draw     func(ctx context.Context, userID, key string, p export.Payload) (export.Rendered, error)
 	slots    chan struct{} // dựng ảnh: tốn CPU
 	fetches  chan struct{} // chỉ đọc file: chờ mạng
+	bulk     chan struct{} // xem onceBulk
 	maxBytes int
 
 	mu      sync.Mutex
@@ -73,6 +74,7 @@ func newGalleryRenderer(st store.Store, ref refFunc, objects export.Objects, lut
 	return &galleryRenderer{
 		store: st, files: objects, ref: ref, draw: r.Render,
 		slots: make(chan struct{}, galleryRenderers), fetches: make(chan struct{}, galleryFetchers),
+		bulk:     make(chan struct{}, 1),
 		maxBytes: galleryCacheBytes,
 		order:    list.New(), entries: map[string]*list.Element{}, flying: map[string]*flight{},
 	}
@@ -111,7 +113,11 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 	}
 	// Revision của ảnh đổi khi file bị thay, kể cả khi thay vào đúng khoá cũ.
 	key := fmt.Sprintf("%s|%s|%d|%s", src, req.Tier, im.Revision, raw)
-	return g.once(ctx, key, func(ctx context.Context) ([]byte, error) {
+	once := g.once
+	if req.Bulk {
+		once = g.onceBulk
+	}
+	return once(ctx, key, func(ctx context.Context) ([]byte, error) {
 		out, err := g.draw(ctx, req.OwnerID, src, p)
 		if errors.Is(err, export.ErrPresetGone) {
 			// Như app: preset đã xoá thì hiện ảnh với phần chỉnh còn lại, vì một ô ảnh
@@ -167,7 +173,7 @@ func galleryErr(err error) error {
 	case errors.Is(err, storage.ErrNotLinked):
 		return gallery.ErrStorageOffline
 	case errors.Is(err, export.ErrNotFound), errors.Is(err, storage.ErrObjectNotFound),
-		errors.Is(err, storage.ErrProviderNotFound):
+		errors.Is(err, storage.ErrProviderNotFound), errors.Is(err, storage.ErrUnsupported):
 		return gallery.ErrUnavailable
 	}
 	return err

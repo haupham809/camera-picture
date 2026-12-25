@@ -52,9 +52,11 @@ type Share struct {
 	Graded bool
 	// Watermark là chữ đóng lên mọi ảnh khách xem. Rỗng là không đóng.
 	Watermark string
-	ExpiresAt time.Time
-	CreatedAt time.Time
-	RevokedAt *time.Time
+	// AllowDownload: khách tải được ảnh, đúng bản mà album đang hiện.
+	AllowDownload bool
+	ExpiresAt     time.Time
+	CreatedAt     time.Time
+	RevokedAt     *time.Time
 }
 
 func (s Share) active(now time.Time) bool {

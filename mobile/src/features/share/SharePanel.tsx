@@ -5,7 +5,9 @@ import { colors, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
 import type { CreatedShare, CreateShareOptions, ShareFeedback, ShareSummary } from '../api';
 import { ChipGroup, ErrorText, PanelHeader, Thumb, ToggleRow, WatermarkField } from '../widgets';
-import { coverageProblem, expiryText, MIN_PASSWORD, passwordProblem, rankPicks, shareState } from './status';
+import {
+  coverageProblem, downloadHint, expiryText, MIN_PASSWORD, passwordProblem, rankPicks, shareState, shareTraits,
+} from './status';
 
 const EXPIRY = [
   { value: 1, label: '1 ngày' },
@@ -67,6 +69,7 @@ export function SharePanel({
   // Bật sẵn: gửi khách bản chưa chỉnh là ngoại lệ, không phải mặc định.
   const [graded, setGraded] = useState(true);
   const [watermark, setWatermark] = useState('');
+  const [allowDownload, setAllowDownload] = useState(false);
   const [created, setCreated] = useState<{ url: string; id: string; locked: boolean } | null>(null);
 
   const create = useAction();
@@ -82,6 +85,7 @@ export function SharePanel({
       showFilenames: showFilenames || undefined,
       graded,
       watermark: watermark.trim() || undefined,
+      allowDownload: allowDownload || undefined,
     });
     setCreated({ url: res.url, id: res.id, locked: password !== '' });
     // Không giữ mật khẩu trong bộ nhớ lâu hơn cần thiết.
@@ -123,6 +127,12 @@ export function SharePanel({
           onChange={setGraded}
         />
         <WatermarkField value={watermark} onChange={setWatermark} />
+        <ToggleRow
+          label="Cho khách tải ảnh"
+          hint={downloadHint(allowDownload, watermark)}
+          value={allowDownload}
+          onChange={setAllowDownload}
+        />
         <Field
           label="Mật khẩu (không bắt buộc)"
           hint={`Ít nhất ${MIN_PASSWORD} ký tự. Đặt xong sẽ không xem lại được.`}
@@ -232,6 +242,7 @@ function ShareCard({
   const load = useAction();
   const revoke = useAction();
   const active = shareState(share, now) === 'active';
+  const traits = shareTraits(share);
 
   return (
     <Card style={s.card}>
@@ -248,13 +259,7 @@ function ShareCard({
           {`${share.photoCount} ảnh · ♥ ${share.favouriteCount ?? 0} · ${share.commentCount ?? 0} góp ý`}
         </Text>
       ) : null}
-      {share.graded || share.watermark ? (
-        <Text style={s.caption}>
-          {[share.graded ? 'Màu đã chỉnh' : '', share.watermark ? `Đóng dấu "${share.watermark}"` : '']
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-      ) : null}
+      {traits ? <Text style={s.caption}>{traits}</Text> : null}
 
       {active && share.url && onCopy ? <CopyButton url={share.url} onCopy={onCopy} /> : null}
       {active && share.url && !onCopy ? (

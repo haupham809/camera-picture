@@ -51,7 +51,12 @@ type env struct {
 	dl   func(tier protocol.AssetTier) (string, error)
 	// render nil nghĩa là "ảnh này không có gì để áp".
 	render func(RenderRequest) ([]byte, error)
-	fetch  func() ([]byte, error)
+	// renderCtx chạy ngoài khoá, cho test cần nhiều lượt dựng cùng lúc.
+	renderCtx func(context.Context, RenderRequest) ([]byte, error)
+	open      func() (io.ReadCloser, error)
+	opens     int
+	h         *Handler
+	fetch     func() ([]byte, error)
 }
 
 // newEnv dựng server HTTP thật. Danh tính chủ album lấy từ header X-User: việc xác
@@ -75,12 +80,24 @@ func newEnv(t *testing.T, f fixture) *env {
 			}
 			return storageOrigin + "/obj?sig=1", nil
 		},
+		Open: func(_ context.Context, _, imageID string, tier protocol.AssetTier) (io.ReadCloser, error) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.opens++
+			if e.open != nil {
+				return e.open()
+			}
+			return io.NopCloser(bytes.NewReader(jpegOf("gốc " + imageID + " " + string(tier)))), nil
+		},
 		Fetch: func(context.Context, string, string, protocol.AssetTier) ([]byte, error) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			return e.fetch()
 		},
-		Render: func(_ context.Context, req RenderRequest) ([]byte, error) {
+		Render: func(ctx context.Context, req RenderRequest) ([]byte, error) {
+			if e.renderCtx != nil {
+				return e.renderCtx(ctx, req)
+			}
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			if e.render == nil {
@@ -109,6 +126,7 @@ func newEnv(t *testing.T, f fixture) *env {
 		t.Fatal(err)
 	}
 	h.svc.cost = bcrypt.MinCost
+	e.h = h
 	h.Register(mux)
 	return e
 }
@@ -320,6 +338,7 @@ func TestUniform404(t *testing.T) {
 			{"GET", "", "", "text/html"}, {"GET", "", "", "*/*"}, {"GET", "/info", "", "*/*"},
 			{"GET", "/photos", "", "*/*"}, {"POST", "/unlock", `{"password":"mat-khau-dai"}`, "*/*"},
 			{"GET", "/photos/" + img + "/image/thumb", "", "image/*"},
+			{"GET", "/download", "", "text/html"}, {"GET", "/photos/" + img + "/download", "", "*/*"},
 			{"PUT", "/photos/" + img + "/favourite", "", "*/*"}, {"GET", "/photos/" + img + "/comments", "", "*/*"},
 			{"POST", "/photos/" + img + "/comments", `{"text":"x"}`, "*/*"}, {"GET", "/khong-co", "", "*/*"},
 		} {
@@ -783,7 +802,7 @@ func TestRenderedImages(t *testing.T) {
 
 func TestShareNeedsRenderer(t *testing.T) {
 	s := &service{now: time.Now, cost: bcrypt.MinCost}
-	for _, in := range []createInput{{Graded: true}, {Watermark: "x"}} {
+	for _, in := range []createInput{{Graded: true}, {Watermark: "x"}, {AllowDownload: true}} {
 		if _, _, err := s.createShare(context.Background(), ids.New(), ids.New(), in); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v: %v, muốn ErrInvalid", in, err)
 		}
