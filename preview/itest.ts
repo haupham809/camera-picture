@@ -15,6 +15,7 @@
  */
 
 import { ApiClient, pullAllChanges, toApiError, type ImageInput } from '@app/api/client';
+import { isMfaChallenge } from '@app/account/types';
 import type { XhrLike } from '@app/api/eventStream';
 import { NEUTRAL } from '@app/color/adjust';
 import { createFeaturesApi } from '@app/features/api';
@@ -25,6 +26,7 @@ import { effectiveLook, photoLookPatch, toSessionLook } from '@app/state/look';
 import { PresetStore } from '@app/state/presets';
 import { EventFeed, type HintKind } from '@app/state/eventFeed';
 import { SessionSync } from '@app/state/sessionSync';
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as http from 'node:http';
 import * as https from 'node:https';
@@ -398,6 +400,127 @@ async function featureTests(c: ApiClient) {
   check('xoá buổi chụp trả lại dung lượng', (await c.storageUsage()).usedBytes < usedBefore, `${usedBefore}`);
 }
 
+// --- TOTP (RFC 6238) tính phía client để kiểm thử với server thật ---
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function base32Decode(s: string): Buffer {
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of s.toUpperCase().replace(/=+$/, '')) {
+    const idx = BASE32.indexOf(ch);
+    if (idx < 0) throw new Error(`ký tự base32 lạ: ${ch}`);
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((value >>> bits) & 0xff);
+    }
+  }
+  return Buffer.from(out);
+}
+
+function totpCode(secret: string, atMs: number): string {
+  const counter = Math.floor(atMs / 1000 / 30);
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(counter));
+  const mac = createHmac('sha1', base32Decode(secret)).update(msg).digest();
+  const off = mac[mac.length - 1]! & 0x0f;
+  const bin =
+    ((mac[off]! & 0x7f) << 24) | (mac[off + 1]! << 16) | (mac[off + 2]! << 8) | mac[off + 3]!;
+  return String(bin % 1_000_000).padStart(6, '0');
+}
+
+async function totpTests() {
+  console.log('\nXác thực hai lớp (TOTP)');
+  const password = 'mat-khau-du-dai-12';
+  const email = uniqueEmail();
+  const c = newClient();
+  await c.signUp(email, password, 'Người Dùng');
+
+  const before = await c.totpStatus();
+  check('TOTP ban đầu tắt', !before.enabled && before.backupCodesRemaining === 0);
+  await expectError('bật TOTP cần đúng mật khẩu hiện tại', () => c.totpSetup('sai-mat-khau-dai'), 'unauthorized');
+  const setup = await c.totpSetup(password);
+  check(
+    'setup trả bí mật base32 và liên kết otpauth',
+    setup.secret.length === 32 &&
+      !setup.secret.includes('=') &&
+      setup.otpauthUri.startsWith('otpauth://totp/hfoto:') &&
+      setup.otpauthUri.includes(`secret=${setup.secret}`),
+    setup.otpauthUri,
+  );
+  const pending = await c.totpStatus();
+  check('sau setup ở trạng thái chờ xác nhận', pending.pending === true && !pending.enabled);
+
+  // Xác nhận bằng mã bước hiện tại (S). Bước S+1 được server chấp nhận nhờ cửa
+  // sổ lệch ±1, nên đăng nhập ngay sau đó bằng mã S+1 mà không phải đợi 30 giây.
+  const confirmCode = totpCode(setup.secret, Date.now());
+  const confirmed = await c.totpConfirm(confirmCode);
+  check('xác nhận trả 10 mã dự phòng một lần', confirmed.backupCodes.length === 10);
+  check(
+    'mã dự phòng định dạng 4-4-4-4',
+    confirmed.backupCodes.every(x => /^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/.test(x)),
+  );
+  const enabled = await c.totpStatus();
+  check('TOTP đã bật, còn 10 mã dự phòng', enabled.enabled && !enabled.pending && enabled.backupCodesRemaining === 10);
+
+  // Sai mật khẩu vẫn là 401 không nhắc gì tới TOTP.
+  await expectError('sai mật khẩu với tài khoản bật TOTP vẫn 401', () => newClient().signIn(email, 'sai-mat-khau-dai'), 'unauthorized');
+
+  // Đúng mật khẩu: mfaRequired, ticket, KHÔNG token.
+  const fresh = newClient();
+  const first = await fresh.signIn(email, password);
+  check('đăng nhập đúng mật khẩu trả mfaRequired', isMfaChallenge(first) && first.mfaRequired && first.ticket.length > 20 && first.methods.includes('totp') && first.methods.includes('backup_code'));
+  check('chưa có token khi còn thiếu mã', fresh.tokens.get() === null && !('token' in first));
+
+  // Mã sai bị từ chối, không được kích hoạt onUnauthorized (không có phiên).
+  const ticket = isMfaChallenge(first) ? first.ticket : '';
+  const now = Date.now();
+  let bad = '000000';
+  while ([-1, 0, 1].some(d => totpCode(setup.secret, now + d * 30_000) === bad)) bad = String(Number(bad) + 1).padStart(6, '0');
+  await expectError('mã TOTP sai bị từ chối', () => fresh.signInWithTOTP(ticket, { code: bad }), 'unauthorized');
+  check('mã sai không lưu token', fresh.tokens.get() === null);
+  await expectError('phiếu lạ bị từ chối chung một lỗi', () => fresh.signInWithTOTP('phieu-khong-ton-tai', { code: bad }), 'unauthorized');
+
+  // Mã đúng (bước S+1) trên cùng phiếu (còn lượt thử) → token dùng được.
+  const goodCode = totpCode(setup.secret, Date.now() + 30_000);
+  const signed = await fresh.signInWithTOTP(ticket, { code: goodCode });
+  check('mã TOTP đúng trả token', !!signed.token && fresh.tokens.get() === signed.token);
+  const me = await fresh.me();
+  check('token TOTP dùng được trên /v1/me', me.email === email.toLowerCase() && me.id === signed.user.id);
+
+  // Phát lại cùng mã ở phiếu mới → 401.
+  const again = newClient();
+  const second = await again.signIn(email, password);
+  const ticket2 = isMfaChallenge(second) ? second.ticket : '';
+  await expectError('phát lại mã đã dùng bị từ chối', () => again.signInWithTOTP(ticket2, { code: goodCode }), 'unauthorized');
+  // Phiếu đã dùng của lần thành công không dùng lại được.
+  await expectError('phiếu đã dùng không dùng lại được', () => fresh.signInWithTOTP(ticket, { code: goodCode }), 'unauthorized');
+
+  // Mã dự phòng dùng đúng một lần.
+  const bk = newClient();
+  const third = await bk.signIn(email, password);
+  const ticket3 = isMfaChallenge(third) ? third.ticket : '';
+  const viaBackup = await bk.signInWithTOTP(ticket3, { backupCode: confirmed.backupCodes[0]! });
+  check('mã dự phòng đăng nhập được', !!viaBackup.token && (await bk.me()).id === signed.user.id);
+  const bk2 = newClient();
+  const fourth = await bk2.signIn(email, password);
+  const ticket4 = isMfaChallenge(fourth) ? fourth.ticket : '';
+  await expectError('mã dự phòng chỉ dùng một lần', () => bk2.signInWithTOTP(ticket4, { backupCode: confirmed.backupCodes[0]! }), 'unauthorized');
+  const afterBackup = await c.totpStatus();
+  check('số mã dự phòng giảm còn 9', afterBackup.backupCodesRemaining === 9);
+
+  // Tắt TOTP bằng mật khẩu → đăng nhập mật khẩu thường lại trả token ngay.
+  await expectError('tắt TOTP sai mật khẩu bị từ chối', () => c.totpDisable({ password: 'sai-mat-khau-dai' }), 'unauthorized');
+  await c.totpDisable({ password });
+  const after = await c.totpStatus();
+  check('sau khi tắt TOTP tắt hẳn', !after.enabled && !after.pending && after.backupCodesRemaining === 0);
+  const normal = await newClient().signIn(email, password);
+  check('đăng nhập mật khẩu thường trở lại bình thường', !isMfaChallenge(normal) && !!normal.token);
+}
+
 async function main() {
   console.log(`Kiểm thử tích hợp ApiClient với ${BASE}\n`);
 
@@ -451,6 +574,9 @@ async function main() {
       'not_configured',
     );
   }
+
+  // --- xác thực hai lớp ---
+  await totpTests();
 
   // --- buổi chụp và đồng bộ ---
   console.log('\nBuổi chụp và đồng bộ');

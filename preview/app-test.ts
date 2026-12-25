@@ -26,6 +26,7 @@ import {
   type LookRecord,
   type PutEditRequest,
 } from '@app/api/client';
+import { isMfaChallenge } from '@app/account/types';
 import { NEUTRAL } from '@app/color/adjust';
 import { cssAdjustFilter } from '@app/color/webFilter';
 import { DeviceExporter, type DeviceExportDeps, type DeviceRender } from '@app/export/deviceExport';
@@ -58,6 +59,17 @@ import { PreviewUrls, previewUriFor } from '@app/state/previewUrls';
 import { buyStorage } from '@app/state/purchases';
 import { SessionList } from '@app/state/sessionList';
 import { SessionSync } from '@app/state/sessionSync';
+import {
+  backupCodeProblem,
+  formatBackupCode,
+  formatBackupCodes,
+  mfaFactorBody,
+  mfaFactorProblem,
+  normalizeBackupCode,
+  normalizeTotpCode,
+  shouldAutoSubmitTotp,
+  totpCodeProblem,
+} from '@app/state/totp';
 
 let passed = 0;
 let failed = 0;
@@ -1193,6 +1205,82 @@ async function restTests() {
   check('EXIF thiếu một phần chỉ hiện phần có', exifLine(some) === '1/250 · ISO 400', exifLine(some));
 }
 
+/**
+ * Xác thực hai lớp (TOTP): định dạng đầu vào và các lời gọi client.
+ *
+ * Chạy bằng fakeClient nên khẳng định đúng HÌNH DẠNG JSON mà server thật mong
+ * đợi (tên trường, đường dẫn, khi nào lưu token) — phần khớp với server thật
+ * nằm ở itest.ts.
+ */
+async function totpTests() {
+  console.log('\nXác thực hai lớp (TOTP)');
+  check('mã TOTP 6 chữ số hợp lệ, kể cả có khoảng trắng', totpCodeProblem('123456') === null && totpCodeProblem('123 456') === null && normalizeTotpCode('12 34 56') === '123456');
+  check('mã TOTP thiếu/thừa/chữ bị chặn', !!totpCodeProblem('12345') && !!totpCodeProblem('1234567') && !!totpCodeProblem('12a456'));
+  check('tự gửi khi đủ 6 số và không bận', shouldAutoSubmitTotp('123456', false) && !shouldAutoSubmitTotp('123456', true) && !shouldAutoSubmitTotp('12345', false));
+  check('mã dự phòng nhận chữ thường, khoảng trắng, không gạch', backupCodeProblem('abcd efgh ijkl mnop') === null && normalizeBackupCode('abcd-efgh-ijkl-mnop') === 'ABCDEFGHIJKLMNOP');
+  check('mã dự phòng sai độ dài/ký tự bị chặn', !!backupCodeProblem('ABCD') && !!backupCodeProblem('ABCD-EFGH-IJKL-MN0P'));
+  check('định dạng mã dự phòng 4-4-4-4', formatBackupCode('abcdefghijklmnop') === 'ABCD-EFGH-IJKL-MNOP');
+  check('chép tất cả mã mỗi dòng một mã', formatBackupCodes(['abcdefghijklmnop', 'QRSTUVWXYZ234567']) === 'ABCD-EFGH-IJKL-MNOP\nQRST-UVWX-YZ23-4567');
+  check('mfaFactorBody chọn đúng trường', JSON.stringify(mfaFactorBody('totp', ' 123 456 ')) === '{"code":"123456"}' && JSON.stringify(mfaFactorBody('backup_code', 'abcd-efgh-ijkl-mnop')) === '{"backupCode":"ABCDEFGHIJKLMNOP"}');
+  check('mfaFactorProblem theo từng yếu tố', mfaFactorProblem('totp', '123456') === null && mfaFactorProblem('totp', 'abc') !== null && mfaFactorProblem('backup_code', 'ABCD-EFGH-IJKL-MNOP') === null);
+
+  const err = (code: string) => Object.assign(new Error('RAW'), { name: 'ApiError', code });
+  check('401 bước mã có câu riêng', errorText(err('unauthorized'), 'mfa').includes('Mã xác thực'));
+  check('401 quản lý TOTP có câu riêng', errorText(err('unauthorized'), 'totp').includes('Mật khẩu'));
+  check('409 quản lý TOTP có câu riêng', errorText(err('conflict'), 'totp') !== errorText(err('conflict'), 'general'));
+
+  // signIn trả thách thức MFA: KHÔNG lưu token, KHÔNG đá người dùng ra ngoài.
+  const challenge = { mfaRequired: true, ticket: 'phieu-1', methods: ['totp', 'backup_code'] };
+  const a = fakeClient(() => challenge, { token: null });
+  const out = await a.client.signIn('a@example.com', 'mat-khau-du-dai-12');
+  check('signin trả MFA challenge', isMfaChallenge(out) && out.ticket === 'phieu-1' && out.methods.includes('backup_code'));
+  check('signin MFA không lưu token', a.client.tokens.get() === null);
+  check('signin gửi credentialCheck nên 401 không đá', a.kicked() === 0 && a.calls[0]!.path === '/v1/auth/signin');
+
+  // 401 ở bước mã không kích hoạt onUnauthorized (mã sai không phải phiên hết hạn).
+  const b = fakeClient(() => fail(401, 'unauthorized', 'sai'), { token: null });
+  await codeOf(b.client.signInWithTOTP('phieu-1', { code: '000000' }));
+  check('sai mã không đá về đăng nhập', b.kicked() === 0);
+
+  // Đăng nhập thành công bằng mã TOTP: đúng thân request, lưu token.
+  let c = fakeClient(call => (call.path === '/v1/auth/signin/totp' ? { token: 'tok-mfa', user: { id: 'u1', emailVerified: false } } : fail(500, 'internal')), { token: null });
+  const res = await c.client.signInWithTOTP('phieu-1', { code: '123456' });
+  check('signin/totp gửi ticket + code', JSON.stringify(c.calls[0]!.body) === '{"ticket":"phieu-1","code":"123456"}' && c.calls[0]!.method === 'POST');
+  check('signin/totp lưu token', res.token === 'tok-mfa' && c.client.tokens.get() === 'tok-mfa');
+
+  c = fakeClient(() => ({ token: 'tok-bk', user: { id: 'u1', emailVerified: false } }), { token: null });
+  await c.client.signInWithTOTP('phieu-2', { backupCode: 'ABCDEFGHIJKLMNOP' });
+  check('signin/totp gửi backupCode', JSON.stringify(c.calls[0]!.body) === '{"ticket":"phieu-2","backupCode":"ABCDEFGHIJKLMNOP"}');
+
+  // Quản lý TOTP.
+  const d = fakeClient(call => {
+    if (call.path === '/v1/auth/totp' && call.method === 'GET') return { enabled: true, backupCodesRemaining: 7 };
+    if (call.path === '/v1/auth/totp/setup') return { secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', otpauthUri: 'otpauth://totp/hfoto:a?secret=x' };
+    if (call.path === '/v1/auth/totp/confirm') return { backupCodes: ['A', 'B'] };
+    if (call.path === '/v1/auth/totp/regenerate' || call.path === '/v1/auth/totp/backup-codes') return { backupCodes: ['C'] };
+    if (call.path === '/v1/auth/totp/disable') return new Reply(204);
+    return fail(500, 'internal');
+  });
+  const st = await d.client.totpStatus();
+  check('totpStatus đọc đúng GET /v1/auth/totp', st.enabled && st.backupCodesRemaining === 7 && d.calls[0]!.method === 'GET' && d.calls[0]!.auth === 'Bearer tok');
+  const setup = await d.client.totpSetup('mat-khau');
+  check('totpSetup gửi mật khẩu hiện tại', setup.secret.length > 0 && JSON.stringify(d.calls[1]!.body) === '{"password":"mat-khau"}');
+  await d.client.totpSetup();
+  check('totpSetup không mật khẩu gửi thân rỗng', JSON.stringify(d.calls[2]!.body) === '{}');
+  const conf = await d.client.totpConfirm('123456');
+  check('totpConfirm trả danh sách mã dự phòng', conf.backupCodes.length === 2 && JSON.stringify(d.calls[3]!.body) === '{"code":"123456"}');
+  await d.client.totpDisable({ code: '654321' });
+  check('totpDisable gửi đúng yếu tố và nhận 204', d.calls[4]!.path === '/v1/auth/totp/disable' && JSON.stringify(d.calls[4]!.body) === '{"code":"654321"}');
+  const regen = await d.client.totpRegenerateBackupCodes('111111');
+  check('tạo lại mã dự phòng', regen.backupCodes[0] === 'C' && d.calls[5]!.path === '/v1/auth/totp/backup-codes');
+  check('lỗi quản lý TOTP không đá về đăng nhập', d.kicked() === 0);
+
+  // 401 khi đọc trạng thái là phiên hết hạn thật → phải đá về đăng nhập.
+  const e = fakeClient(() => fail(401, 'unauthorized', 'hết phiên'));
+  await codeOf(e.client.totpStatus());
+  check('totpStatus 401 đá về đăng nhập', e.kicked() === 1);
+}
+
 function sourceTests() {
   console.log('\nRanh giới mã nguồn');
   const root = fileURLToPath(new URL('../mobile/src/', import.meta.url).href);
@@ -1216,6 +1304,7 @@ async function main() {
   await batchTests();
   await toolTests();
   await restTests();
+  await totpTests();
   sourceTests();
   console.log(`\n${passed} đạt, ${failed} hỏng`);
   process.exit(failed === 0 ? 0 : 1);
