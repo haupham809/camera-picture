@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,6 +36,8 @@ type Server struct {
 	storage StorageDeps
 	log     *slog.Logger
 	presets preset.Repo
+	// clientIP lấy địa chỉ người gọi để giới hạn lượt đăng nhập.
+	clientIP func(*http.Request) string
 
 	// Tính năng tuỳ cấu hình; nil thì route trả 501. Xem features.go.
 	export  *export.Handler
@@ -51,7 +54,19 @@ func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Serv
 	if sd.Selection == nil {
 		sd.Selection = storage.NewMemSelection()
 	}
-	return &Server{store: s, auth: a, storage: sd, log: log}
+	return &Server{store: s, auth: a, storage: sd, log: log, clientIP: remoteIP}
+}
+
+// SetClientIP thay cách đọc địa chỉ người gọi. Đứng sau reverse proxy thì PHẢI gọi, nếu
+// không mọi người dùng chung một địa chỉ và khoá lẫn nhau.
+func (s *Server) SetClientIP(f func(*http.Request) string) { s.clientIP = f }
+
+func remoteIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 func (s *Server) Routes() http.Handler {
@@ -92,7 +107,11 @@ func (s *Server) Routes() http.Handler {
 	s.presetRoutes(mux)
 	s.featureRoutes(mux)
 
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Phản hồi chứa chữ do người dùng nhập; đừng để trình duyệt đoán nó là HTML.
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type createSessionRequest struct {
@@ -439,7 +458,11 @@ func parseInt64(s string, def int64) (int64, error) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	return decodeMax(w, r, dst, maxBodyBytes)
+}
+
+func decodeMax(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	// Từ chối trường lạ thay vì bỏ qua âm thầm: client gửi `clientID` thay vì
 	// `clientId` mà không báo lỗi sẽ tạo ra ảnh trùng lặp hàng loạt, và triệu

@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/hauph/camera/backend/internal/clientip"
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/protocol"
@@ -310,21 +310,8 @@ func hashToken(t string) []byte {
 
 // hitKey băm địa chỉ IP: bộ đếm chỉ cần phân biệt người gọi, không cần giữ địa chỉ
 // của khách trong cơ sở dữ liệu.
-//
-// IPv6 gộp theo /64 vì một thuê bao được cấp cả dải đó; đếm từng địa chỉ thì họ có
-// 2^64 lượt thử.
 func hitKey(kind, shareID, ip string) string {
-	if a, err := netip.ParseAddr(ip); err == nil {
-		a = a.Unmap().WithZone("")
-		if a.Is6() {
-			if p, err := a.Prefix(64); err == nil {
-				ip = p.String()
-			}
-		} else {
-			ip = a.String()
-		}
-	}
-	sum := sha256.Sum256([]byte(shareID + "|" + ip))
+	sum := sha256.Sum256([]byte(shareID + "|" + clientip.Bucket(ip)))
 	return kind + ":" + hex.EncodeToString(sum[:16])
 }
 

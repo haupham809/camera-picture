@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/auth/memrepo"
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/secrets"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/storage/gdrive"
@@ -191,5 +194,48 @@ func TestDriveStateIsBoundAndExpires(t *testing.T) {
 	}
 	if tokens[me] != "r" {
 		t.Error("chưa lưu refresh token")
+	}
+}
+
+// TestSignInRateLimit đi qua HTTP: mã lỗi, Retry-After và địa chỉ lấy đúng chỗ.
+func TestSignInRateLimit(t *testing.T) {
+	srv := New(memory.New(ids.New, time.Now), auth.NewService(memrepo.New(time.Now), nil, time.Now),
+		StorageDeps{}, slog.New(slog.DiscardHandler))
+	srv.SetClientIP(func(r *http.Request) string { return r.Header.Get("X-Test-IP") })
+	h := srv.Routes()
+
+	signIn := func(ip string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/v1/auth/signin",
+			strings.NewReader(`{"email":"a@example.com","password":"sai-mat-khau"}`))
+		r.Header.Set("X-Test-IP", ip)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	for i := range 10 {
+		if rec := signIn("203.0.113.5"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("lượt %d: %d %s", i+1, rec.Code, rec.Body)
+		}
+	}
+	rec := signIn("203.0.113.5")
+	wantError(t, rec, http.StatusTooManyRequests, protocol.ErrCodeRateLimited)
+	if s, err := strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || s < 1 || s > 900 {
+		t.Errorf("Retry-After = %q", rec.Header().Get("Retry-After"))
+	}
+	if rec := signIn("203.0.113.6"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("địa chỉ khác bị vạ lây: %d", rec.Code)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("thiếu header bảo vệ: %v", rec.Header())
+	}
+}
+
+func TestAuthBodyIsSmall(t *testing.T) {
+	h := newTestServer()
+	for _, path := range []string{"signup", "signin", "oidc"} {
+		rec := do(t, h, "POST", "/v1/auth/"+path, map[string]any{"email": strings.Repeat("a", maxAuthBodyBytes)})
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "too large") {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
 	}
 }

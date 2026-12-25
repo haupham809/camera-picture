@@ -24,6 +24,7 @@ type Repo struct {
 	identities map[string]auth.IdentityRecord // khoá: provider\x00subject
 	passwords  map[string][]byte
 	sessions   map[string]auth.SessionRecord // khoá: hex của token hash
+	clients    map[string]time.Time
 	now        func() time.Time
 }
 
@@ -37,6 +38,7 @@ func New(now func() time.Time) *Repo {
 		identities: map[string]auth.IdentityRecord{},
 		passwords:  map[string][]byte{},
 		sessions:   map[string]auth.SessionRecord{},
+		clients:    map[string]time.Time{},
 		now:        now,
 	}
 }
@@ -186,6 +188,22 @@ func (r *Repo) DeleteSessionsOfUser(_ context.Context, userID string) error {
 		}
 	}
 	return nil
+}
+
+func (r *Repo) RememberClient(_ context.Context, key []byte, at time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.clients[string(key)] = at
+	return nil
+}
+
+func (r *Repo) ClientKnown(_ context.Context, key []byte, since time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	at, ok := r.clients[string(key)]
+	return ok && at.After(since), nil
 }
 
 var _ auth.Repo = (*Repo)(nil)
