@@ -1,0 +1,199 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { FeaturesApi, SessionExportOptions, ShareSummary } from '../features/api';
+import type { CullAction } from '../features/cull/selection';
+import { SuggestionPanel } from '../features/cull/SuggestionPanel';
+import { ExportPanel } from '../features/export/ExportPanel';
+import type { TrackedJob } from '../features/export/jobs';
+import { SharePanel } from '../features/share/SharePanel';
+import type { CullingWatcher } from '../state/cullingReport';
+import { matchesExport, type ExportTracker } from '../state/exportTracker';
+import { errorText } from '../state/messages';
+import { useObservable } from '../state/store';
+import { Notice } from '../ui/components';
+import { colors, spacing, typography } from '../ui/theme';
+import type { ShotView } from './types';
+
+/**
+ * Các bảng công cụ của buổi chụp, mỗi bảng một màn hình riêng.
+ *
+ * Tách khỏi lưới ảnh để lúc đang chụp không phải mang theo chúng. Đây là chỗ nối
+ * bảng (chỉ nhận props) với kho trạng thái; theo dõi ở đây chứ không ở App để mỗi
+ * lượt hỏi tiến độ không vẽ lại cả app.
+ */
+function Frame({
+  title,
+  onBack,
+  footer,
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <View style={s.wrap}>
+      <View style={s.header}>
+        <Pressable onPress={onBack} style={s.backBtn} accessibilityRole="button" accessibilityLabel="Quay lại">
+          <Text style={s.back}>‹</Text>
+        </Pressable>
+        <Text style={s.title} numberOfLines={1}>
+          {title}
+        </Text>
+      </View>
+      <View style={s.body}>{children}</View>
+      {footer}
+    </View>
+  );
+}
+
+interface Common {
+  title: string;
+  shots: ShotView[];
+  onBack: () => void;
+}
+
+export function SuggestScreen({
+  title,
+  shots,
+  onBack,
+  watcher,
+  onAction,
+  footer,
+}: Common & {
+  watcher: CullingWatcher;
+  onAction: (ids: string[], action: CullAction) => void;
+  footer?: ReactNode;
+}) {
+  const state = useObservable(watcher, watcher.getSnapshot());
+  useEffect(() => {
+    void watcher.watch();
+    return () => watcher.stop();
+  }, [watcher]);
+  const byId = new Map(shots.map(x => [x.id, x]));
+  return (
+    <Frame title={title} onBack={onBack} footer={footer}>
+      <SuggestionPanel
+        report={state.report}
+        analyzing={state.analyzing}
+        error={state.error}
+        shotOf={id => byId.get(id)}
+        onAnalyze={() => void watcher.analyze()}
+        onAction={onAction}
+      />
+    </Frame>
+  );
+}
+
+export function ShareScreen({
+  title,
+  shots,
+  onBack,
+  api,
+  sessionId,
+  copyText,
+  onFlagPicks,
+  footer,
+}: Common & {
+  api: FeaturesApi;
+  sessionId: string;
+  copyText?: (text: string) => Promise<void>;
+  onFlagPicks: (ids: string[]) => void;
+  footer?: ReactNode;
+}) {
+  const [shares, setShares] = useState<ShareSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Lỗi tải lại KHÔNG được ném ra khỏi đây: link đã tạo xong rồi, báo "tạo link
+  // hỏng" sẽ khiến người dùng tạo thêm một link nữa.
+  const reload = async () => {
+    try {
+      setShares(await api.listShares(sessionId));
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  useEffect(() => {
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, sessionId]);
+
+  const byId = new Map(shots.map(x => [x.id, x]));
+  return (
+    <Frame title={title} onBack={onBack} footer={footer}>
+      <SharePanel
+        shares={shares ?? []}
+        loading={shares === null}
+        error={error}
+        defaultTitle={title}
+        onCreate={async opts => {
+          const made = await api.createShare(sessionId, opts);
+          await reload();
+          return made;
+        }}
+        onCopy={copyText}
+        onRevoke={async id => {
+          await api.revokeShare(id);
+          await reload();
+        }}
+        onLoadFeedback={api.getFeedback}
+        shotOf={id => byId.get(id)}
+        onFlagPicks={onFlagPicks}
+      />
+    </Frame>
+  );
+}
+
+export function ExportScreen({
+  title,
+  shots,
+  onBack,
+  exporter,
+  ids,
+  single,
+  onStart,
+  onOpenResult,
+  openError,
+}: Common & {
+  exporter: ExportTracker;
+  /** null là cả buổi chụp. */
+  ids: readonly string[] | null;
+  /** Mở từ một tấm ảnh: xuất đúng tấm đó dù nó đang bị loại. */
+  single: boolean;
+  /** Lưu cho xong chỉnh sửa rồi xếp việc. Ném lỗi khi không xếp được. */
+  onStart: (ids: string[] | null, opts: SessionExportOptions) => Promise<void>;
+  onOpenResult: (job: TrackedJob) => void;
+  openError?: string | null;
+}) {
+  const state = useObservable(exporter, exporter.getSnapshot());
+  const byId = new Map(shots.map(x => [x.id, x]));
+  const picked = ids ? ids.filter(id => byId.has(id) && (single || !byId.get(id)!.rejected)) : null;
+  return (
+    <Frame title={title} onBack={onBack} footer={openError ? <Notice tone="danger">{openError}</Notice> : null}>
+      <ExportPanel
+        scope={picked === null ? 'session' : single ? 'image' : 'selection'}
+        selected={picked?.length}
+        countFor={f => shots.filter(x => matchesExport(x, f)).length}
+        jobs={state.jobs}
+        skipped={state.skipped}
+        outcome={state.outcome}
+        onStart={opts => onStart(picked, opts)}
+        onStopTracking={() => exporter.stop()}
+        onResume={() => exporter.resume()}
+        onOpenResult={onOpenResult}
+        nameOf={id => byId.get(id)?.filename}
+      />
+    </Frame>
+  );
+}
+
+const s = StyleSheet.create({
+  wrap: { flex: 1, backgroundColor: colors.background },
+  header: { flexDirection: 'row', alignItems: 'center', paddingTop: spacing.lg, paddingRight: spacing.lg },
+  backBtn: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
+  back: { fontSize: 30, color: colors.textMuted, lineHeight: 32 },
+  title: { ...typography.label, flex: 1 },
+  body: { flex: 1 },
+});

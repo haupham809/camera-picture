@@ -1,0 +1,236 @@
+import { useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Button, Card, Field, Notice, Pill } from '../../ui/components';
+import { colors, radius, spacing, typography } from '../../ui/theme';
+import { useAction } from '../../ui/useAction';
+import type { SessionExportOptions } from '../api';
+import { ChipGroup, ErrorText, PanelHeader, ToggleRow } from '../widgets';
+import { summarize, type PollOutcome, type TrackedJob } from './jobs';
+
+/** 0 đứng thay cho "giữ nguyên", vì ChipGroup cần một giá trị thật. */
+const SIZES = [
+  { value: 2048, label: 'Mạng xã hội', a11y: 'Mạng xã hội, cạnh dài 2048 pixel' },
+  { value: 4096, label: 'Lớn', a11y: 'Lớn, cạnh dài 4096 pixel' },
+  { value: 0, label: 'Giữ nguyên', a11y: 'Giữ nguyên kích thước nguồn' },
+] as const;
+
+const QUALITY = [
+  { value: 80, label: 'Nhẹ 80' },
+  { value: 90, label: 'Tốt 90' },
+  { value: 95, label: 'Cao 95' },
+] as const;
+
+const RATINGS = [
+  { value: 0, label: 'Mọi ảnh' },
+  { value: 3, label: '3★+', a11y: 'Từ 3 sao' },
+  { value: 4, label: '4★+', a11y: 'Từ 4 sao' },
+  { value: 5, label: '5★', a11y: '5 sao' },
+] as const;
+
+const STATUS: Record<TrackedJob['status'], { label: string; tone: 'neutral' | 'accent' | 'success' | 'danger' | 'warning' }> = {
+  queued: { label: 'Đang chờ', tone: 'neutral' },
+  running: { label: 'Đang xuất', tone: 'accent' },
+  done: { label: 'Xong', tone: 'success' },
+  failed: { label: 'Lỗi', tone: 'danger' },
+  lost: { label: 'Không rõ', tone: 'warning' },
+};
+
+export function ExportPanel({
+  scope,
+  selected,
+  countFor,
+  jobs,
+  skipped = 0,
+  outcome,
+  onStart,
+  onStopTracking,
+  onResume,
+  onOpenResult,
+  nameOf,
+}: {
+  /** Xuất một ảnh hay các ảnh đã chọn thì không có gì để lọc. */
+  scope: 'image' | 'selection' | 'session';
+  /** Số ảnh sẽ xuất khi `scope` là `selection`. */
+  selected?: number;
+  /** Số ảnh khớp bộ lọc, để người dùng biết trước khi bấm. Máy chủ luôn bỏ ảnh đã
+   *  loại, nên con số này cũng phải bỏ. */
+  countFor?: (f: { minRating: number; flaggedOnly: boolean }) => number;
+  jobs: TrackedJob[] | null;
+  /** Từ `exportSession`: số ảnh bị bỏ qua vì chưa có bản JPEG trên máy chủ. */
+  skipped?: number;
+  /** Kết cục của `pollJobs`; null khi còn đang theo dõi. */
+  outcome?: PollOutcome | null;
+  onStart: (opts: SessionExportOptions) => Promise<void> | void;
+  onStopTracking: () => void;
+  /** Theo dõi lại các việc chưa xong. */
+  onResume?: () => void;
+  onOpenResult?: (job: TrackedJob) => void;
+  nameOf: (imageId: string) => string | undefined;
+}) {
+  const [longEdge, setLongEdge] = useState<number>(2048);
+  const [quality, setQuality] = useState<number>(90);
+  const [minRating, setMinRating] = useState<number>(0);
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
+
+  const start = useAction();
+  const submit = async () =>
+    onStart({
+      longEdge: longEdge || undefined,
+      quality,
+      ...(scope === 'session'
+        ? { minRating: minRating || undefined, flaggedOnly: flaggedOnly || undefined }
+        : {}),
+    });
+
+  const count =
+    scope === 'image' ? 1 : scope === 'selection' ? selected : countFor?.({ minRating, flaggedOnly });
+  const tracking = !!jobs && jobs.length > 0 && !outcome;
+
+  return (
+    <ScrollView style={s.wrap} contentContainerStyle={s.content}>
+      <PanelHeader title="Xuất ảnh" subtitle="Máy chủ áp chỉnh màu và preset, rồi lưu thành JPEG." />
+
+      <Card style={s.card}>
+        {scope === 'session' ? (
+          <Field label="Ảnh cần xuất" hint="Ảnh đã loại sẽ không được xuất.">
+            <ChipGroup label="Ảnh cần xuất" options={RATINGS} value={minRating} onChange={setMinRating} />
+            <ToggleRow label="Chỉ ảnh có cờ" value={flaggedOnly} onChange={setFlaggedOnly} />
+          </Field>
+        ) : null}
+        {scope === 'selection' ? (
+          <Text style={s.more}>Chỉ xuất các ảnh bạn đã chọn, trừ ảnh đã loại.</Text>
+        ) : null}
+        <Field label="Kích thước" hint={longEdge ? `Cạnh dài tối đa ${longEdge} pixel` : 'Bằng kích thước file nguồn'}>
+          <ChipGroup label="Kích thước" options={SIZES} value={longEdge} onChange={setLongEdge} />
+        </Field>
+        <Field label="Chất lượng JPEG">
+          <ChipGroup label="Chất lượng JPEG" options={QUALITY} value={quality} onChange={setQuality} />
+        </Field>
+        <Notice tone="info">
+          Ảnh được xuất từ bản JPEG đã tải lên máy chủ. File RAW chưa xử lý được ở đây, nên ảnh chỉ có RAW
+          sẽ không xuất được.
+        </Notice>
+        {start.error ? <ErrorText>{start.error}</ErrorText> : null}
+        <Button
+          label={count === undefined ? 'Xuất ảnh' : count === 0 ? 'Không có ảnh nào khớp' : `Xuất ${count} ảnh`}
+          loading={start.busy}
+          disabled={tracking || count === 0}
+          onPress={() => void start.run(submit)}
+        />
+      </Card>
+
+      {skipped > 0 ? (
+        <Notice>{`${skipped} ảnh không được xuất vì chưa có bản JPEG trên máy chủ.`}</Notice>
+      ) : null}
+
+      {jobs && jobs.length > 0 ? (
+        <Progress
+          jobs={jobs}
+          outcome={outcome ?? null}
+          onStopTracking={onStopTracking}
+          onResume={onResume}
+          onOpenResult={onOpenResult}
+          nameOf={nameOf}
+        />
+      ) : null}
+    </ScrollView>
+  );
+}
+
+function Progress({
+  jobs,
+  outcome,
+  onStopTracking,
+  onResume,
+  onOpenResult,
+  nameOf,
+}: {
+  jobs: TrackedJob[];
+  outcome: PollOutcome | null;
+  onStopTracking: () => void;
+  onResume?: () => void;
+  onOpenResult?: (job: TrackedJob) => void;
+  nameOf: (imageId: string) => string | undefined;
+}) {
+  const sum = summarize(jobs);
+  const percent = Math.round(sum.progress * 100);
+  const headline = sum.finished
+    ? sum.failed + sum.lost === 0
+      ? `Đã xuất xong ${sum.done} ảnh`
+      : `Xong ${sum.done}/${sum.total} ảnh`
+    : `Đang xuất ${sum.done}/${sum.total} ảnh`;
+
+  return (
+    <Card style={s.card}>
+      <Text style={s.headline} aria-live="polite">
+        {headline}
+      </Text>
+      <View
+        style={s.bar}
+        role="progressbar"
+        aria-label="Tiến độ xuất ảnh"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+      >
+        <View style={[s.barFill, { width: `${percent}%` }]} />
+      </View>
+
+      {outcome === 'timeout' ? (
+        <Notice>Lâu rồi chưa có tiến triển. Máy chủ có thể đang bận; bạn theo dõi lại sau cũng được.</Notice>
+      ) : null}
+      {outcome === 'cancelled' && !sum.finished ? (
+        <Notice tone="info">Đã dừng theo dõi. Máy chủ vẫn xuất tiếp các ảnh còn lại.</Notice>
+      ) : null}
+
+      {!outcome && !sum.finished ? (
+        <Button label="Dừng theo dõi" variant="secondary" onPress={onStopTracking} />
+      ) : outcome !== null && !sum.finished && onResume ? (
+        <Button label="Theo dõi lại" variant="secondary" onPress={onResume} />
+      ) : null}
+
+      <View style={s.jobs}>
+        {[...jobs].sort((a, b) => ORDER[a.status] - ORDER[b.status]).slice(0, MAX_ROWS).map(j => (
+          <View key={j.id} style={s.job}>
+            <View style={s.grow}>
+              <Text style={s.jobName} numberOfLines={1}>
+                {(j.imageId && nameOf(j.imageId)) || 'Ảnh đang chờ'}
+              </Text>
+              {j.error ? <Text style={s.jobError}>{j.error}</Text> : null}
+            </View>
+            {/* Bọc lại vì Pill tự căn lên đầu hàng, lệch với tên file và nút. */}
+            <View>
+              <Pill label={STATUS[j.status].label} tone={STATUS[j.status].tone} />
+            </View>
+            {j.status === 'done' && onOpenResult ? (
+              <Button label="Mở" variant="ghost" onPress={() => onOpenResult(j)} />
+            ) : null}
+          </View>
+        ))}
+        {jobs.length > MAX_ROWS ? (
+          <Text style={s.more}>{`và ${jobs.length - MAX_ROWS} ảnh khác`}</Text>
+        ) : null}
+      </View>
+    </Card>
+  );
+}
+
+/** Lỗi lên đầu: đó là thứ duy nhất cần người dùng làm gì đó. */
+const ORDER: Record<TrackedJob['status'], number> = { failed: 0, lost: 1, running: 2, done: 3, queued: 4 };
+/** Danh sách không ảo hoá, nên giới hạn thay vì dựng một nghìn hàng. */
+const MAX_ROWS = 50;
+
+const s = StyleSheet.create({
+  wrap: { flex: 1, backgroundColor: colors.background },
+  content: { padding: spacing.lg, gap: spacing.lg },
+  card: { gap: spacing.lg },
+  grow: { flex: 1 },
+  headline: { ...typography.heading },
+  bar: { height: 6, borderRadius: radius.pill, backgroundColor: colors.surfaceRaised, overflow: 'hidden' },
+  barFill: { height: 6, backgroundColor: colors.accent },
+  jobs: { gap: spacing.sm },
+  job: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 32 },
+  jobName: { ...typography.body, fontSize: 14 },
+  jobError: { ...typography.caption, color: colors.danger, lineHeight: 17 },
+  more: { ...typography.caption },
+});

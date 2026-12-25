@@ -1,0 +1,117 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ApiClient } from '../api/client';
+import type { CaptureItemRef, CaptureSource } from '../capture/types';
+import { TetherController, idleSnapshot, sameShot, type TetherSnapshot } from './tetherController';
+import { createSessionLedger, type PutFile, type SessionLedger, type UploadClient } from './uploadQueue';
+
+export interface UseTetherOptions {
+  /** Thay cách đẩy file. Mặc định: fetch blob theo URI native. */
+  putFile?: PutFile;
+  /**
+   * Ảnh mà server đã có preview, theo `clientId`. Không truyền thì sau khi khởi
+   * động lại app, ảnh nhặt lại từ thẻ sẽ được tải lên lần nữa — vô hại nhưng phí
+   * băng thông.
+   */
+  alreadyUploaded?: (clientId: string) => boolean;
+}
+
+export interface Tether extends TetherSnapshot {
+  /** Nền tảng này có đường tether không. `false` trên Android phase 1. */
+  available: boolean;
+  /** Không hàm nào reject; lỗi đi ra qua `error`. */
+  connect(id: string): Promise<void>;
+  disconnect(): Promise<void>;
+  retry(): void;
+  triggerShutter(): Promise<void>;
+  /** Gọi sau khi đổi nơi lưu trữ mà buổi chụp vẫn đang mở. */
+  storageChanged(): void;
+}
+
+/**
+ * Chốt ở mức kiểu: `ApiClient` thật phải dùng được cho hàng đợi. Đổi chữ ký bên
+ * client.ts thì chỗ này gãy lúc biên dịch thay vì lúc đang chụp.
+ */
+type AssertAssignable<T extends UploadClient> = T;
+export type RealUploadClient = AssertAssignable<ApiClient>;
+
+const IDLE = idleSnapshot();
+
+/**
+ * Gắn `TetherController` vào vòng đời React. Mọi logic nằm ở controller.
+ *
+ * `sessionId` null nghĩa là không có buổi chụp nào đang mở: máy ảnh được nhả ra.
+ * Vì vậy phía gọi nên GIỮ sessionId khi người dùng mở xem một tấm ảnh trong buổi
+ * chụp — ảnh vẫn phải chảy về trong lúc đó.
+ */
+export function useTether(
+  source: CaptureSource | null,
+  client: UploadClient | null,
+  sessionId: string | null,
+  opts: UseTetherOptions = {},
+): Tether {
+  const [view, setView] = useState<{ owner: TetherController; snapshot: TetherSnapshot } | null>(null);
+  const controller = useRef<{ key: string; source: CaptureSource; it: TetherController } | null>(null);
+  // Sổ của từng buổi sống lâu hơn controller: xem `SessionLedger`.
+  const ledgers = useRef(new Map<string, SessionLedger>());
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+
+  useEffect(() => {
+    if (!source || !sessionId) return;
+
+    const all = ledgers.current;
+    let ledger = all.get(sessionId);
+    if (!ledger) all.set(sessionId, (ledger = createSessionLedger()));
+
+    const it: TetherController = new TetherController({
+      source,
+      client,
+      sessionId,
+      ledger,
+      putFile: optsRef.current.putFile,
+      alreadyUploaded: id => optsRef.current.alreadyUploaded?.(id) ?? false,
+      isForeign: (item: CaptureItemRef) => {
+        for (const [id, other] of all) {
+          const e = id === sessionId ? undefined : other.entries.get(item.id);
+          if (e && sameShot(e.item, item)) return true;
+        }
+        return false;
+      },
+      onChange: snapshot => setView({ owner: it, snapshot }),
+    });
+    controller.current = { key: sessionId, source, it };
+    it.start();
+
+    return () => {
+      controller.current = null;
+      it.dispose();
+    };
+  }, [source, client, sessionId]);
+
+  const connect = useCallback(async (id: string) => controller.current?.it.connect(id), []);
+  const disconnect = useCallback(async () => controller.current?.it.disconnect(), []);
+  const triggerShutter = useCallback(async () => controller.current?.it.triggerShutter(), []);
+  const retry = useCallback(() => controller.current?.it.retry(), []);
+  const storageChanged = useCallback(() => controller.current?.it.storageChanged(), []);
+
+  // Ngay sau khi đổi buổi chụp có một lần render TRƯỚC khi effect chạy. Trả ảnh
+  // của controller cũ ở lần đó là để ảnh của khách trước loé lên trong buổi mới.
+  const live = controller.current;
+  const snapshot =
+    view && live && view.owner === live.it && live.key === sessionId && live.source === source
+      ? view.snapshot
+      : IDLE;
+
+  return useMemo(
+    () => ({
+      ...snapshot,
+      available: source !== null,
+      connect,
+      disconnect,
+      retry,
+      triggerShutter,
+      storageChanged,
+    }),
+    [snapshot, source, connect, disconnect, retry, triggerShutter, storageChanged],
+  );
+}

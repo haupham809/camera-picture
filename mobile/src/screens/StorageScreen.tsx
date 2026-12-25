@@ -1,9 +1,43 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, Card, Notice, Pill, SectionLabel } from '../ui/components';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Button, Card, Field, Input, Notice, Pill, SectionLabel } from '../ui/components';
 import { colors, radius, spacing, typography } from '../ui/theme';
-import { formatBytes } from '../demo/fixtures';
-import type { StorageCapability, StorageProvider, StorageUsage } from '../account/types';
+import { formatBytes } from '../ui/format';
+import { useAction } from '../ui/useAction';
+import { parseDriveCallback } from '../state/driveLink';
+import type {
+  PurchaseOffer,
+  StorageCapability,
+  StorageProvider,
+  StorageUsage,
+} from '../account/types';
 import type { StorageOptionView } from './types';
+
+export interface PurchaseActions {
+  offers: () => Promise<readonly PurchaseOffer[]>;
+  /** `false` khi người dùng tự huỷ. */
+  buy: (productId: string) => Promise<boolean>;
+  /** Số giao dịch vừa khôi phục. */
+  restore: () => Promise<number>;
+}
+
+export interface DriveActions {
+  /** Mở trang cho phép truy cập của Google. */
+  open: () => Promise<void>;
+  finish: (code: string, state: string) => Promise<void>;
+  /** Kết quả liên kết gần nhất, kể cả khi nó về qua deep link. */
+  status: { tone: 'info' | 'danger'; text: string } | null;
+}
+
+export interface AccountActions {
+  email?: string;
+  name?: string;
+  /** Danh tính có thể gắn thêm trên bản dựng và máy chủ này. */
+  linkable: readonly ('apple' | 'google')[];
+  link: (p: 'apple' | 'google') => Promise<boolean>;
+  signOut: () => void;
+  signOutEverywhere: () => Promise<void>;
+}
 
 const PROVIDER_LABEL: Record<StorageProvider, string> = {
   device: 'Chỉ trên máy',
@@ -43,20 +77,32 @@ export function StorageScreen({
   options,
   selected,
   usage,
+  loading,
+  error,
+  onRetry,
   onSelect,
-  onBuyStorage,
-  onLinkDrive,
+  purchases,
+  drive,
+  account,
   onBack,
 }: {
-  options: StorageOptionView[];
+  options: readonly StorageOptionView[];
   selected: StorageProvider;
   /** null khi chưa đọc được, hoặc khi nhà cung cấp không báo hạn mức. */
   usage: StorageUsage | null;
-  onSelect: (p: StorageProvider) => void;
-  onBuyStorage?: () => void;
-  onLinkDrive?: () => void;
+  loading?: boolean;
+  /** Lỗi tải danh sách. Lỗi của từng thao tác do màn hình này tự hiện. */
+  error?: string | null;
+  onRetry?: () => void;
+  /** Ném lỗi khi hỏng, như mọi hàm bất đồng bộ trong props ở đây. */
+  onSelect: (p: StorageProvider) => Promise<void>;
+  /** null khi bản dựng chưa kèm cửa hàng — hiện lý do thay vì một nút chết. */
+  purchases: PurchaseActions | null;
+  drive: DriveActions;
+  account?: AccountActions;
   onBack: () => void;
 }) {
+  const { busy, error: actionError, run } = useAction();
   const pct = usage && usage.limitBytes > 0 ? Math.min(1, usage.usedBytes / usage.limitBytes) : 0;
   const nearlyFull = pct > 0.85;
 
@@ -66,7 +112,7 @@ export function StorageScreen({
         <Pressable onPress={onBack} style={s.backBtn} accessibilityLabel="Quay lại">
           <Text style={s.back}>‹</Text>
         </Pressable>
-        <Text style={s.title}>Nơi lưu ảnh</Text>
+        <Text style={s.title}>Cài đặt</Text>
       </View>
 
       <ScrollView contentContainerStyle={s.body}>
@@ -88,18 +134,32 @@ export function StorageScreen({
                 ]}
               />
             </View>
-            <Button label="Mua thêm dung lượng" onPress={onBuyStorage} style={{ marginTop: spacing.lg }} />
+            <BuyStorage
+              purchases={purchases}
+              hasDrive={options.some(o => o.provider === 'google_drive')}
+            />
           </Card>
         ) : null}
 
         <SectionLabel>LỰA CHỌN</SectionLabel>
+        {loading && options.length === 0 ? <ActivityIndicator color={colors.textMuted} /> : null}
+        {error ? (
+          <>
+            <Notice tone="danger">{error}</Notice>
+            {onRetry ? <Button label="Thử lại" variant="secondary" onPress={onRetry} /> : null}
+          </>
+        ) : null}
+        {actionError ? <Notice tone="danger">{actionError}</Notice> : null}
 
         {options.map(opt => {
           const active = opt.provider === selected;
           return (
             <Pressable
               key={opt.provider}
-              onPress={() => onSelect(opt.provider)}
+              disabled={busy}
+              onPress={() => {
+                if (!active) void run(() => onSelect(opt.provider));
+              }}
               style={({ pressed }) => [s.opt, active && s.optActive, pressed && { opacity: 0.8 }]}
             >
               <View style={s.optHead}>
@@ -129,7 +189,7 @@ export function StorageScreen({
               {opt.warning ? <Notice tone="warning">{opt.warning}</Notice> : null}
 
               {opt.provider === 'google_drive' && active ? (
-                <Button label="Liên kết Google Drive" variant="secondary" icon="G" onPress={onLinkDrive} />
+                <DriveLink drive={drive} />
               ) : null}
             </Pressable>
           );
@@ -138,8 +198,200 @@ export function StorageScreen({
         <Notice tone="info">
           Đổi nơi lưu KHÔNG tự chuyển ảnh cũ. Ảnh đã lưu ở nơi trước vẫn nằm nguyên đó.
         </Notice>
+
+        {account ? <AccountSection account={account} /> : null}
       </ScrollView>
     </View>
+  );
+}
+
+/**
+ * Danh sách gói. Dung lượng và giá hiện CẠNH NHAU trước khi bấm mua — guideline
+ * 3.1.2(c) buộc nói rõ người dùng nhận được bao nhiêu với mức giá đó.
+ */
+function BuyStorage({
+  purchases,
+  hasDrive,
+}: {
+  purchases: PurchaseActions | null;
+  /** Máy chủ có bật Drive không — đừng chỉ người dùng sang một lối không tồn tại. */
+  hasDrive: boolean;
+}) {
+  const [offers, setOffers] = useState<readonly PurchaseOffer[] | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
+
+  if (!purchases) {
+    return (
+      <View style={s.gapTop}>
+        <Notice tone="info">
+          Bản ứng dụng này chưa bật mua dung lượng.
+          {hasDrive ? ' Bạn vẫn có thể dùng Google Drive của mình.' : ''}
+        </Notice>
+      </View>
+    );
+  }
+
+  return (
+    <View style={s.gapTop}>
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      {done ? <Notice tone="info">{done}</Notice> : null}
+      {offers === null ? (
+        <Button
+          label="Mua thêm dung lượng"
+          loading={busy}
+          onPress={() => void run(async () => setOffers(await purchases.offers()))}
+        />
+      ) : (
+        <>
+          {offers.length === 0 ? <Notice tone="info">Cửa hàng chưa có gói nào.</Notice> : null}
+          {offers.map(o => (
+            <Button
+              key={o.id}
+              label={`${o.name} · ${formatBytes(o.storageBytes)} · ${o.priceLabel}`}
+              variant="secondary"
+              disabled={busy}
+              onPress={() => {
+                setDone(null);
+                void run(async () => {
+                  if (await purchases.buy(o.id)) setDone('Đã cộng dung lượng.');
+                });
+              }}
+            />
+          ))}
+          <Text style={s.optSub}>
+            Đã bị trừ tiền mà chưa thấy dung lượng? Bấm khôi phục, bạn không phải trả thêm lần nào.
+          </Text>
+          <Button
+            label="Khôi phục giao dịch"
+            variant="ghost"
+            disabled={busy}
+            onPress={() => {
+              setDone(null);
+              void run(async () => {
+                const n = await purchases.restore();
+                setDone(n > 0 ? `Đã khôi phục ${n} giao dịch.` : 'Không có giao dịch nào đang chờ.');
+              });
+            }}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+/**
+ * Liên kết Drive.
+ *
+ * Ô dán địa chỉ không phải lối đi phụ cho lập trình viên: deep link chỉ chạy khi
+ * app đã đăng ký scheme với hệ điều hành, và khi nó hỏng thì đây là đường duy
+ * nhất để hoàn tất.
+ */
+function DriveLink({ drive }: { drive: DriveActions }) {
+  const [opened, setOpened] = useState(false);
+  const [pasted, setPasted] = useState('');
+  const { busy, error, setError, run } = useAction();
+
+  return (
+    <View style={{ gap: spacing.md }}>
+      <Button
+        label="Liên kết Google Drive"
+        variant="secondary"
+        icon="G"
+        loading={busy}
+        onPress={() =>
+          void run(async () => {
+            await drive.open();
+            setOpened(true);
+          })
+        }
+      />
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      {drive.status ? <Notice tone={drive.status.tone}>{drive.status.text}</Notice> : null}
+      {opened && drive.status?.tone !== 'info' ? (
+        <Field
+          label="Địa chỉ trang sau khi cho phép"
+          hint="Nếu ứng dụng không tự mở lại, hãy chép toàn bộ địa chỉ trên trình duyệt rồi dán vào đây."
+        >
+          <Input
+            value={pasted}
+            onChangeText={setPasted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="https://…?state=…&code=…"
+          />
+          <Button
+            label="Hoàn tất liên kết"
+            disabled={busy || !pasted.trim()}
+            onPress={() => {
+              const cb = parseDriveCallback(pasted);
+              if (cb?.kind !== 'ok') {
+                setError('Địa chỉ này thiếu mã xác nhận. Hãy chép lại toàn bộ địa chỉ.');
+                return;
+              }
+              void run(() => drive.finish(cb.code, cb.state)).then(ok => {
+                if (ok) setPasted('');
+              });
+            }}
+          />
+        </Field>
+      ) : null}
+    </View>
+  );
+}
+
+function AccountSection({ account }: { account: AccountActions }) {
+  const [confirming, setConfirming] = useState(false);
+  const [linked, setLinked] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
+
+  return (
+    <Card style={{ gap: spacing.md }}>
+      <SectionLabel>TÀI KHOẢN</SectionLabel>
+      {account.name ? <Text style={s.optTitle}>{account.name}</Text> : null}
+      {/* Người dùng Sign in with Apple được phép ẩn email hoàn toàn. */}
+      <Text style={s.optSub}>{account.email || 'Email được ẩn'}</Text>
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      {linked ? <Notice tone="info">{linked}</Notice> : null}
+
+      {account.linkable.map(p => (
+        <Button
+          key={p}
+          label={`Liên kết ${p === 'apple' ? 'Apple' : 'Google'}`}
+          variant="secondary"
+          disabled={busy}
+          onPress={() => {
+            setLinked(null);
+            void run(async () => {
+              if (await account.link(p)) setLinked('Đã liên kết.');
+            }, 'link');
+          }}
+        />
+      ))}
+
+      <Button label="Đăng xuất" variant="secondary" disabled={busy} onPress={account.signOut} />
+      {confirming ? (
+        <>
+          <Notice tone="warning">
+            Mọi thiết bị đang đăng nhập, kể cả máy này, sẽ phải đăng nhập lại.
+          </Notice>
+          <Button
+            label="Xác nhận đăng xuất mọi nơi"
+            variant="danger"
+            loading={busy}
+            onPress={() => void run(account.signOutEverywhere)}
+          />
+          <Button label="Huỷ" variant="ghost" onPress={() => setConfirming(false)} />
+        </>
+      ) : (
+        <Button
+          label="Đăng xuất mọi thiết bị"
+          variant="danger"
+          disabled={busy}
+          onPress={() => setConfirming(true)}
+        />
+      )}
+    </Card>
   );
 }
 
@@ -151,6 +403,8 @@ const s = StyleSheet.create({
   title: { ...typography.title, fontSize: 20 },
 
   body: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
+
+  gapTop: { marginTop: spacing.lg, gap: spacing.md },
 
   quotaHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   quotaNum: { ...typography.title, fontSize: 26, marginBottom: spacing.md },

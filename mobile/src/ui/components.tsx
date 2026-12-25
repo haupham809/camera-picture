@@ -4,8 +4,10 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type StyleProp,
+  type TextInputProps,
   type ViewStyle,
 } from 'react-native';
 import { colors, radius, spacing, typography, HIT_SIZE } from './theme';
@@ -145,6 +147,10 @@ export function Field({
   );
 }
 
+export function Input({ style, ...rest }: TextInputProps) {
+  return <TextInput placeholderTextColor={colors.textFaint} style={[s.input, style]} {...rest} />;
+}
+
 export function Divider() {
   return <View style={s.divider} />;
 }
@@ -228,6 +234,17 @@ const s = StyleSheet.create({
   field: { gap: spacing.sm },
   fieldLabel: { ...typography.label },
   fieldHint: { ...typography.caption, color: colors.textFaint },
+
+  input: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    color: colors.text,
+    fontSize: 15,
+  },
 
   divider: { height: 1, backgroundColor: colors.border },
 
