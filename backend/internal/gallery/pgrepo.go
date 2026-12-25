@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hauph/camera/backend/internal/events"
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 )
 
 // PGRepo là bản Postgres của Repo.
@@ -19,12 +20,39 @@ func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool} }
 
 const shareCols = `s.id, s.session_id, s.owner_id, s.title, s.token_hash, s.password_hash,
 	s.min_rating, s.flagged_only, s.show_filenames, s.graded, s.watermark, s.allow_download,
-	s.expires_at, s.created_at, s.revoked_at`
+	s.expires_at, s.created_at, s.revoked_at,
+	sw.share_id IS NOT NULL, sw.sha256, COALESCE(sw.position, ''), COALESCE(sw.scale, 0), COALESCE(sw.opacity, 0)`
+
+// shareLeftJoin đi kèm mọi truy vấn dùng shareCols. Logo nằm bảng riêng để PNG
+// không bị kéo theo mỗi lần liệt kê link.
+const shareLeftJoin = ` LEFT JOIN share_watermarks sw ON sw.share_id = s.id`
 
 func shareDest(s *Share) []any {
 	return []any{&s.ID, &s.SessionID, &s.OwnerID, &s.Title, &s.TokenHash, &s.PasswordHash,
 		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.Graded, &s.Watermark, &s.AllowDownload,
 		&s.ExpiresAt, &s.CreatedAt, &s.RevokedAt}
+}
+
+// shareRow hứng thêm các cột của logo rồi mới dựng Share.Logo.
+type shareRow struct {
+	Share
+	hasLogo        bool
+	sha256         []byte
+	position       string
+	scale, opacity float64
+}
+
+func (v *shareRow) dest() []any {
+	return append(shareDest(&v.Share), &v.hasLogo, &v.sha256, &v.position, &v.scale, &v.opacity)
+}
+
+func (v *shareRow) done() {
+	v.utc()
+	if v.hasLogo {
+		v.Share.Logo = &ShareLogo{
+			Position: watermark.Position(v.position), Scale: v.scale, Opacity: v.opacity, SHA256: v.sha256,
+		}
+	}
 }
 
 func (s *Share) utc() {
@@ -88,6 +116,14 @@ func (r *PGRepo) CreateShare(ctx context.Context, s Share, maxActive int) error 
 			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.AllowDownload, s.ExpiresAt, s.CreatedAt); err != nil {
 			return fmt.Errorf("tạo link: %w", err)
 		}
+		if s.Logo != nil {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO share_watermarks (share_id, png, sha256, position, scale, opacity)
+				VALUES ($1, $2, $3, $4, $5, $6)`,
+				s.ID, s.Logo.PNG, s.Logo.SHA256, string(s.Logo.Position), s.Logo.Scale, s.Logo.Opacity); err != nil {
+				return fmt.Errorf("chụp logo vào link: %w", err)
+			}
+		}
 		// Dọn rác tiện thể: tạo link là việc hiếm, và hai bảng này không có lịch dọn
 		// riêng nên nếu không dọn ở đâu đó thì chúng chỉ phình ra.
 		if _, err := tx.Exec(ctx,
@@ -118,16 +154,20 @@ func (r *PGRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string)
 		        JOIN images fi ON fi.id = f.image_id AND fi.deleted_at IS NULL WHERE f.share_id = s.id),
 		       (SELECT count(*) FROM gallery_comments c
 		        JOIN images ci ON ci.id = c.image_id AND ci.deleted_at IS NULL WHERE c.share_id = s.id)
-		FROM gallery_shares s
+		FROM gallery_shares s`+shareLeftJoin+`
 		WHERE s.session_id = $1 AND s.owner_id = $2
 		ORDER BY s.created_at DESC, s.id DESC`, sessionID, ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("liệt kê link: %w", err)
 	}
 	return collect(rows, "liệt kê link", func(v *ShareSummary) error {
-		err := rows.Scan(append(shareDest(&v.Share), &v.Photos, &v.Favourites, &v.Comments)...)
-		v.utc()
-		return err
+		var row shareRow
+		if err := rows.Scan(append(row.dest(), &v.Photos, &v.Favourites, &v.Comments)...); err != nil {
+			return err
+		}
+		row.done()
+		v.Share = row.Share
+		return nil
 	})
 }
 
@@ -185,16 +225,95 @@ func (r *PGRepo) Feedback(ctx context.Context, ownerID, shareID string) (Feedbac
 }
 
 func (r *PGRepo) ActiveShare(ctx context.Context, tokenHash []byte, now time.Time) (Share, error) {
-	var s Share
+	var v shareRow
 	err := r.pool.QueryRow(ctx, `
-		SELECT `+shareCols+` FROM gallery_shares s
+		SELECT `+shareCols+` FROM gallery_shares s`+shareLeftJoin+`
 		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`,
-		tokenHash, now).Scan(shareDest(&s)...)
+		tokenHash, now).Scan(v.dest()...)
 	if err != nil {
 		return Share{}, pgErr(err, "tra link")
 	}
-	s.utc()
-	return s, nil
+	v.done()
+	return v.Share, nil
+}
+
+func (r *PGRepo) WatermarkLogo(ctx context.Context, ownerID string) (WatermarkLogo, error) {
+	if !validID(ownerID) {
+		return WatermarkLogo{}, ErrNotFound
+	}
+	var l WatermarkLogo
+	err := r.pool.QueryRow(ctx, `
+		SELECT png, sha256, width, height, updated_at FROM user_watermark_logos
+		WHERE user_id = $1`, ownerID).Scan(&l.PNG, &l.SHA256, &l.Width, &l.Height, &l.UpdatedAt)
+	if err != nil {
+		return WatermarkLogo{}, pgErr(err, "đọc logo")
+	}
+	l.UpdatedAt = l.UpdatedAt.UTC()
+	return l, nil
+}
+
+func (r *PGRepo) PutWatermarkLogo(ctx context.Context, ownerID string, l WatermarkLogo, maxTotal int) error {
+	if !validID(ownerID) {
+		return ErrNotFound
+	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Khoá dòng người dùng: hai lượt tải logo song song không cùng thấy "còn chỗ".
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, ownerID).Scan(&one); err != nil {
+			return pgErr(err, "khoá người dùng")
+		}
+		var used int
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(octet_length(png)), 0) FROM user_watermark_logos WHERE user_id = $1`,
+			ownerID).Scan(&used); err != nil {
+			return fmt.Errorf("đếm logo: %w", err)
+		}
+		var old int
+		err := tx.QueryRow(ctx,
+			`SELECT octet_length(png) FROM user_watermark_logos WHERE user_id = $1`, ownerID).Scan(&old)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("đọc logo cũ: %w", err)
+		}
+		if used-old+len(l.PNG) > maxTotal {
+			return ErrLimit
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO user_watermark_logos (user_id, png, sha256, width, height, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (user_id) DO UPDATE SET
+				png = EXCLUDED.png, sha256 = EXCLUDED.sha256, width = EXCLUDED.width,
+				height = EXCLUDED.height, updated_at = EXCLUDED.updated_at`,
+			ownerID, l.PNG, l.SHA256, l.Width, l.Height, l.UpdatedAt); err != nil {
+			return fmt.Errorf("lưu logo: %w", err)
+		}
+		return nil
+	})
+}
+
+func (r *PGRepo) DeleteWatermarkLogo(ctx context.Context, ownerID string) error {
+	if !validID(ownerID) {
+		return nil
+	}
+	if _, err := r.pool.Exec(ctx, `DELETE FROM user_watermark_logos WHERE user_id = $1`, ownerID); err != nil {
+		return fmt.Errorf("xoá logo: %w", err)
+	}
+	return nil
+}
+
+func (r *PGRepo) ShareLogo(ctx context.Context, shareID string) (ShareLogo, error) {
+	if !validID(shareID) {
+		return ShareLogo{}, ErrNotFound
+	}
+	var l ShareLogo
+	var pos string
+	err := r.pool.QueryRow(ctx, `
+		SELECT png, sha256, position, scale, opacity FROM share_watermarks WHERE share_id = $1`, shareID).
+		Scan(&l.PNG, &l.SHA256, &pos, &l.Scale, &l.Opacity)
+	if err != nil {
+		return ShareLogo{}, pgErr(err, "đọc logo của link")
+	}
+	l.Position = watermark.Position(pos)
+	return l, nil
 }
 
 const photoCols = `i.id, i.filename, i.captured_at, COALESCE(a.w, 0), COALESCE(a.h, 0),

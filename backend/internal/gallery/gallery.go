@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -52,11 +53,33 @@ type Share struct {
 	Graded bool
 	// Watermark là chữ đóng lên mọi ảnh khách xem. Rỗng là không đóng.
 	Watermark string
+	// Logo là logo đã chụp vào link lúc tạo; nil là link không đóng logo. Đọc lại
+	// từ cơ sở dữ liệu thì chỉ có thông tin định vị, không kèm ảnh.
+	Logo *ShareLogo
 	// AllowDownload: khách tải được ảnh, đúng bản mà album đang hiện.
 	AllowDownload bool
 	ExpiresAt     time.Time
 	CreatedAt     time.Time
 	RevokedAt     *time.Time
+}
+
+// ShareLogo là logo studio đã chụp vào một link. Ảnh nằm riêng để mọi truy vấn
+// danh sách link không kéo theo cả MB bytea cho từng link.
+type ShareLogo struct {
+	Position       watermark.Position
+	Scale, Opacity float64
+	SHA256         []byte
+	// PNG có khi vừa tạo hoặc khi đọc qua Repo.ShareLogo; nil ở metadata của link.
+	PNG []byte
+}
+
+// WatermarkLogo là logo hiện tại của một tài khoản. Mỗi người chỉ có một logo.
+type WatermarkLogo struct {
+	PNG       []byte
+	SHA256    []byte
+	Width     int
+	Height    int
+	UpdatedAt time.Time
 }
 
 func (s Share) active(now time.Time) bool {
@@ -126,6 +149,16 @@ type Repo interface {
 	// RevokeShare idempotent: thu hồi lần hai giữ nguyên thời điểm lần đầu.
 	RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error
 	Feedback(ctx context.Context, ownerID, shareID string) (Feedback, error)
+
+	// WatermarkLogo trả logo hiện tại của tài khoản, ErrNotFound nếu chưa có.
+	WatermarkLogo(ctx context.Context, ownerID string) (WatermarkLogo, error)
+	// PutWatermarkLogo thay logo của tài khoản. Trả ErrLimit nếu tổng byte lưu
+	// của riêng người đó sau khi thay vượt maxTotal.
+	PutWatermarkLogo(ctx context.Context, ownerID string, l WatermarkLogo, maxTotal int) error
+	// DeleteWatermarkLogo idempotent: xoá logo không có vẫn thành công.
+	DeleteWatermarkLogo(ctx context.Context, ownerID string) error
+	// ShareLogo đọc logo đã chụp vào link, kèm PNG. Chỉ gọi khi Share.Logo != nil.
+	ShareLogo(ctx context.Context, shareID string) (ShareLogo, error)
 
 	// ActiveShare chỉ trả link còn hiệu lực. Sai, hết hạn và thu hồi đều là
 	// ErrNotFound ngay từ tầng này, nên tầng trên không có gì để lỡ tay tiết lộ.

@@ -236,6 +236,7 @@ GET|PUT /v1/me/delivery-profile             hồ sơ giao ảnh nhúng vào bả
 POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
 POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
 POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
+GET|PUT|DELETE /v1/me/watermark-logo       logo studio của tài khoản
 GET  /g/{token}                            trang khách xem, không cần tài khoản
 GET  /g/{token}/download[?favourites=1]    ZIP cả album hoặc ảnh khách đã thích
 GET  /g/{token}/photos/{id}/download       một ảnh
@@ -252,6 +253,13 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 - **Màu và chữ đóng dấu trong album** được dựng lúc khách xem, giữ trong RAM chứ không
   ghi ra kho. Dựng hỏng thì báo lỗi; không bao giờ lùi về ảnh chưa đóng dấu. Font chữ
   là Be Vietnam Pro, nhúng trong binary, giấy phép OFL.
+- **Logo studio** (PNG/JPEG ≤ 2 MB, tối đa 2048 px mỗi cạnh và 4 triệu pixel) được gửi
+  dạng `{"pngBase64": "..."}`, chuẩn hoá lại thành PNG 8-bit nên mất hết EXIF/ICC, lưu
+  theo tài khoản. Link tạo với `watermarkLogo` (`position`: 5 góc, `scale` 0.08–0.5 theo
+  cạnh ngắn, `opacity` 0.1–1; mặc định dưới trái, 0.22, 0.85) chụp logo hiện tại vào link;
+  đổi hay xoá logo sau đó không đổi link cũ. Chữ đóng dấu vẫn ở góc dưới phải nên nếu logo
+  cũng chọn dưới phải thì hai thứ chồng lên nhau (chữ vẽ đè lên logo). App iOS chọn logo
+  qua `ImageExport.pickImage` (PHPicker, thu về tối đa 1024 px).
 - **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
   ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
   ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.

@@ -69,6 +69,32 @@ export interface CullingReport {
 
 // --- chia sẻ ---
 
+export type WatermarkLogoPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center';
+
+/** Vị trí và độ đậm của logo studio đóng lên ảnh album. */
+export interface WatermarkLogoOptions {
+  position: WatermarkLogoPosition;
+  /** Bề rộng logo chia cho cạnh ngắn của ảnh, 0.08..0.5. */
+  scale: number;
+  /** Độ rõ, 0.1..1. */
+  opacity: number;
+}
+
+/** Logo hiện tại của tài khoản. `pngBase64` là PNG đã được máy chủ chuẩn hoá. */
+export interface WatermarkLogoInfo {
+  width: number;
+  height: number;
+  byteSize: number;
+  sha256: string;
+  updatedAt: string;
+  pngBase64: string;
+}
+
+/** Logo đã chụp vào một link, kèm tham số định vị. */
+export interface ShareLogoInfo extends WatermarkLogoOptions {
+  sha256: string;
+}
+
 export interface CreateShareOptions {
   title?: string;
   expiresInDays?: number;
@@ -80,6 +106,8 @@ export interface CreateShareOptions {
   graded?: boolean;
   /** Dòng chữ đóng lên góc mọi ảnh trong album. */
   watermark?: string;
+  /** Logo studio đóng lên mọi ảnh; cần tải logo lên trước. */
+  watermarkLogo?: WatermarkLogoOptions;
   /** Khách tải được ảnh về máy. Máy chủ mặc định là KHÔNG. */
   allowDownload?: boolean;
 }
@@ -106,6 +134,8 @@ export interface ShareSummary {
   commentCount?: number;
   graded?: boolean;
   watermark?: string;
+  hasLogo?: boolean;
+  watermarkLogo?: ShareLogoInfo;
   allowDownload?: boolean;
 }
 
@@ -194,6 +224,22 @@ export function createFeaturesApi(request: FeatureRequest) {
     },
 
     revokeShare: (shareId: string) => request<void>('DELETE', `/v1/shares/${seg(shareId)}`),
+
+    /** Logo studio hiện tại của tài khoản, `null` khi chưa tải lên. */
+    getWatermarkLogo: async (): Promise<WatermarkLogoInfo | null> => {
+      try {
+        return await request<WatermarkLogoInfo>('GET', '/v1/me/watermark-logo');
+      } catch (e) {
+        if ((e as { status?: unknown } | null)?.status === 404) return null;
+        throw e;
+      }
+    },
+
+    /** Gửi logo dạng base64 thuần (không có tiền tố `data:`). Máy chủ chuẩn hoá lại PNG. */
+    putWatermarkLogo: (pngBase64: string) =>
+      request<WatermarkLogoInfo>('PUT', '/v1/me/watermark-logo', { pngBase64 }),
+
+    deleteWatermarkLogo: () => request<void>('DELETE', '/v1/me/watermark-logo'),
 
     getFeedback: async (shareId: string): Promise<ShareFeedback> => {
       const res = await request<{
