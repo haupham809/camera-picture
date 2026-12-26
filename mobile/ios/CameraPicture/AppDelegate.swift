@@ -46,7 +46,21 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     reactNativeFactory = factory
 
     window = UIWindow(windowScene: windowScene)
-    factory.startReactNative(withModuleName: "hfoto", in: window)
+    // App bị hệ điều hành tắt trong lúc người dùng ở trang Google: URL quay lại nằm ở
+    // đây, và Linking.getInitialURL đọc nó từ launchOptions.
+    let url = connectionOptions.urlContexts.first?.url
+    factory.startReactNative(
+      withModuleName: "hfoto",
+      in: window,
+      launchOptions: url.map { [UIApplication.LaunchOptionsKey.url: $0] }
+    )
+  }
+
+  /// Với vòng đời UIScene, URL KHÔNG tới application(_:open:options:) của AppDelegate.
+  func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    for context in contexts {
+      _ = RCTLinkingManager.application(UIApplication.shared, open: context.url, options: [:])
+    }
   }
 }
 

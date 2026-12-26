@@ -6,6 +6,23 @@ export type DriveCallback =
   | null;
 
 /**
+ * Địa chỉ trang /v1/storage/drive/callback của máy chủ dùng để mở lại app. Phải khớp
+ * `appCallbackURL` ở đó và URL scheme trong Info.plist.
+ */
+export const DRIVE_LINK_PREFIX = 'hfoto://drive';
+
+/**
+ * Như `parseDriveCallback`, nhưng chỉ nhận URL gửi cho luồng Drive: đăng nhập bằng
+ * Google cũng quay về app với `state` và `code`, và mã đó không phải của Drive.
+ */
+export function parseDriveDeepLink(url: string): DriveCallback {
+  const [target] = url.split('?');
+  return target === DRIVE_LINK_PREFIX || target === `${DRIVE_LINK_PREFIX}/`
+    ? parseDriveCallback(url)
+    : null;
+}
+
+/**
  * Đọc URL chuyển hướng của Google.
  *
  * Không dùng `URL`: bản có sẵn của React Native không đọc được searchParams với
