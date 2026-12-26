@@ -24,6 +24,7 @@ import { CullingWatcher } from '@app/state/cullingReport';
 import { probeFeatures } from '@app/state/features';
 import { effectiveLook, photoLookPatch, toSessionLook } from '@app/state/look';
 import { PresetStore } from '@app/state/presets';
+import { ShareInbox } from '@app/state/shareInbox';
 import { EventFeed, type HintKind } from '@app/state/eventFeed';
 import { SessionSync } from '@app/state/sessionSync';
 import { createHmac } from 'node:crypto';
@@ -200,6 +201,70 @@ function fakeNef(jpeg: Buffer, orientation: number): Buffer {
     head.writeUInt32LE(value!, 18 + i * 12);
   });
   return Buffer.concat([head, jpeg]);
+}
+
+/** Hai khách mở cùng một link và chốt danh sách; chủ album nhận, mở lại, đọc lịch sử. */
+async function submissionTests(
+  c: ApiClient,
+  api: ReturnType<typeof createFeaturesApi>,
+  sessionId: string,
+  photos: [string, string],
+) {
+  await expectError('số ảnh được chọn bằng 0 bị từ chối', () => api.createShare(sessionId, { selection: { limit: 0 } }), 'invalid_input');
+  const link = await api.createShare(sessionId, { selection: { limit: 1 } });
+  const inbox = new ShareInbox(api, sessionId);
+  await inbox.reload();
+  const hints: HintKind[] = [];
+  const feed = new EventFeed({ endpoint: () => c.sessionEvents(sessionId), onHint: k => hints.push(k), makeXhr: nodeXhr });
+  feed.start();
+
+  const base = `${BASE}/g/${link.token}`;
+  const guest = async () => {
+    const Cookie = (await fetch(`${base}/info`)).headers.getSetCookie().map(x => x.split(';')[0]).join('; ');
+    return {
+      info: async () => (await fetch(`${base}/info`, { headers: { Cookie } })).json(),
+      like: async (imageId: string, on = true) =>
+        (await fetch(`${base}/photos/${imageId}/favourite`, { method: on ? 'PUT' : 'DELETE', headers: { Cookie } })).status,
+      submit: async (count: number, note = '') => {
+        const res = await fetch(`${base}/submission`, {
+          method: 'POST', headers: { Cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Lan', note, count }),
+        });
+        return res.status === 204 ? '' : (await res.json()).code;
+      },
+    };
+  };
+  const [bride, groom] = [await guest(), await guest()];
+  await bride.like(photos[0]);
+  await bride.like(photos[1]);
+  await groom.like(photos[1]);
+  check('vượt số ảnh bị chặn ở server', (await bride.submit(2)) === 'selection_over_limit');
+  await bride.like(photos[1], false);
+  const codes = (await Promise.all([bride.submit(1, 'in khổ lớn'), groom.submit(1, 'in khổ lớn')])).sort();
+  check('hai khách chốt cùng lúc: đúng một người được', codes[0] === '' && codes[1] === 'selection_locked', JSON.stringify(codes));
+  check('chốt rồi thì không đổi yêu thích được', (await groom.like(photos[0])) === 409);
+  const seen = [await bride.info(), await groom.info()];
+  check('cả hai máy đều thấy đã chốt, chỉ một máy là của mình',
+    seen.every(x => x.submission?.count === 1) && seen.filter(x => x.submission.mine).length === 1, JSON.stringify(seen));
+  check('lời nhắn không lộ cho người có link', !JSON.stringify(seen).includes('khổ lớn'));
+
+  for (let i = 0; i < 50 && !hints.includes('feedback'); i++) await new Promise(r => setTimeout(r, 100));
+  check('chủ album nhận lời nhắc ngay', hints.includes('feedback'), JSON.stringify(hints));
+  feed.stop();
+  await inbox.reload();
+  const { arrived } = inbox.getSnapshot();
+  check('app báo có bản chốt mới', arrived?.submission.count === 1 && arrived.limit === 1, JSON.stringify(arrived));
+
+  const [first] = await api.listSubmissions(link.id);
+  check('chủ album đọc được tên, lời nhắn và ảnh',
+    first?.name === 'Lan' && first.note === 'in khổ lớn' && first.photos.length === 1 && first.photos[0]!.filename.endsWith('.NEF'),
+    JSON.stringify(first));
+  await api.reopenSubmission(link.id, first!.id);
+  await inbox.reload();
+  check('mở lại xong thì thông báo hết', inbox.getSnapshot().arrived === null);
+  check('khách chốt lại được sau khi mở', (await groom.like(photos[1])) === 204 && (await groom.submit(1)) === '');
+  const history = await api.listSubmissions(link.id);
+  check('lịch sử còn bản chốt trước', history.length === 2 && !history[0]!.reopenedAt && history[1]!.id === first!.id && !!history[1]!.reopenedAt,
+    JSON.stringify(history));
 }
 
 /** Xuất ảnh, gợi ý chọn ảnh và album cho khách, trên ảnh JPEG thật. */
@@ -444,6 +509,8 @@ async function featureTests(c: ApiClient) {
   check('chưa thích ảnh nào thì không có ZIP yêu thích', (await zipOf(takeaway.token, '?favourites=1')).status === 400);
   await api.revokeShare(takeaway.id);
   check('thu hồi xong không tải được nữa', (await zipOf(takeaway.token)).status === 404);
+
+  await submissionTests(c, api, session.ID, [id(0), id(1)]);
 
   await api.revokeShare(share.id);
   check('thu hồi xong khách không vào được', !(await fetch(base)).ok);
@@ -1073,6 +1140,12 @@ async function main() {
 
   await featureTests(c);
 
+  const plans = await c.billingPlans().catch(e => toApiError(e).code);
+  check(
+    'gói: có danh sách, hoặc not_configured để app không bán',
+    plans === 'not_configured' || (typeof plans === 'object' && plans.plans.length === 3 && plans.current.length === 0),
+    JSON.stringify(plans),
+  );
   const redeem = await codeOf(c.redeemPurchase('apple', 'hoa-don-tu-che'));
   check('hoá đơn tự chế không được chấp nhận', ['invalid_input', 'not_configured'].includes(redeem), redeem);
 

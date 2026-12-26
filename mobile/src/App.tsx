@@ -16,7 +16,9 @@ import { applyCull, planCull, toPatch, toRequest, type CullAction, type Selectio
 import { ImportScreen } from './screens/ImportScreen';
 import { ExportScreen, RenameScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
 import { IDLE_BATCH } from './state/batchEditor';
+import { submissionHeadline } from './features/share/status';
 import { settleEdits } from './state/exportTracker';
+import { IDLE_INBOX } from './state/shareInbox';
 import { SignInScreen } from './screens/SignInScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { TetherScreen } from './screens/TetherScreen';
@@ -25,7 +27,7 @@ import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
 import type { TotpActions } from './screens/TotpSection';
 import { ClientReviewScreen } from './screens/ClientReviewScreen';
-import { providerState } from './state/authOptions';
+import { providerState, submitOidc } from './state/authOptions';
 import { parseDriveCallback } from './state/driveLink';
 import {
   DEFAULT_LOOK,
@@ -38,7 +40,6 @@ import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
 import { previewFiles } from './platform/previewFiles';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
-import { buyStorage, restorePurchases } from './state/purchases';
 import {
   useAuditLog,
   useAuthProviders,
@@ -46,6 +47,7 @@ import {
   useEditHistory,
   useObservable,
   usePresets,
+  usePurchases,
   useSessions,
   useSessionSync,
   useSessionTools,
@@ -77,7 +79,7 @@ export interface AppProps {
   captureSource?: CaptureSource | null;
   /** SDK Sign in with Apple / Google. */
   oidc?: OidcAdapter | null;
-  /** StoreKit / Play Billing. */
+  /** StoreKit / Play Billing. Trên iOS, index.js truyền vào platform/purchases.ts. */
   purchases?: PurchaseAdapter | null;
   /** Mở trang ngoài app. Mặc định là trình duyệt hệ thống. */
   openUrl?: (url: string) => Promise<unknown>;
@@ -231,8 +233,9 @@ function Shell({
   const presets = usePresets(active);
   const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId);
-  const tools = useSessionTools(active, sync.session);
+  const tools = useSessionTools(active, sync.session, sync);
   const batch = useObservable(tools.batch, IDLE_BATCH);
+  const inbox = useObservable(tools.inbox, IDLE_INBOX);
   const previewUrls = useMemo(
     () => (active ? new PreviewUrls(active, Date.now, previewFiles) : null),
     [active],
@@ -373,24 +376,25 @@ function Shell({
     return () => sub?.remove();
   }, [signedIn]);
 
-  const purchaseActions = useMemo(
+  // --- gói dung lượng ---
+
+  const { store: shop, ...plans } = usePurchases(active, purchases, user?.id ?? null);
+  useEffect(() => {
+    if (plans.changes > 0) reloadStorage();
+  }, [plans.changes, reloadStorage]);
+  const shopActions = useMemo(
     () =>
-      purchases
+      shop
         ? {
-            offers: () => purchases.offers(),
-            buy: async (id: string) => {
-              const bought = await buyStorage(client, purchases, id);
-              if (bought) reloadStorage();
-              return bought;
-            },
-            restore: async () => {
-              const n = await restorePurchases(client, purchases);
-              if (n > 0) reloadStorage();
-              return n;
-            },
+            offers: () => shop.offers(),
+            buy: (id: string) => shop.buy(id),
+            restore: () => shop.restore(),
+            manage: () => shop.manage(),
+            openLegal: (page: 'terms' | 'privacy') =>
+              openUrl(`${baseUrl.replace(/\/+$/, '')}/legal/${page}`),
           }
         : null,
-    [purchases, client, reloadStorage],
+    [shop, openUrl, baseUrl],
   );
 
   // --- đăng nhập ---
@@ -537,6 +541,7 @@ function Shell({
           <SignInScreen
             apple={apple}
             google={google}
+            onRetryProviders={providers.reload}
             notice={signInNotice}
             onEmail={async (email, password, isSignUp) => {
               if (isSignUp) {
@@ -552,9 +557,8 @@ function Shell({
               enter((await client.signInWithTOTP(ticket, factor)).user);
             }}
             onOidc={async provider => {
-              const credential = await oidc?.signIn(provider);
-              if (!credential) return;
-              enter((await client.signInWithOIDC(credential)).user);
+              const res = await submitOidc(oidc, provider, req => client.signInWithOIDC(req));
+              if (res) enter(res.user);
             }}
           />
         )}
@@ -579,6 +583,25 @@ function Shell({
               setRoute({ name: 'storage' });
             }}
           />
+        )}
+
+        {/* Không hiện ở chế độ khách xem: máy đang nằm trong tay khách. */}
+        {inbox.arrived && sessionId && route.name !== 'share' && route.name !== 'client' && (
+          <View style={s.banner}>
+            <Notice tone="info">
+              {`${submissionHeadline(inbox.arrived.submission, inbox.arrived.limit)}.`}
+            </Notice>
+            <View style={s.bannerActions}>
+              <Button
+                label="Xem danh sách"
+                variant="secondary"
+                onPress={() => {
+                  if ('sessionId' in route) setRoute({ name: 'share', sessionId: route.sessionId, title: route.title });
+                }}
+              />
+              <Button label="Để sau" variant="ghost" onPress={() => tools.inbox?.dismiss()} />
+            </View>
+          </View>
         )}
 
         {route.name === 'tether' && (
@@ -622,6 +645,7 @@ function Shell({
                 onImport: () => setRoute({ ...route, name: 'import' }),
                 onShare: () => setRoute({ ...route, name: 'share' }),
                 onRename: () => setRoute({ ...route, name: 'rename' }),
+                submitted: inbox.shares?.filter(x => x.submission).length,
                 off: tools.off,
                 sidecars: !!deviceExporter,
               }}
@@ -741,16 +765,23 @@ function Shell({
           />
         )}
 
-        {route.name === 'share' && tools.api && (
+        {route.name === 'share' && tools.api && tools.inbox && (
           <ShareScreen
             title={route.title}
             shots={shots}
             api={tools.api}
+            inbox={tools.inbox}
             sessionId={route.sessionId}
             copyText={copyText}
             onBeforeCreate={prepareShare}
             onServer={onServer}
             onFlagPicks={ids => cullMany(ids, { type: 'flag', value: true })}
+            onShowInGrid={(ids, label) => {
+              setFilter({ ...DEFAULT_FILTER, only: { label, ids: new Set(ids) } });
+              setSelection(null);
+              back();
+            }}
+            onExport={tools.off.export ? undefined : ids => setRoute({ ...route, name: 'export', ids })}
             footer={batchNotice}
             onBack={back}
           />
@@ -852,7 +883,7 @@ function Shell({
             error={storage.error ? errorText(storage.error) : null}
             onRetry={storage.reload}
             onSelect={storage.select}
-            purchases={purchaseActions}
+            purchases={shopActions && { ...plans, ...shopActions }}
             drive={{
               open: async () => {
                 setDriveStatus(null);
@@ -883,10 +914,11 @@ function Shell({
                 ...(google.enabled ? (['google'] as const) : []),
               ],
               link: async provider => {
-                const credential = await oidc?.signIn(provider);
-                if (!credential) return false;
-                await client.linkIdentity(credential);
-                return true;
+                const done = await submitOidc(oidc, provider, async req => {
+                  await client.linkIdentity(req);
+                  return true;
+                });
+                return done ?? false;
               },
               signOut: () => {
                 // Đưa về đăng nhập ngay; máy chủ có trả lời hay không thì token
@@ -933,4 +965,5 @@ const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, justifyContent: 'center', padding: spacing.xl, gap: spacing.md },
   banner: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  bannerActions: { flexDirection: 'row', gap: spacing.sm, paddingTop: spacing.sm },
 });

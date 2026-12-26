@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { ApiError, toApiError, type ApiClient } from '../api/client';
-import type { AuthProviders, StorageProvider } from '../account/types';
+import type { AuthProviders, PurchaseAdapter, StorageProvider } from '../account/types';
 import type { Observable } from './observable';
 import { createFeaturesApi } from '../features/api';
 import { AuditLog, IDLE_AUDIT_LOG } from './audit';
@@ -13,6 +13,8 @@ import { EditHistoryStore, IDLE_EDIT_HISTORY } from './editHistory';
 import { ExportTracker } from './exportTracker';
 import { probeFeatures, type FeaturesOff } from './features';
 import { ORIGINAL_PRESET, PresetStore, type PresetsState } from './presets';
+import { IDLE_PURCHASES, Purchases } from './purchases';
+import { ShareInbox } from './shareInbox';
 import { SessionList, type SessionListState } from './sessionList';
 import { SessionSync, type EditPatch, type SessionSyncState } from './sessionSync';
 
@@ -176,12 +178,18 @@ export function useSessionSync(client: ApiClient | null, sessionId: string | nul
   }, [client, sessionId, opened]);
 
   const state = useObservable(session, IDLE_SYNC);
+  // Tách hai nhịp: lời nhắc góp ý là có chuyện thật, còn nhịp hỏi thì thường không.
+  const [feedbackTick, setFeedbackTick] = useState(0);
+  const [pollTick, setPollTick] = useState(0);
   const feed = useMemo(
     () =>
       client && session
         ? new EventFeed({
             endpoint: () => client.sessionEvents(session.sessionId),
-            onHint: () => void session.sync(),
+            onHint: kind => {
+              void session.sync();
+              if (kind === 'feedback' || kind === 'resync') setFeedbackTick(t => t + 1);
+            },
           })
         : null,
     [client, session],
@@ -210,7 +218,10 @@ export function useSessionSync(client: ApiClient | null, sessionId: string | nul
   const pollMs = pollDelayMs(feedState.status);
   useEffect(() => {
     if (!session) return;
-    const timer = setInterval(() => void session.sync(), pollMs);
+    const timer = setInterval(() => {
+      void session.sync();
+      setPollTick(t => t + 1);
+    }, pollMs);
     return () => clearInterval(timer);
   }, [session, pollMs]);
 
@@ -220,7 +231,7 @@ export function useSessionSync(client: ApiClient | null, sessionId: string | nul
     [session],
   );
 
-  return { ...state, sync, putEdit, session, feed: feedState.status };
+  return { ...state, sync, putEdit, session, feed: feedState.status, feedbackTick, pollTick };
 }
 
 /**
@@ -292,6 +303,31 @@ export function useDeliveryProfile(client: ApiClient | null) {
   return { ...state, store };
 }
 
+/** Giao dịch được quét ngay khi đăng nhập, không đợi người dùng mở màn hình gói. */
+export function usePurchases(
+  client: ApiClient | null,
+  adapter: PurchaseAdapter | null,
+  accountId: string | null,
+) {
+  const store = useMemo(
+    () => (client && adapter && accountId ? new Purchases(client, adapter, accountId) : null),
+    [client, adapter, accountId],
+  );
+  const state = useObservable(store, IDLE_PURCHASES);
+  useEffect(() => {
+    if (!store) return;
+    const stop = store.start();
+    const sub = AppState.addEventListener('change', s => {
+      if (s === 'active') void store.settle();
+    });
+    return () => {
+      sub.remove();
+      stop();
+    };
+  }, [store]);
+  return { ...state, store };
+}
+
 const IDLE_PRESETS: PresetsState = {
   presets: [ORIGINAL_PRESET],
   loading: false,
@@ -314,7 +350,11 @@ export function usePresets(client: ApiClient | null) {
  * Chỉ dựng đối tượng, KHÔNG đăng ký theo dõi: mỗi lượt hỏi tiến độ mà vẽ lại cả lưới
  * vài trăm ảnh thì đang chụp cũng giật. Màn hình nào cần thì tự `useObservable`.
  */
-export function useSessionTools(client: ApiClient | null, session: SessionSync | null) {
+export function useSessionTools(
+  client: ApiClient | null,
+  session: SessionSync | null,
+  { feedbackTick, pollTick }: { feedbackTick: number; pollTick: number },
+) {
   const api = useMemo(
     () => (client ? createFeaturesApi((m, p, b) => client.request(m, p, b)) : null),
     [client],
@@ -353,6 +393,13 @@ export function useSessionTools(client: ApiClient | null, session: SessionSync |
   );
   useEffect(() => () => culling?.stop(), [culling]);
 
+  const inbox = useMemo(
+    () => (api && session ? new ShareInbox(api, session.sessionId) : null),
+    [api, session],
+  );
+  useEffect(() => void inbox?.reload(), [inbox, feedbackTick]);
+  useEffect(() => void inbox?.poll(), [inbox, pollTick]);
+
   const batch = useMemo(
     () =>
       session
@@ -366,5 +413,5 @@ export function useSessionTools(client: ApiClient | null, session: SessionSync |
     [session],
   );
 
-  return { api, off, exporter, culling, batch };
+  return { api, off, exporter, culling, batch, inbox };
 }

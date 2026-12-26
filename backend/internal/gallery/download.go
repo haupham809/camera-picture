@@ -166,7 +166,7 @@ func (h *Handler) downloadPhoto(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// downloadZip gửi cả album, hoặc chỉ ảnh người này đã thích, dựng tới đâu gửi tới đó.
+// downloadZip gửi cả album, hoặc chỉ ảnh người này đã thích hay ảnh đã chốt, dựng tới đâu gửi tới đó.
 //
 // HEAD chạy cùng các phép kiểm mà không gửi gì: trang hỏi trước để báo lỗi bằng lời,
 // vì lỗi của một lượt tải chỉ hiện thành "tải xuống thất bại".
@@ -176,11 +176,18 @@ func (h *Handler) downloadZip(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	viewer, onlyFavs := viewerHash(r), r.URL.Query().Get("favourites") == "1"
+	onlySubmitted := r.URL.Query().Get("submitted") == "1"
 	total, favs, err := h.d.Repo.CountPhotos(r.Context(), sh, viewer)
 	if err != nil {
 		return err
 	}
-	if (onlyFavs && favs == 0) || total == 0 {
+	submitted := 0
+	if onlySubmitted {
+		if _, submitted, err = h.d.Repo.OpenSubmission(r.Context(), sh); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	if (onlyFavs && favs == 0) || (onlySubmitted && submitted == 0) || total == 0 {
 		return fmt.Errorf("%w: chưa có ảnh nào để tải", ErrInvalid)
 	}
 	name := safeName(sh.Title)
@@ -189,6 +196,9 @@ func (h *Handler) downloadZip(w http.ResponseWriter, r *http.Request) error {
 	}
 	if onlyFavs {
 		name += " - yêu thích"
+	}
+	if onlySubmitted {
+		name += " - đã chốt"
 	}
 	if r.Method == http.MethodHead {
 		if !h.zips.free(sh.ID) {
@@ -208,7 +218,7 @@ func (h *Handler) downloadZip(w http.ResponseWriter, r *http.Request) error {
 	out := h.stallWriter(w)
 	// Ảnh đầu có thể mất vài giây mới dựng xong; gửi header ngay để khách thấy đã bắt đầu.
 	out.flush()
-	if err := h.writeZip(ctx, out, r, sh, viewer, onlyFavs); err != nil {
+	if err := h.writeZip(ctx, out, r, sh, viewer, PhotoQuery{Limit: zipPageSize, FavouritesOnly: onlyFavs, SubmittedOnly: onlySubmitted}); err != nil {
 		h.abort(r, err)
 	}
 	out.clear()
@@ -224,13 +234,12 @@ func (h *Handler) abort(r *http.Request, err error) {
 	panic(http.ErrAbortHandler)
 }
 
-func (h *Handler) writeZip(ctx context.Context, out *stallWriter, r *http.Request, sh Share, viewer []byte, onlyFavs bool) error {
+func (h *Handler) writeZip(ctx context.Context, out *stallWriter, r *http.Request, sh Share, viewer []byte, q PhotoQuery) error {
 	zw := zip.NewWriter(out)
 	names := nameSet{}
 	missingFile := names.take(missingName, ".txt")
 	var missing []string
 	var firstErr error
-	q := PhotoQuery{Limit: zipPageSize, FavouritesOnly: onlyFavs}
 	for n := 0; ; {
 		page, err := h.d.Repo.Photos(ctx, sh, viewer, q)
 		if err != nil {

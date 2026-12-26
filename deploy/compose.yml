@@ -1,0 +1,194 @@
+# Production trên MỘT máy chủ. Hướng dẫn: docs/van-hanh.md
+#
+# Khác docker-compose.yml ở gốc repo (chỉ để phát triển): ở đây không có mật khẩu mặc
+# định nào, thiếu biến là compose dừng ngay.
+
+name: hfoto
+
+x-logging: &logging
+  # Không đặt trần thì log Docker lớn dần tới khi đầy đĩa, và đầy đĩa là Postgres dừng.
+  driver: json-file
+  options: { max-size: 20m, max-file: "5" }
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    logging: *logging
+    # Chỉ IPv4. Với IPv6, Docker có thể chuyển tiếp qua proxy riêng và mọi khách IPv6
+    # hiện ra cùng một địa chỉ, tức là chung một giới hạn thử mật khẩu. Đừng tạo bản ghi
+    # AAAA; mạng di động chỉ có IPv6 vẫn vào được qua NAT64.
+    ports:
+      - "0.0.0.0:${HTTP_PORT:-80}:80"
+      - "0.0.0.0:${HTTPS_PORT:-443}:443"
+      - "0.0.0.0:${HTTPS_PORT:-443}:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?thiếu trong deploy/.env}
+      FILES_DOMAIN: ${FILES_DOMAIN:?thiếu trong deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?thiếu trong deploy/.env}
+      MINIO_BUCKET: ${MINIO_BUCKET:-hfoto}
+      CADDY_GLOBAL: ${CADDY_GLOBAL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Chứng thư nằm ở đây. Mất volume này nhiều lần liên tiếp là đụng hạn mức cấp phát.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [edge]
+    depends_on: [api, minio]
+
+  api:
+    image: hfoto-api:${HFOTO_VERSION:?thiếu trong deploy/.env}
+    build:
+      context: ../backend
+      args: { VERSION: "${HFOTO_VERSION}" }
+    restart: unless-stopped
+    logging: *logging
+    # Dài hơn tổng hạn chờ lúc tắt trong cmd/api/main.go (20 + 10 giây).
+    stop_grace_period: 45s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      APP_ENV: production
+      API_ADDR: ":8080"
+      METRICS_ADDR: ":9090"
+      DATABASE_URL: postgres://hfoto:${POSTGRES_PASSWORD:?thiếu trong deploy/.env}@postgres:5432/hfoto?sslmode=disable
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?thiếu trong deploy/.env}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?thiếu trong deploy/.env}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?thiếu trong deploy/.env}
+      MINIO_BUCKET: ${MINIO_BUCKET:-hfoto}
+      # Địa chỉ được ký vào URL cho điện thoại và trình duyệt của khách.
+      MINIO_PUBLIC_URL: ${MINIO_PUBLIC_URL:-https://${FILES_DOMAIN}}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://${API_DOMAIN}}
+      # Caddyfile GHI ĐÈ header này bằng địa chỉ thật của kết nối.
+      CLIENT_IP_HEADER: X-Real-IP
+      GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
+      APPLE_CLIENT_IDS: ${APPLE_CLIENT_IDS:-}
+      GOOGLE_DRIVE_CLIENT_ID: ${GOOGLE_DRIVE_CLIENT_ID:-}
+      GOOGLE_DRIVE_CLIENT_SECRET: ${GOOGLE_DRIVE_CLIENT_SECRET:-}
+      GOOGLE_DRIVE_REDIRECT_URI: ${GOOGLE_DRIVE_REDIRECT_URI:-}
+      APPLE_ROOT_CERT_FILE: ${APPLE_ROOT_CERT_FILE:-}
+      APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-}
+      APPLE_ENVIRONMENT: ${APPLE_ENVIRONMENT:-Production}
+      APPLE_SANDBOX_USER_IDS: ${APPLE_SANDBOX_USER_IDS:-}
+    volumes:
+      # Chỗ đặt chứng thư gốc của Apple; xem deploy/.env.example.
+      - ./certs:/certs:ro
+    ports:
+      # Số đo chỉ mở trên chính máy chủ. Cổng 8080 cố ý KHÔNG mở: gọi thẳng vào đó là
+      # tự khai được X-Real-IP.
+      - "127.0.0.1:${METRICS_PORT:-9090}:9090"
+    networks: [edge, data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *logging
+    stop_grace_period: 60s
+    shm_size: 128m
+    environment:
+      POSTGRES_USER: hfoto
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: hfoto
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      # Qua TCP: lúc khởi tạo lần đầu image chạy một Postgres tạm chỉ nghe socket, hỏi
+      # qua socket sẽ báo khoẻ quá sớm.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hfoto", "-d", "hfoto"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BROWSER: "off"
+    volumes:
+      - minio-data:/data
+    networks: [edge, data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # --- Công cụ sao lưu, chỉ chạy qua backup.sh và restore.sh ---
+
+  pgtools:
+    profiles: [tools]
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "-ec"]
+    environment:
+      PGHOST: postgres
+      PGUSER: hfoto
+      PGDATABASE: hfoto
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY}
+    volumes:
+      - ./sql:/sql:ro
+      - backup-staging:/staging
+    networks: [data]
+
+  # rclone chứ không phải mc mirror: giữ được Content-Type của object, và so được mã băm
+  # từng file sau khi khôi phục.
+  rclone:
+    profiles: [tools]
+    image: rclone/rclone:1.76.1
+    environment:
+      RCLONE_CONFIG: /dev/null
+      RCLONE_CONFIG_KHO_TYPE: s3
+      RCLONE_CONFIG_KHO_PROVIDER: Minio
+      RCLONE_CONFIG_KHO_ENDPOINT: http://minio:9000
+      RCLONE_CONFIG_KHO_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      RCLONE_CONFIG_KHO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET:-hfoto}
+    volumes:
+      - backup-staging:/staging
+    networks: [data]
+
+  restic:
+    profiles: [tools]
+    image: restic/restic:0.20.0
+    environment:
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-/repo}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?thiếu trong deploy/.env}
+      RESTIC_CACHE_DIR: /cache
+      AWS_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_KEY:-}
+    volumes:
+      - backup-staging:/staging
+      - restic-cache:/cache
+      - ${BACKUP_DIR:-./backups}:/repo
+    networks: [edge]
+
+networks:
+  edge:
+  # Không có đường ra Internet: Postgres không bao giờ cần.
+  data:
+    internal: true
+
+volumes:
+  caddy-data:
+  caddy-config:
+  pg-data:
+  minio-data:
+  backup-staging:
+  restic-cache:

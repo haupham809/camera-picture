@@ -89,6 +89,7 @@ type createInput struct {
 	Watermark     string
 	AllowDownload bool
 	WatermarkLogo *watermarkLogoRequest
+	Selection     *selectionRequest
 }
 
 // watermarkLogoRequest là tuỳ chọn đóng logo khi tạo link. Trường con để con trỏ
@@ -155,6 +156,11 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		return Share{}, "", fmt.Errorf("%w: máy chủ này không cho khách tải ảnh được", ErrInvalid)
 	}
 
+	selection, selectionLimit, err := in.Selection.clean()
+	if err != nil {
+		return Share{}, "", err
+	}
+
 	var pwHash []byte
 	if in.Password != "" {
 		if utf8.RuneCountInString(in.Password) < minPasswordRunes {
@@ -178,6 +184,7 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		TokenHash: hashToken(token), PasswordHash: pwHash,
 		MinRating: in.MinRating, FlaggedOnly: in.FlaggedOnly, ShowFilenames: in.ShowFilenames,
 		Graded: in.Graded, Watermark: mark, Logo: logo, AllowDownload: in.AllowDownload,
+		Selection: selection, SelectionLimit: selectionLimit,
 		CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour),
 	}
 	if err := s.repo.CreateShare(ctx, sh, maxActiveShares); err != nil {

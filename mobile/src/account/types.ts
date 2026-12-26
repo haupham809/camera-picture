@@ -113,10 +113,10 @@ export interface OIDCSignInRequest {
 }
 
 /**
- * Chỗ cắm cho SDK đăng nhập native (AuthenticationServices, Google Sign-In).
+ * Chỗ cắm cho đăng nhập native; bản iOS nằm ở account/nativeSignIn.ts.
  *
- * Bản dựng hiện tại KHÔNG kèm SDK nào. Giao diện dựa vào việc thiếu adapter này
- * để khoá nút và nói rõ lý do, thay vì cho bấm rồi hỏng.
+ * Thiếu adapter, hoặc bản dựng thiếu cấu hình của một nhà cung cấp, thì giao diện ẩn
+ * nút tương ứng thay vì cho bấm rồi hỏng.
  */
 export interface OidcAdapter {
   isAvailable(provider: 'apple' | 'google'): boolean;
@@ -127,6 +127,11 @@ export interface OidcAdapter {
    * Adapter chịu trách nhiệm sinh nonce mới và trả về bản GỐC (xem trên).
    */
   signIn(provider: 'apple' | 'google'): Promise<OIDCSignInRequest | null>;
+  /**
+   * Gọi khi server đã CHẤP NHẬN yêu cầu. Trước lúc đó adapter phải giữ lại tên Apple
+   * trả ở lần đầu và gửi kèm ở lần thử sau, vì Apple không trả tên lần thứ hai.
+   */
+  delivered?(request: OIDCSignInRequest): void;
 }
 
 /** Mã lỗi ổn định từ server. Xử lý theo mã, đừng parse chuỗi thông báo. */
@@ -216,10 +221,26 @@ export function remainingBytes(u: StorageUsage): number | null {
 // Mua dung lượng
 // ---------------------------------------------------------------------------
 
-export interface StorageProduct {
-  readonly id: string;
+/** Một gói máy chủ bán được. Không có giá: chỉ cửa hàng biết giá của người mua. */
+export interface StoragePlan {
+  readonly productId: string;
   readonly name: string;
   readonly storageBytes: number;
+}
+
+export interface CurrentPlan extends StoragePlan {
+  readonly platform: 'apple' | 'google';
+  /** ISO 8601, đã tính thời gian ân hạn. */
+  readonly expiresAt: string;
+  /** Cửa hàng chưa trừ được tiền kỳ mới. */
+  readonly inGrace: boolean;
+}
+
+export interface BillingPlans {
+  readonly plans: readonly StoragePlan[];
+  /** Thường rỗng hoặc một gói; hai gói chỉ khi mua trên cả hai nền tảng. */
+  readonly current: readonly CurrentPlan[];
+  readonly freeBytes: number;
 }
 
 /**
@@ -239,11 +260,23 @@ export interface Entitlement {
   readonly storageBytes: number;
   /** ISO 8601. */
   readonly expiresAt: string;
+  /** `false`: hoá đơn thật nhưng kỳ đó đã hết hạn hoặc đã hoàn tiền. */
+  readonly active: boolean;
 }
 
-export interface PurchaseOffer extends StorageProduct {
+export type PeriodUnit = 'day' | 'week' | 'month' | 'year';
+
+/** Phần chỉ cửa hàng biết. */
+export interface StoreOffer {
+  readonly id: string;
   /** Giá ĐÃ định dạng theo cửa hàng, ví dụ "49.000 ₫". App không tự tính giá. */
   readonly priceLabel: string;
+  readonly period: { readonly unit: PeriodUnit; readonly count: number };
+}
+
+export interface PurchaseOffer extends StoreOffer {
+  readonly name: string;
+  readonly storageBytes: number;
 }
 
 export interface PurchaseReceipt extends RedeemPurchaseRequest {
@@ -256,13 +289,25 @@ export interface PurchaseReceipt extends RedeemPurchaseRequest {
   finish(): Promise<void>;
 }
 
-/** Chỗ cắm cho StoreKit / Play Billing. Bản dựng hiện tại không kèm sẵn. */
+/** Chỗ cắm cho StoreKit / Play Billing. iOS: platform/purchases.ts. */
 export interface PurchaseAdapter {
-  offers(): Promise<PurchaseOffer[]>;
-  /** `null` khi người dùng tự huỷ. */
-  purchase(productId: string): Promise<PurchaseReceipt | null>;
+  offers(productIds: readonly string[]): Promise<StoreOffer[]>;
+  /**
+   * `accountId` được cửa hàng ký kèm giao dịch, để hoá đơn không dùng được cho tài
+   * khoản khác. Trả `null` khi người dùng tự huỷ, `'pending'` khi còn chờ người khác
+   * duyệt hoặc chờ ngân hàng.
+   */
+  purchase(productId: string, accountId: string): Promise<PurchaseReceipt | 'pending' | null>;
   /** Giao dịch đã trả tiền nhưng chưa `finish`, ví dụ app bị tắt giữa chừng. */
   unfinished(): Promise<PurchaseReceipt[]>;
+  /** Gói đang có hiệu lực trên tài khoản cửa hàng, kể cả đã `finish`. */
+  entitlements(): Promise<PurchaseReceipt[]>;
+  /** Hỏi lại cửa hàng, có thể bắt đăng nhập. `false` khi người dùng đóng hộp đăng nhập. */
+  sync(): Promise<boolean>;
+  /** Mở trang quản lý thuê bao của cửa hàng, trả về khi trang đó đóng. */
+  manage(): Promise<void>;
+  /** Báo khi có giao dịch tới ngoài lúc bấm mua: gia hạn, được duyệt, hoàn tiền. */
+  subscribe(listener: () => void): () => void;
 }
 
 /**

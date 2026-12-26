@@ -102,7 +102,7 @@ PODFILE="$IOS_DIR/Podfile"
 [ -f "$PODFILE" ] || die "không thấy Podfile ở $PODFILE"
 
 # Kiểm từng pod một: Podfile từ lần chạy trước có thể mới khai một phần.
-for POD in CaptureSource ImageExport SecureStore; do
+for POD in CaptureSource ImageExport SecureStore SignIn Store; do
   if grep -q "pod '$POD'" "$PODFILE"; then
     say "Podfile đã khai $POD"
     continue

@@ -90,6 +90,10 @@ const ERROR_CODES: ReadonlySet<string> = new Set<CaptureErrorCode>([
   'storageReadFailed',
   'transferFailed',
   'licenseInvalid',
+  'localNetworkDenied',
+  'cameraUnreachable',
+  'pairingRejected',
+  'deviceStorageFull',
   'unknown',
 ]);
 
@@ -259,6 +263,13 @@ export function decodeEvent(value: unknown): CaptureEvent | null {
           o.preview === undefined || o.preview === null
             ? undefined
             : decodeHandle(o.preview, 'event.preview'),
+      };
+
+    case 'itemThumbnail':
+      return {
+        type,
+        itemId: str(o, 'itemId', 'event'),
+        handle: decodeHandle(o.handle, 'event.handle'),
       };
 
     case 'transferProgress':
@@ -492,6 +503,30 @@ export function createNativeCaptureSource(
         throw new CaptureError('unsupportedOperation', `giá trị của ${key} không mã hoá được JSON`);
       }
       await callVoid(() => spec.writeSetting(cameraId, key, json));
+    },
+
+    discoveryOptions() {
+      return call(
+        () => spec.discoveryOptions(),
+        (raw) => {
+          const o = asObject(raw, 'discoveryOptions');
+          return {
+            manualAddress: bool(o, 'manualAddress', 'discoveryOptions'),
+            debugLog: bool(o, 'debugLog', 'discoveryOptions'),
+          };
+        },
+      );
+    },
+
+    addCamera(address) {
+      return call(() => spec.addCamera(address), (raw) => decodeCameraInfo(raw));
+    },
+
+    exportDebugLog() {
+      return call(
+        () => spec.exportDebugLog(),
+        (raw) => str({ uri: raw }, 'uri', 'debugLog'),
+      );
     },
   };
 }

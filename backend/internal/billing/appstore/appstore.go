@@ -16,10 +16,13 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -35,6 +38,33 @@ var (
 	ErrNoRootConfigured = errors.New("chưa cấu hình chứng thư gốc của Apple")
 )
 
+// EnvironmentXcode là môi trường của StoreKit Testing: Xcode tự ký bằng một chứng thư
+// riêng của máy đó, không qua Apple. CHỈ để thử trên máy phát triển.
+const EnvironmentXcode = "Xcode"
+
+// Dấu Apple đặt vào chứng thư ký App Store: ở chứng thư lá và ở chứng thư trung gian.
+var (
+	oidAppStoreLeaf         = asn1.ObjectIdentifier{1, 2, 840, 113635, 100, 6, 11, 1}
+	oidAppStoreIntermediate = asn1.ObjectIdentifier{1, 2, 840, 113635, 100, 6, 2, 1}
+)
+
+// issuedForAppStore: bắt nguồn từ gốc của Apple là CHƯA ĐỦ. Cũng gốc đó cấp chứng thư
+// cho nhà phát triển (ví dụ khoá xử lý thanh toán Apple Pay), và họ giữ khoá riêng: chỉ
+// kiểm gốc thì ai có tài khoản nhà phát triển cũng ký được hoá đơn.
+func issuedForAppStore(chain []*x509.Certificate) bool {
+	return len(chain) == 3 &&
+		hasExtension(chain[0], oidAppStoreLeaf) && hasExtension(chain[1], oidAppStoreIntermediate)
+}
+
+func hasExtension(c *x509.Certificate, oid asn1.ObjectIdentifier) bool {
+	for _, e := range c.Extensions {
+		if e.Id.Equal(oid) {
+			return true
+		}
+	}
+	return false
+}
+
 // Verifier kiểm tra JWS do Apple ký.
 type Verifier struct {
 	roots *x509.CertPool
@@ -45,6 +75,7 @@ type Verifier struct {
 	// sandbox trên production, tức là dung lượng miễn phí cho bất kỳ ai có tài
 	// khoản nhà phát triển.
 	requireEnvironment string
+	sandboxAccounts    []string
 	now                func() time.Time
 }
 
@@ -58,7 +89,11 @@ type Config struct {
 	BundleID          string
 	// Environment rỗng nghĩa là chấp nhận cả hai — CHỈ dùng khi phát triển.
 	Environment string
-	Now         func() time.Time
+	// SandboxAccounts là id người dùng được mua bằng Sandbox dù Environment là
+	// Production. App Review và TestFlight mua bằng Sandbox trên CHÍNH bản phát hành,
+	// nên không mở cho tài khoản thử thì bản nộp bị từ chối vì mua không được.
+	SandboxAccounts []string
+	Now             func() time.Time
 }
 
 func New(cfg Config) (*Verifier, error) {
@@ -80,6 +115,7 @@ func New(cfg Config) (*Verifier, error) {
 		roots:              roots,
 		bundleID:           cfg.BundleID,
 		requireEnvironment: cfg.Environment,
+		sandboxAccounts:    cfg.SandboxAccounts,
 		now:                now,
 	}, nil
 }
@@ -99,9 +135,27 @@ type transactionPayload struct {
 	// Thời gian tính bằng MILI giây, không phải giây.
 	ExpiresDateMS  int64  `json:"expiresDate"`
 	PurchaseDateMS int64  `json:"purchaseDate"`
+	SignedDateMS   int64  `json:"signedDate"`
 	RevocationDate int64  `json:"revocationDate"`
 	Type           string `json:"type"`
 	Environment    string `json:"environment"`
+	// UUID mà app gắn lúc mua (Product.PurchaseOption.appAccountToken).
+	AppAccountToken    string `json:"appAccountToken"`
+	InAppOwnershipType string `json:"inAppOwnershipType"`
+}
+
+const ownershipFamilyShared = "FAMILY_SHARED"
+
+// acceptsEnvironment: ngoài môi trường đã cấu hình, chỉ nhận Sandbox của tài khoản thử
+// đã khai. Mã tài khoản nằm trong phần Apple ký nên không mạo nhận được.
+func (v *Verifier) acceptsEnvironment(c transactionPayload) bool {
+	if v.requireEnvironment == "" || c.Environment == v.requireEnvironment {
+		return true
+	}
+	return c.Environment == "Sandbox" && c.InAppOwnershipType != ownershipFamilyShared &&
+		slices.ContainsFunc(v.sandboxAccounts, func(id string) bool {
+			return id != "" && strings.EqualFold(id, c.AppAccountToken)
+		})
 }
 
 // VerifyTransaction kiểm tra một JWS giao dịch và trả về Purchase đã xác minh.
@@ -114,7 +168,7 @@ func (v *Verifier) VerifyTransaction(signedJWS string) (billing.Purchase, error)
 	if claims.BundleID != v.bundleID {
 		return billing.Purchase{}, fmt.Errorf("%w: %q", ErrWrongBundleID, claims.BundleID)
 	}
-	if v.requireEnvironment != "" && claims.Environment != v.requireEnvironment {
+	if !v.acceptsEnvironment(claims) {
 		return billing.Purchase{}, fmt.Errorf(
 			"môi trường %q không khớp %q — giao dịch sandbox không được tính trên production",
 			claims.Environment, v.requireEnvironment)
@@ -127,14 +181,29 @@ func (v *Verifier) VerifyTransaction(signedJWS string) (billing.Purchase, error)
 		Platform:      billing.PlatformApple,
 		TransactionID: claims.OriginalTransactionID,
 		ProductID:     claims.ProductID,
+		AccountToken:  claims.AppAccountToken,
+		FamilyShared:  claims.InAppOwnershipType == ownershipFamilyShared,
 		// revocationDate khác 0 nghĩa là đã hoàn tiền hoặc bị thu hồi. Bỏ qua
 		// trường này là để người hoàn tiền giữ nguyên quyền lợi.
 		Revoked: claims.RevocationDate != 0,
 	}
-	if claims.ExpiresDateMS > 0 {
-		p.ExpiresAt = time.UnixMilli(claims.ExpiresDateMS).UTC()
-	}
+	p.ExpiresAt = fromMillis(claims.ExpiresDateMS)
+	p.PurchasedAt = fromMillis(claims.PurchaseDateMS)
+	p.SignedAt = fromMillis(claims.SignedDateMS)
 	return p, nil
+}
+
+func fromMillis(ms int64) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
+}
+
+// renewalPayload là các trường của JWSRenewalInfoDecodedPayload mà ta dùng.
+type renewalPayload struct {
+	OriginalTransactionID    string `json:"originalTransactionId"`
+	GracePeriodExpiresDateMS int64  `json:"gracePeriodExpiresDate"`
 }
 
 // notificationPayload là responseBodyV2DecodedPayload.
@@ -145,6 +214,7 @@ type notificationPayload struct {
 		BundleID              string `json:"bundleId"`
 		Environment           string `json:"environment"`
 		SignedTransactionInfo string `json:"signedTransactionInfo"`
+		SignedRenewalInfo     string `json:"signedRenewalInfo"`
 	} `json:"data"`
 }
 
@@ -169,6 +239,18 @@ func (v *Verifier) VerifyNotification(signedPayload string) (billing.Purchase, s
 	p, err := v.VerifyTransaction(note.Data.SignedTransactionInfo)
 	if err != nil {
 		return billing.Purchase{}, note.NotificationType, err
+	}
+
+	// Ân hạn chỉ có trong thông tin gia hạn. Không đọc thì người có thẻ bị từ chối mất
+	// dung lượng ngay, trong khi Apple đang báo với họ là vẫn dùng được.
+	if note.Data.SignedRenewalInfo != "" {
+		var renewal renewalPayload
+		if err := v.parseAndVerify(note.Data.SignedRenewalInfo, &renewal); err != nil {
+			return billing.Purchase{}, note.NotificationType, err
+		}
+		if renewal.OriginalTransactionID == p.TransactionID {
+			p.GraceExpiresAt = fromMillis(renewal.GracePeriodExpiresDateMS)
+		}
 	}
 
 	// REFUND và REVOKE đôi khi tới mà revocationDate chưa có trong payload giao
@@ -243,15 +325,19 @@ func (v *Verifier) leafKey(t *jwt.Token) (any, error) {
 		intermediates.AddCert(c)
 	}
 
-	if _, err := leaf.Verify(x509.VerifyOptions{
+	chains, err := leaf.Verify(x509.VerifyOptions{
 		Roots:         v.roots,
 		Intermediates: intermediates,
 		CurrentTime:   v.now(),
 		// Apple dùng chứng thư này để ký payload, không phải cho TLS. Đặt
 		// KeyUsage rỗng để x509 không đòi ExtKeyUsageServerAuth.
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUntrustedChain, err)
+	}
+	if v.requireEnvironment != EnvironmentXcode && !slices.ContainsFunc(chains, issuedForAppStore) {
+		return nil, fmt.Errorf("%w: chứng thư không dành cho việc ký giao dịch App Store", ErrUntrustedChain)
 	}
 
 	key, ok := leaf.PublicKey.(*ecdsa.PublicKey)

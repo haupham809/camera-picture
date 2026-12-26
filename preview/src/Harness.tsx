@@ -17,6 +17,7 @@ import { SessionsScreen } from '@app/screens/SessionsScreen';
 import { TetherScreen } from '@app/screens/TetherScreen';
 import { PhotoScreen } from '@app/screens/PhotoScreen';
 import { StorageScreen } from '@app/screens/StorageScreen';
+import type { PlanActions } from '@app/screens/PlansSection';
 import { ClientReviewScreen } from '@app/screens/ClientReviewScreen';
 import {
   demoCamera,
@@ -58,6 +59,41 @@ const appProps: AppProps = {
   pickCubeFile,
   copyText,
 };
+/** Giá GIẢ để xem bố cục. Giá thật do App Store trả về lúc chạy. */
+const demoPlans: PlanActions = {
+  enabled: true,
+  current: [
+    {
+      productId: 'storage_100gb_monthly',
+      name: '100 GB',
+      storageBytes: 100 * 1024 ** 3,
+      platform: 'apple',
+      expiresAt: '2027-01-25T08:00:00Z',
+      inGrace: false,
+    },
+  ],
+  freeBytes: 2 * 1024 ** 3,
+  problem: null,
+  offers: async () =>
+    (
+      [
+        ['storage_100gb_monthly', '100 GB', 100, '111.111 ₫'],
+        ['storage_1tb_monthly', '1 TB', 1024, '222.222 ₫'],
+        ['storage_2tb_monthly', '2 TB', 2048, '333.333 ₫'],
+      ] as const
+    ).map(([id, name, gib, priceLabel]) => ({
+      id,
+      name,
+      storageBytes: gib * 1024 ** 3,
+      priceLabel,
+      period: { unit: 'month', count: 1 },
+    })),
+  buy: async () => 'active',
+  restore: async () => ({ cancelled: false, active: 1 }),
+  manage: async () => {},
+  openLegal: async () => {},
+};
+
 let demoSource: ReturnType<typeof createDemoCaptureSource> | null = null;
 
 /** Máy ảnh phải tải cả RAW mới xem được, và không báo pin: chỉ vài đường capture có. */
@@ -67,6 +103,8 @@ const heavyTether: Tether = {
   camera: { id: 'c', manufacturer: 'Nikon', model: 'Z 8', transport: 'usb', capabilities: ['remoteShutter'] },
   previewNeedsFullDownload: true,
   connect: async () => {},
+  connectAddress: async () => {},
+  exportDebugLog: async () => null,
   disconnect: async () => {},
   retry: () => {},
   triggerShutter: async () => {},
@@ -75,7 +113,7 @@ const heavyTether: Tether = {
   storageChanged: () => {},
 };
 
-const locked = { enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
+const ready = { visible: true, enabled: true, reason: '' };
 
 /** Lịch sử mẫu cho màn hình ảnh: mới nhất trước, có bản dùng preset nội bộ để đối chiếu. */
 const demoHistory = [
@@ -108,8 +146,8 @@ export function Harness() {
       case 'signin':
         return (
           <SignInScreen
-            apple={locked}
-            google={locked}
+            apple={ready}
+            google={ready}
             onEmail={async (email, password) => {
               if (!email.includes('@') || !password) return null;
               // Màn hình xem trước: mọi tài khoản đều rơi vào bước mã để thấy được giao diện MFA.
@@ -232,7 +270,7 @@ export function Harness() {
             selected={storage}
             usage={demoUsage}
             onSelect={async p => setStorage(p)}
-            purchases={null}
+            purchases={demoPlans}
             drive={{ open: async () => {}, finish: async () => {}, status: null }}
             copyText={copyText}
             totp={{

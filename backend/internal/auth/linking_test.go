@@ -66,7 +66,7 @@ func (e *linkEnv) mint(t *testing.T, sub, email string, verified bool) string {
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
 		"iss": linkIssuer, "aud": linkAud, "sub": sub,
 		"exp": now.Add(time.Hour).Unix(), "iat": now.Unix(),
-		"nonce": linkNonce, "email": email, "email_verified": verified,
+		"nonce": auth.HashNonce(linkNonce), "email": email, "email_verified": verified,
 	})
 	tok.Header["kid"] = linkKID
 	s, err := tok.SignedString(e.key)

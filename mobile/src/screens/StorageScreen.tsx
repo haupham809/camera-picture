@@ -5,24 +5,16 @@ import { colors, radius, spacing, typography } from '../ui/theme';
 import { formatBytes } from '../ui/format';
 import { useAction } from '../ui/useAction';
 import { parseDriveCallback } from '../state/driveLink';
+import { PlansSection, type PlanActions } from './PlansSection';
 import { DeliverySection, type DeliveryActions } from './DeliverySection';
 import { AuditSection, type AuditActions } from './AuditSection';
 import type {
-  PurchaseOffer,
   StorageCapability,
   StorageProvider,
   StorageUsage,
 } from '../account/types';
 import type { StorageOptionView } from './types';
 import { TotpSection, type TotpActions } from './TotpSection';
-
-export interface PurchaseActions {
-  offers: () => Promise<readonly PurchaseOffer[]>;
-  /** `false` khi người dùng tự huỷ. */
-  buy: (productId: string) => Promise<boolean>;
-  /** Số giao dịch vừa khôi phục. */
-  restore: () => Promise<number>;
-}
 
 export interface DriveActions {
   /** Mở trang cho phép truy cập của Google. */
@@ -104,7 +96,7 @@ export function StorageScreen({
   /** Ném lỗi khi hỏng, như mọi hàm bất đồng bộ trong props ở đây. */
   onSelect: (p: StorageProvider) => Promise<void>;
   /** null khi bản dựng chưa kèm cửa hàng — hiện lý do thay vì một nút chết. */
-  purchases: PurchaseActions | null;
+  purchases: PlanActions | null;
   drive: DriveActions;
   account?: AccountActions;
   /** Vắng khi máy chủ chưa bật hồ sơ giao ảnh — ẩn cả phần. */
@@ -120,6 +112,8 @@ export function StorageScreen({
   const { busy, error: actionError, run } = useAction();
   const pct = usage && usage.limitBytes > 0 ? Math.min(1, usage.usedBytes / usage.limitBytes) : 0;
   const nearlyFull = pct > 0.85;
+  const over = usage !== null && usage.enforced && usage.usedBytes > usage.limitBytes;
+  const hasDrive = options.some(o => o.provider === 'google_drive');
 
   return (
     <View style={s.wrap}>
@@ -135,7 +129,7 @@ export function StorageScreen({
           <Card>
             <View style={s.quotaHead}>
               <SectionLabel>DUNG LƯỢNG</SectionLabel>
-              {nearlyFull ? <Pill label="SẮP ĐẦY" tone="warning" dot /> : null}
+              {nearlyFull ? <Pill label={over ? 'VƯỢT MỨC' : 'SẮP ĐẦY'} tone="warning" dot /> : null}
             </View>
             <Text style={s.quotaNum}>
               {formatBytes(usage.usedBytes)}
@@ -149,11 +143,28 @@ export function StorageScreen({
                 ]}
               />
             </View>
-            <BuyStorage
-              purchases={purchases}
-              hasDrive={options.some(o => o.provider === 'google_drive')}
-            />
+            {over ? (
+              <View style={s.gapTop}>
+                <Notice tone="warning">
+                  Bạn đang dùng quá dung lượng, thường là do gói đã kết thúc. Không ảnh nào bị xoá:
+                  bạn vẫn xem và tải về được. Ảnh mới chưa tải lên được cho tới khi bạn mua gói hoặc
+                  xoá bớt buổi chụp cũ.
+                </Notice>
+              </View>
+            ) : null}
+            {purchases ? null : (
+              <View style={s.gapTop}>
+                <Notice tone="info">
+                  Bản ứng dụng này chưa bật mua dung lượng.
+                  {hasDrive ? ' Bạn vẫn có thể dùng Google Drive của mình.' : ''}
+                </Notice>
+              </View>
+            )}
           </Card>
+        ) : null}
+        {/* Người đang trả tiền phải tới được chỗ huỷ gói, kể cả khi đã đổi nơi lưu. */}
+        {purchases && (selected === 'managed' || purchases.current.length > 0) ? (
+          <PlansSection plans={purchases} hasDrive={hasDrive} />
         ) : null}
 
         <SectionLabel>LỰA CHỌN</SectionLabel>
@@ -221,81 +232,6 @@ export function StorageScreen({
         {audit ? <AuditSection audit={audit} /> : null}
         {account ? <AccountSection account={account} /> : null}
       </ScrollView>
-    </View>
-  );
-}
-
-/**
- * Danh sách gói. Dung lượng và giá hiện CẠNH NHAU trước khi bấm mua — guideline
- * 3.1.2(c) buộc nói rõ người dùng nhận được bao nhiêu với mức giá đó.
- */
-function BuyStorage({
-  purchases,
-  hasDrive,
-}: {
-  purchases: PurchaseActions | null;
-  /** Máy chủ có bật Drive không — đừng chỉ người dùng sang một lối không tồn tại. */
-  hasDrive: boolean;
-}) {
-  const [offers, setOffers] = useState<readonly PurchaseOffer[] | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  const { busy, error, run } = useAction();
-
-  if (!purchases) {
-    return (
-      <View style={s.gapTop}>
-        <Notice tone="info">
-          Bản ứng dụng này chưa bật mua dung lượng.
-          {hasDrive ? ' Bạn vẫn có thể dùng Google Drive của mình.' : ''}
-        </Notice>
-      </View>
-    );
-  }
-
-  return (
-    <View style={s.gapTop}>
-      {error ? <Notice tone="danger">{error}</Notice> : null}
-      {done ? <Notice tone="info">{done}</Notice> : null}
-      {offers === null ? (
-        <Button
-          label="Mua thêm dung lượng"
-          loading={busy}
-          onPress={() => void run(async () => setOffers(await purchases.offers()))}
-        />
-      ) : (
-        <>
-          {offers.length === 0 ? <Notice tone="info">Cửa hàng chưa có gói nào.</Notice> : null}
-          {offers.map(o => (
-            <Button
-              key={o.id}
-              label={`${o.name} · ${formatBytes(o.storageBytes)} · ${o.priceLabel}`}
-              variant="secondary"
-              disabled={busy}
-              onPress={() => {
-                setDone(null);
-                void run(async () => {
-                  if (await purchases.buy(o.id)) setDone('Đã cộng dung lượng.');
-                });
-              }}
-            />
-          ))}
-          <Text style={s.optSub}>
-            Đã bị trừ tiền mà chưa thấy dung lượng? Bấm khôi phục, bạn không phải trả thêm lần nào.
-          </Text>
-          <Button
-            label="Khôi phục giao dịch"
-            variant="ghost"
-            disabled={busy}
-            onPress={() => {
-              setDone(null);
-              void run(async () => {
-                const n = await purchases.restore();
-                setDone(n > 0 ? `Đã khôi phục ${n} giao dịch.` : 'Không có giao dịch nào đang chờ.');
-              });
-            }}
-          />
-        </>
-      )}
     </View>
   );
 }

@@ -20,7 +20,7 @@ func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool} }
 
 const shareCols = `s.id, s.session_id, s.owner_id, s.title, s.token_hash, s.password_hash,
 	s.min_rating, s.flagged_only, s.show_filenames, s.graded, s.watermark, s.allow_download,
-	s.expires_at, s.created_at, s.revoked_at,
+	s.expires_at, s.created_at, s.revoked_at, s.selection_enabled, COALESCE(s.selection_limit, 0),
 	sw.share_id IS NOT NULL, sw.sha256, COALESCE(sw.position, ''), COALESCE(sw.scale, 0), COALESCE(sw.opacity, 0)`
 
 // shareLeftJoin đi kèm mọi truy vấn dùng shareCols. Logo nằm bảng riêng để PNG
@@ -30,7 +30,7 @@ const shareLeftJoin = ` LEFT JOIN share_watermarks sw ON sw.share_id = s.id`
 func shareDest(s *Share) []any {
 	return []any{&s.ID, &s.SessionID, &s.OwnerID, &s.Title, &s.TokenHash, &s.PasswordHash,
 		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.Graded, &s.Watermark, &s.AllowDownload,
-		&s.ExpiresAt, &s.CreatedAt, &s.RevokedAt}
+		&s.ExpiresAt, &s.CreatedAt, &s.RevokedAt, &s.Selection, &s.SelectionLimit}
 }
 
 // shareRow hứng thêm các cột của logo rồi mới dựng Share.Logo.
@@ -110,10 +110,12 @@ func (r *PGRepo) CreateShare(ctx context.Context, s Share, maxActive int) error 
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO gallery_shares (id, session_id, owner_id, title, token_hash, password_hash,
-			                            min_rating, flagged_only, show_filenames, graded, watermark, allow_download, expires_at, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+			                            min_rating, flagged_only, show_filenames, graded, watermark, allow_download, expires_at, created_at,
+			                            selection_enabled, selection_limit)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULLIF($16, 0))`,
 			s.ID, s.SessionID, s.OwnerID, s.Title, s.TokenHash, s.PasswordHash,
-			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.AllowDownload, s.ExpiresAt, s.CreatedAt); err != nil {
+			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.AllowDownload, s.ExpiresAt, s.CreatedAt,
+			s.Selection, s.SelectionLimit); err != nil {
 			return fmt.Errorf("tạo link: %w", err)
 		}
 		if s.Logo != nil {
@@ -160,7 +162,7 @@ func (r *PGRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string)
 	if err != nil {
 		return nil, fmt.Errorf("liệt kê link: %w", err)
 	}
-	return collect(rows, "liệt kê link", func(v *ShareSummary) error {
+	list, err := collect(rows, "liệt kê link", func(v *ShareSummary) error {
 		var row shareRow
 		if err := rows.Scan(append(row.dest(), &v.Photos, &v.Favourites, &v.Comments)...); err != nil {
 			return err
@@ -169,6 +171,10 @@ func (r *PGRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string)
 		v.Share = row.Share
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return list, r.attachSubmissions(ctx, sessionID, list)
 }
 
 func (r *PGRepo) RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error {
@@ -323,6 +329,11 @@ func photoDest(p *Photo) []any {
 	return []any{&p.ID, &p.Filename, &p.CapturedAt, &p.Width, &p.Height, &p.HasThumb, &p.HasPreview}
 }
 
+// isSubmitted hỏi selection_enabled trước để link không bật chốt khỏi tra thêm bảng nào.
+const isSubmitted = `(s.selection_enabled AND EXISTS (
+	SELECT 1 FROM gallery_submissions b JOIN gallery_submission_photos bp ON bp.submission_id = b.id
+	WHERE b.share_id = s.id AND b.reopened_at IS NULL AND bp.image_id = i.id))`
+
 const isFavourite = `EXISTS (SELECT 1 FROM gallery_favourites f
 	WHERE f.share_id = s.id AND f.image_id = i.id AND f.viewer = $2)`
 
@@ -335,21 +346,23 @@ func (r *PGRepo) Photos(ctx context.Context, s Share, viewer []byte, q PhotoQuer
 	rows, err := r.pool.Query(ctx, `
 		SELECT p.* FROM gallery_shares s CROSS JOIN LATERAL (
 			SELECT `+photoCols+`, `+isFavourite+` AS fav,
-			       (SELECT count(*) FROM gallery_comments c WHERE c.share_id = s.id AND c.image_id = i.id)
+			       (SELECT count(*) FROM gallery_comments c WHERE c.share_id = s.id AND c.image_id = i.id),
+			       `+isSubmitted+` AS submitted
 			`+visibleFrom+`
 			  AND ($3::timestamptz IS NULL OR (i.captured_at, i.id) > ($3::timestamptz, $4::uuid))
 			  AND (NOT $5::boolean OR `+isFavourite+`)
+			  AND (NOT $7::boolean OR `+isSubmitted+`)
 			ORDER BY i.captured_at, i.id
 			LIMIT $6
 		) p
 		WHERE s.id = $1
 		ORDER BY 3, 1`,
-		s.ID, viewer, afterAt, afterID, q.FavouritesOnly, q.Limit)
+		s.ID, viewer, afterAt, afterID, q.FavouritesOnly, q.Limit, q.SubmittedOnly)
 	if err != nil {
 		return nil, fmt.Errorf("liệt kê ảnh: %w", err)
 	}
 	return collect(rows, "liệt kê ảnh", func(p *Photo) error {
-		err := rows.Scan(append(photoDest(p), &p.Favourite, &p.Comments)...)
+		err := rows.Scan(append(photoDest(p), &p.Favourite, &p.Comments, &p.Submitted)...)
 		p.CapturedAt = p.CapturedAt.UTC()
 		return err
 	})
@@ -397,26 +410,25 @@ func notifyFeedback(ctx context.Context, tx pgx.Tx, sessionID, shareID string) e
 }
 
 func (r *PGRepo) SetFavourite(ctx context.Context, shareID, imageID string, viewer []byte, on bool, at time.Time, max int) error {
-	if !on {
-		return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-			var sessionID string
-			err := tx.QueryRow(ctx, `
-				DELETE FROM gallery_favourites f USING gallery_shares s
-				WHERE f.share_id = $1 AND f.image_id = $2 AND f.viewer = $3 AND s.id = f.share_id
-				RETURNING s.session_id`, shareID, imageID, viewer).Scan(&sessionID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
-				return fmt.Errorf("bỏ yêu thích: %w", err)
-			}
-			return notifyFeedback(ctx, tx, sessionID, shareID)
-		})
-	}
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		sessionID, err := lockShare(ctx, tx, shareID)
 		if err != nil {
 			return err
+		}
+		if err := requireUnsubmitted(ctx, tx, shareID); err != nil {
+			return err
+		}
+		if !on {
+			tag, err := tx.Exec(ctx, `
+				DELETE FROM gallery_favourites WHERE share_id = $1 AND image_id = $2 AND viewer = $3`,
+				shareID, imageID, viewer)
+			if err != nil {
+				return fmt.Errorf("bỏ yêu thích: %w", err)
+			}
+			if tag.RowsAffected() == 0 {
+				return nil
+			}
+			return notifyFeedback(ctx, tx, sessionID, shareID)
 		}
 		var n int
 		var exists bool

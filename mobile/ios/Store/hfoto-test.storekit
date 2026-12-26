@@ -1,0 +1,105 @@
+{
+  "identifier": "F0000000",
+  "nonRenewingSubscriptions": [],
+  "products": [],
+  "settings": {
+    "_failTransactionsEnabled": false,
+    "_locale": "vi",
+    "_storefront": "VNM",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [
+    {
+      "id": "F0000001",
+      "localizations": [],
+      "name": "hfoto TEST",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "333333",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "F0000004",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "GIÁ GIẢ để thử",
+              "displayName": "2 TB",
+              "locale": "vi"
+            },
+            {
+              "description": "GIÁ GIẢ để thử",
+              "displayName": "2 TB",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "storage_2tb_monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "TEST 2 TB",
+          "subscriptionGroupID": "F0000001",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "222222",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "F0000003",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "GIÁ GIẢ để thử",
+              "displayName": "1 TB",
+              "locale": "vi"
+            },
+            {
+              "description": "GIÁ GIẢ để thử",
+              "displayName": "1 TB",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "storage_1tb_monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "TEST 1 TB",
+          "subscriptionGroupID": "F0000001",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "111111",
+          "familyShareable": false,
+          "groupNumber": 3,
+          "internalID": "F0000002",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "GIÁ GIẢ để thử",
+              "displayName": "100 GB",
+              "locale": "vi"
+            },
+            {
+              "description": "GIÁ GIẢ để thử",
+              "displayName": "100 GB",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "storage_100gb_monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "TEST 100 GB",
+          "subscriptionGroupID": "F0000001",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}

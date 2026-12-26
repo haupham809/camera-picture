@@ -2,17 +2,24 @@ import UIKit
 import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
+import Store
 
 /// iOS 26 trở lên bắt buộc vòng đời UIScene: khởi động mà không có cảnh thì UIKit
 /// dừng app ngay ("UIScene life cycle is required"). Cửa sổ và cây React giờ được
 /// dựng trong SceneDelegate, còn AppDelegate chỉ khai cảnh mặc định.
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
+  /// React Native đọc thẳng `delegate.window` mỗi khi app trở lại từ nền hay xoay máy
+  /// (RCTDeviceInfo). Thiếu thuộc tính này là app văng đúng lúc đó.
+  var window: UIWindow?
+
   func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
-    true
+    // Trước khi JavaScript chạy: giao dịch dở dang chỉ được phát lại ngay sau khi mở app.
+    PurchaseStore.shared.start()
+    return true
   }
 
   func application(
@@ -46,6 +53,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     reactNativeFactory = factory
 
     window = UIWindow(windowScene: windowScene)
+    (UIApplication.shared.delegate as? AppDelegate)?.window = window
     factory.startReactNative(withModuleName: "hfoto", in: window)
   }
 }

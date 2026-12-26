@@ -14,6 +14,7 @@ import {
   type AuthProviders,
   type AuthResult,
   type BackupCodesResult,
+  type BillingPlans,
   type Entitlement,
   type OIDCSignInRequest,
   type SignInOutcome,
@@ -841,6 +842,11 @@ export class ApiClient {
   /** `state` lấy nguyên từ URL Google chuyển hướng về; server kiểm chữ ký và chủ sở hữu. */
   linkDrive(code: string, state: string): Promise<void> {
     return this.request<void>('POST', '/v1/storage/drive/link', { code, state });
+  }
+
+  async billingPlans(): Promise<BillingPlans> {
+    const res = await this.request<BillingPlans>('GET', '/v1/billing/plans');
+    return { ...res, plans: res.plans ?? [], current: res.current ?? [] };
   }
 
   redeemPurchase(platform: 'apple' | 'google', receipt: string): Promise<Entitlement> {

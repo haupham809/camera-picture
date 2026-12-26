@@ -28,9 +28,10 @@ import {
   countByShow,
   DEFAULT_FILTER,
   isFiltering,
+  matches,
   tagCounts,
-  updateFilter,
   type Cullable,
+  updateFilter,
 } from '@app/features/cull/filter';
 import { planCull, toPatch, toRequest } from '@app/features/cull/selection';
 import { toShotView } from '@app/screens/types';
@@ -407,13 +408,14 @@ console.log('\nLọc theo thẻ');
     sort: 'newest',
     tag: 'cưới',
   });
-  eq('số trên nút khớp số ảnh khi lọc thẻ', countByShow(items, 4, 'cưới'), {
+  eq('số trên nút khớp số ảnh khi lọc thẻ', countByShow(items, 4, { tag: 'cưới' }), {
     all: 1,
     kept: 1,
     flagged: 1,
     unrated: 1,
     rejected: 0,
   });
+  eq('lọc thẻ dùng chung với danh sách khách chốt', matches(items[0]!, { ...DEFAULT_FILTER, tag: 'cưới', only: { label: '', ids: new Set() } }), false);
   eq('đếm thẻ: nhiều ảnh trước, rồi theo tên', tagCounts(items), [
     { tag: 'cưới', count: 2 },
     { tag: 'chọn', count: 1 },

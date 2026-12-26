@@ -17,6 +17,7 @@ import (
 const (
 	contactSheetMaxFile = 20 << 20
 	contactSheetQuality = 85
+	contactSheetSlots   = 2
 	// contactSheetSlugMax cắt tên file gợi ý để Content-Disposition không dài lê thê.
 	contactSheetSlugMax = 60
 )
@@ -24,6 +25,8 @@ const (
 // contactSheetServer giữ phần server cần để đọc ảnh nguồn cho bảng ghép.
 type contactSheetServer struct {
 	files ServerFiles
+	// slots chặn vài yêu cầu cùng lúc chiếm hết CPU và RAM của việc phục vụ album.
+	slots chan struct{}
 }
 
 // SetContactSheet bật bảng ghép ảnh của buổi chụp.
@@ -36,7 +39,7 @@ func (s *Server) SetContactSheet(objects ObjectStore) {
 		s.contactSheet = nil
 		return
 	}
-	s.contactSheet = &contactSheetServer{files: s.Files(objects)}
+	s.contactSheet = &contactSheetServer{files: s.Files(objects), slots: make(chan struct{}, contactSheetSlots)}
 }
 
 // sessionContactSheet là GET /v1/sessions/{sessionID}/contact-sheet.
@@ -95,6 +98,12 @@ func (s *Server) sessionContactSheet(w http.ResponseWriter, r *http.Request) {
 		Load: func(ctx context.Context, it contactsheet.Item) ([]byte, error) {
 			return s.contactSheetJPEG(ctx, user.ID, live[it.ID])
 		},
+	}
+	select {
+	case s.contactSheet.slots <- struct{}{}:
+		defer func() { <-s.contactSheet.slots }()
+	case <-r.Context().Done():
+		return
 	}
 	out, err := contactsheet.Render(r.Context(), sheet, params, contactSheetQuality)
 	if err != nil {

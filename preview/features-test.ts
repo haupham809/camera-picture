@@ -6,6 +6,7 @@
  *   cd preview && npx tsx features-test.ts
  */
 
+import { readFileSync } from 'node:fs';
 import type { EditRecord } from '@app/api/client';
 import { NEUTRAL } from '@app/color/adjust';
 import { NEUTRAL_CROP, dragCrop } from '@app/color/crop';
@@ -21,6 +22,7 @@ import {
   compareNatural,
   countByShow,
   DEFAULT_FILTER,
+  isFiltering,
   updateFilter,
   type Cullable,
 } from '@app/features/cull/filter';
@@ -30,9 +32,11 @@ import { flagLabels, rejectable } from '@app/features/cull/suggestions';
 import { isTransient, pollJobs, summarize } from '@app/features/export/jobs';
 import {
   coverageProblem, DEFAULT_LOGO, downloadHint, expiryText, LOGO_OPACITIES, LOGO_POSITIONS, LOGO_SIZES,
-  logoCreateOptions, logoDataUrl, logoPlacementHint, logoProblem, passwordProblem, rankPicks, shareHasLogo, shareState,
-  shareTraits,
+  logoCreateOptions, logoDataUrl, logoPlacementHint, logoProblem, parseSelectionLimit, passwordProblem, rankPicks, shareHasLogo, shareState,
+  shareTraits, submissionGap, submissionHeadline, submissionPhotos,
 } from '@app/features/share/status';
+import type { ShareSummary } from '@app/features/api';
+import { ShareInbox } from '@app/state/shareInbox';
 
 let passed = 0;
 let failed = 0;
@@ -383,6 +387,101 @@ console.log('\nChia sẻ');
   eq('xếp ảnh khách thích', rankPicks([{ imageId: 'a', count: 1 }, { imageId: 'b', count: 3 }, { imageId: 'c', count: 0 }]).map(p => p.imageId), ['b', 'a']);
 }
 
+// --- khách chốt ảnh ---
+console.log('\nKhách chốt ảnh');
+{
+  eq('số ảnh được chọn: trống là không giới hạn', [parseSelectionLimit(' '), parseSelectionLimit('30')],
+    [{ problem: null }, { limit: 30, problem: null }]);
+  check('số ảnh sai bị chặn trước khi gửi',
+    ['0', '-1', '1.5', '5001', 'ba', '1e3'].every(t => parseSelectionLimit(t).problem !== null));
+  eq('tóm tắt link nhận chốt', [
+    shareTraits({ id: 'a', selection: { limit: 30 } }), shareTraits({ id: 'a', selection: {} }),
+  ], ['Chốt tối đa 30 ảnh', 'Cho chốt ảnh']);
+  eq('tiêu đề bản chốt', [submissionHeadline({ name: 'Lan', count: 28 }, 30), submissionHeadline({ name: '', count: 2 })],
+    ['Lan đã chốt 28/30 ảnh', 'Khách đã chốt 2 ảnh']);
+
+  const shots = new Map([['a', { rejected: false }], ['b', { rejected: true }]]);
+  const photos = ['a', 'b', 'x'].map(id => ({ imageId: id, filename: `${id}.NEF` }));
+  const got = submissionPhotos(photos, id => shots.get(id));
+  eq('ảnh bị loại vẫn xem được nhưng không đem gắn cờ hay xuất', got,
+    { present: ['a', 'b'], usable: ['a'], rejected: 1, missing: ['x.NEF'] });
+  check('nói rõ ảnh nào thiếu', /1 ảnh bạn đã loại.*1 ảnh không còn.*x\.NEF/.test(submissionGap(got) ?? ''));
+  eq('đủ ảnh thì im lặng', submissionGap(submissionPhotos([photos[0]!], id => shots.get(id))), null);
+
+  const item = (id: string, patch: Partial<Cullable> = {}): Cullable =>
+    ({ id, filename: `${id}.NEF`, rating: 0, flagged: false, rejected: false, ...patch });
+  const all = [item('a', { rating: 5 }), item('b', { rejected: true }), item('c', { rating: 5 })];
+  const only = { label: 'Ảnh khách chốt', ids: new Set(['a', 'b']) };
+  const f = { ...DEFAULT_FILTER, only };
+  eq('lưới lọc đúng danh sách khách chốt', applyFilter(all, f).map(x => x.id), ['a', 'b']);
+  check('đang lọc theo danh sách thì phải báo trên lưới', isFiltering(f));
+  eq('đổi sao không làm rơi danh sách', applyFilter(all, updateFilter(f, { minRating: 5 })).map(x => x.id), ['a']);
+  eq('số trên nút lọc chỉ tính trong danh sách', countByShow(all, 0, { only }).all, 2);
+
+  // Hộp thư: bản chốt mới phải báo đúng một lần.
+  const sub = (id: string) => ({ id, name: 'Lan', submittedAt: '2026-08-23T00:00:00Z', count: 2 });
+  let reply: ShareSummary[] | Error = [{ id: 's', selection: { limit: 3 }, submission: sub('cu') }];
+  let asked = 0;
+  const inbox = new ShareInbox({
+    listShares: async () => {
+      asked++;
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+  }, 'buoi');
+  const arrived = () => inbox.getSnapshot().arrived?.submission.id ?? null;
+  await inbox.reload();
+  eq('bản chốt có sẵn từ trước không báo như mới', arrived(), null);
+  reply = [{ id: 's', selection: { limit: 3 } }];
+  await inbox.reload();
+  reply = [{ id: 's', selection: { limit: 3 }, submission: sub('moi') }];
+  await inbox.poll();
+  eq('khách chốt thì báo, kèm số ảnh của gói', [arrived(), inbox.getSnapshot().arrived?.limit], ['moi', 3]);
+  reply = new Error('mất mạng');
+  await inbox.reload();
+  check('tải hỏng vẫn giữ danh sách và thông báo',
+    arrived() === 'moi' && inbox.getSnapshot().shares?.length === 1 && inbox.getSnapshot().error !== null);
+  reply = [{ id: 's', selection: { limit: 3 }, submission: sub('moi') }];
+  inbox.dismiss();
+  await inbox.reload();
+  eq('đã đọc rồi thì không báo lại', [arrived(), inbox.getSnapshot().error], [null, null]);
+  reply = [{ id: 's', selection: {}, submission: sub('nua') }];
+  await inbox.reload();
+  reply = [{ id: 's', selection: {} }];
+  await inbox.reload();
+  eq('mở lại từ máy khác thì thông báo cũ biến mất', arrived(), null);
+
+  asked = 0;
+  await Promise.all([inbox.reload(), inbox.reload(), inbox.reload()]);
+  eq('gọi chồng nhau gộp thành một lượt chạy thêm', asked, 2);
+  reply = [{ id: 's', selection: {}, revokedAt: '2026-08-23T00:00:00Z' }, { id: 't' }];
+  await inbox.reload();
+  asked = 0;
+  await inbox.poll();
+  eq('không link nào chờ chốt thì nhịp hỏi không tốn request', asked, 0);
+}
+
+// Đúng đoạn mã trang khách chạy, không phải bản chép lại.
+console.log('\nTrang khách: câu chữ khi chốt');
+{
+  const src = readFileSync(new URL('../backend/internal/gallery/web/picks.js', import.meta.url), 'utf8');
+  const picks = new Function(`${src}; return picks;`)() as {
+    bar(count: number, limit: number): { ready: boolean; over: boolean; text: string };
+    confirm(count: number, limit: number): string;
+    locked(sub: { mine: boolean; name: string; count: number; shown: number }, when: string): string;
+  };
+  eq('đếm sống', picks.bar(28, 30), { ready: true, over: false, text: 'Đã chọn 28/30 ảnh' });
+  eq('đúng bằng số ảnh thì chốt được', picks.bar(30, 30).ready, true);
+  eq('vượt thì chặn và nói bỏ bớt mấy ảnh', picks.bar(32, 30),
+    { ready: false, over: true, text: 'Đã chọn 32/30 ảnh. Hãy bỏ bớt 2 ảnh.' });
+  eq('không giới hạn', [picks.bar(500, 0).text, picks.bar(500, 0).ready, picks.bar(0, 0).ready], ['Đã chọn 500 ảnh', true, false]);
+  check('chọn thiếu thì nhắc, chọn đủ hoặc không giới hạn thì không',
+    picks.confirm(28, 30).includes('thêm 2 ảnh') && !picks.confirm(30, 30).includes('thêm') && !picks.confirm(5, 0).includes('thêm'));
+  check('ảnh rời album sau khi chốt được nói ra',
+    picks.locked({ mine: false, name: 'Lan', count: 28, shown: 27 }, 'X').startsWith('Lan đã chốt 28 ảnh lúc X. 1 ảnh') &&
+      picks.locked({ mine: true, name: 'Lan', count: 2, shown: 2 }, 'X').startsWith('Bạn đã chốt 2 ảnh lúc X. Muốn'));
+}
+
 // --- API ---
 console.log('\nLời gọi API');
 {
@@ -421,6 +520,13 @@ console.log('\nLời gọi API');
   eq('danh sách link dạng mảng trần', (await api.listShares('s')).length, 1);
   reply = { favourites: null, comments: null };
   eq('góp ý null', await api.getFeedback('1'), { favourites: [], comments: [] });
+  reply = { submissions: [{ id: 'b', photos: null }] };
+  eq('bản chốt chịu được null', (await api.listSubmissions('a/b'))[0]!.photos, []);
+  eq('đường dẫn bản chốt', last()!.slice(0, 2), ['GET', '/v1/shares/a%2Fb/submissions']);
+  await api.reopenSubmission('1', 'b');
+  eq('mở lại đúng bản đang xem', last()!.slice(0, 2), ['POST', '/v1/shares/1/submissions/b/reopen']);
+  await api.createShare('s', { selection: { limit: 30 } });
+  eq('số ảnh được chọn được gửi đi', last()![2], { selection: { limit: 30 } });
   await api.revokeShare('1');
   eq('thu hồi', last()!.slice(0, 2), ['DELETE', '/v1/shares/1']);
   await api.getJob('j');

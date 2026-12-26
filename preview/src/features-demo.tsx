@@ -9,7 +9,7 @@ import { AdjustPanel } from '@app/features/adjust/AdjustPanel';
 import { copyLook, planPaste, type Look } from '@app/features/adjust/clipboard';
 import * as history from '@app/features/adjust/history';
 import {
-  createFeaturesApi, type CullingReport, type CreateShareOptions, type FeatureRequest, type ShareSummary,
+  createFeaturesApi, type CullingReport, type CreateShareOptions, type FeatureRequest, type ShareSummary, type Submission,
   type WatermarkLogoInfo,
 } from '@app/features/api';
 import { CompareView } from '@app/features/compare/CompareView';
@@ -68,10 +68,19 @@ function fakeServer(): FeatureRequest {
     { id: 'old', title: 'Bản nháp tuần trước', expiresAt: new Date(Date.now() - 864e5).toISOString() },
     {
       id: 'live', title: 'Minh & Lan — chọn ảnh album', hasPassword: true, photoCount: 48, favouriteCount: 4,
-      commentCount: 1, hasLogo: true,
+      commentCount: 1, hasLogo: true, selection: { limit: 8 },
+      submission: { id: 'sub-2', name: 'Lan', submittedAt: '2026-08-23T10:00:00Z', count: 6 },
       watermarkLogo: { position: 'bottom-left', scale: 0.22, opacity: 0.85, sha256: 'demo-logo' },
       expiresAt: new Date(Date.now() + 5.5 * 864e5).toISOString(),
     },
+  ];
+  const photo = (i: number) => ({ imageId: `img-${i}`, filename: SHOTS[i]?.filename ?? `DSC_${i}.NEF` });
+  const submissions: Submission[] = [
+    {
+      id: 'sub-2', name: 'Lan', note: 'Em chọn đủ ảnh cho album rồi ạ.\nTấm đầu làm bìa giúp em nhé!',
+      submittedAt: '2026-08-23T10:00:00Z', photos: [...[0, 1, 2, 4, 5].map(photo), { imageId: 'da-xoa', filename: 'DSC_4099.NEF' }],
+    },
+    { id: 'sub-1', name: 'Minh', note: '', submittedAt: '2026-08-22T09:00:00Z', reopenedAt: '2026-08-22T20:00:00Z', photos: [1, 3].map(photo) },
   ];
   const notFound = () => {
     throw Object.assign(new Error('không tìm thấy'), { name: 'ApiError', code: 'not_found', status: 404 });
@@ -125,6 +134,12 @@ function fakeServer(): FeatureRequest {
         comments: [{ imageId: 'img-0', author: 'Lan', text: 'Tấm này làm ảnh bìa nhé anh!', createdAt: '2026-08-23T10:00:00Z' }],
       };
     }
+    if (path.endsWith('/submissions')) return { submissions: path.includes('/live/') ? submissions : [] };
+    if (path.endsWith('/reopen')) {
+      submissions[0]!.reopenedAt = new Date().toISOString();
+      delete shares.find(x => x.id === 'live')?.submission;
+      return undefined;
+    }
     if (method === 'DELETE') {
       shares.splice(shares.findIndex(s => path.endsWith(s.id)), 1);
       return undefined;
@@ -135,6 +150,7 @@ function fakeServer(): FeatureRequest {
         id: `s${nextShare++}`, title: o.title || 'Link mới',
         expiresAt: new Date(Date.now() + (o.expiresInDays ?? 7) * 864e5 + 1e3).toISOString(),
         hasPassword: !!o.password, graded: o.graded, watermark: o.watermark, allowDownload: o.allowDownload,
+        selection: o.selection,
         photoCount: 12, favouriteCount: 0, commentCount: 0,
         hasLogo: !!o.watermarkLogo,
         watermarkLogo: o.watermarkLogo ? { ...o.watermarkLogo, sha256: logo?.sha256 ?? 'demo' } : undefined,
@@ -321,7 +337,7 @@ function CullDemo({ items, edits, look, onPlan, onUndo }: {
     <View style={s.fill}>
       <FilterBar
         filter={filter}
-        counts={countByShow(items, filter.minRating, filter.tag)}
+        counts={countByShow(items, filter.minRating, filter)}
         tags={tagCounts(items)}
         onChange={setFilter}
       />
@@ -390,6 +406,12 @@ function ShareDemo({ api }: { api: Api }) {
       onLoadFeedback={api.getFeedback}
       shotOf={shotOf}
       onFlagPicks={() => {}}
+      submissions={{
+        load: api.listSubmissions,
+        reopen: async (shareId, id) => { await api.reopenSubmission(shareId, id); await reload(); },
+        onShowInGrid: () => {},
+        onExport: () => {},
+      }}
       logo={logo}
       logoLoading={!logoLoaded}
       logoError={logoError}

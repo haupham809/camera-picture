@@ -58,9 +58,13 @@ type Share struct {
 	Logo *ShareLogo
 	// AllowDownload: khách tải được ảnh, đúng bản mà album đang hiện.
 	AllowDownload bool
-	ExpiresAt     time.Time
-	CreatedAt     time.Time
-	RevokedAt     *time.Time
+	// Selection: khách chốt được danh sách ảnh. SelectionLimit là số ảnh tối đa, 0 là
+	// không giới hạn.
+	Selection      bool
+	SelectionLimit int
+	ExpiresAt      time.Time
+	CreatedAt      time.Time
+	RevokedAt      *time.Time
 }
 
 // ShareLogo là logo studio đã chụp vào một link. Ảnh nằm riêng để mọi truy vấn
@@ -92,6 +96,8 @@ type ShareSummary struct {
 	Photos     int
 	Favourites int // số ảnh có ít nhất một lượt yêu thích
 	Comments   int
+	// Submission là bản chốt còn hiệu lực, nil khi chưa ai chốt.
+	Submission *Submission
 }
 
 // Photo là một ảnh ĐÃ lọt qua bộ lọc của link.
@@ -104,6 +110,7 @@ type Photo struct {
 	HasThumb   bool
 	HasPreview bool
 	Favourite  bool // theo người đang xem
+	Submitted  bool // nằm trong bản chốt còn hiệu lực của link
 	Comments   int
 }
 
@@ -136,6 +143,7 @@ type PhotoQuery struct {
 	After          *Cursor
 	Limit          int
 	FavouritesOnly bool
+	SubmittedOnly  bool
 }
 
 // Repo là tầng lưu trữ. Hai bản triển khai chạy chung một bộ test (repo_test.go).
@@ -169,9 +177,22 @@ type Repo interface {
 	// Photo trả ErrNotFound nếu ảnh không lọt qua bộ lọc của link.
 	Photo(ctx context.Context, s Share, imageID string) (Photo, error)
 
+	// SetFavourite trả ErrSelectionLocked, cả khi bỏ chọn, nếu link đã có bản chốt.
 	SetFavourite(ctx context.Context, shareID, imageID string, viewer []byte, on bool, at time.Time, maxPerShare int) error
 	AddComment(ctx context.Context, shareID string, c Comment, maxPerShare int) error
 	Comments(ctx context.Context, shareID, imageID string) ([]Comment, error)
+
+	// Submit chụp danh sách yêu thích của sub.Viewer thành bản chốt. Mỗi link chỉ có một
+	// bản còn hiệu lực: nhiều người chốt cùng lúc thì đúng một người được, số còn lại
+	// nhận ErrSelectionLocked. expect là số ảnh khách đã xác nhận.
+	Submit(ctx context.Context, s Share, sub Submission, expect int) error
+	// OpenSubmission trả bản chốt còn hiệu lực và số ảnh trong đó mà link còn hiện.
+	OpenSubmission(ctx context.Context, s Share) (sub Submission, shown int, err error)
+	// Submissions trả mọi lần chốt của link, mới nhất trước, kèm danh sách ảnh.
+	Submissions(ctx context.Context, ownerID, shareID string) ([]Submission, error)
+	// ReopenSubmission nhận id của ĐÚNG bản chốt chủ album đang xem: mở lại "bản hiện
+	// tại" có thể huỷ nhầm bản khách vừa chốt mà chủ album chưa thấy. Idempotent.
+	ReopenSubmission(ctx context.Context, ownerID, shareID, submissionID string, at time.Time) error
 
 	CreateViewerSession(ctx context.Context, shareID string, tokenHash []byte, expiresAt time.Time) error
 	ViewerSessionValid(ctx context.Context, shareID string, tokenHash []byte, now time.Time) (bool, error)

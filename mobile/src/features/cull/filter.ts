@@ -22,12 +22,14 @@ export interface CullFilter {
   sort: SortMode;
   /** Thẻ cần có; vắng hoặc rỗng là không lọc theo thẻ. */
   tag?: string;
+  /** Chỉ những ảnh này, ví dụ danh sách khách chốt. Dùng chung với `show` và `minRating`. */
+  only?: { label: string; ids: ReadonlySet<string> };
 }
 
 export const DEFAULT_FILTER: CullFilter = { show: 'all', minRating: 0, sort: 'newest' };
 
 export function isFiltering(f: CullFilter): boolean {
-  return f.show !== 'all' || f.minRating > 0 || !!f.tag;
+  return f.show !== 'all' || f.minRating > 0 || !!f.tag || !!f.only;
 }
 
 /**
@@ -47,7 +49,7 @@ export function updateFilter(f: CullFilter, patch: Partial<CullFilter>): CullFil
 
 export function matches(item: Cullable, f: CullFilter): boolean {
   if (f.tag && !(item.tags ?? []).includes(f.tag)) return false;
-  if (item.rating < f.minRating) return false;
+  if (item.rating < f.minRating || (f.only && !f.only.ids.has(item.id))) return false;
   switch (f.show) {
     case 'all':
       return true;
@@ -96,17 +98,12 @@ interface Entry<T> {
 export function countByShow(
   items: readonly Cullable[],
   minRating: number,
-  tag = '',
+  { tag, only }: Pick<CullFilter, 'tag' | 'only'> = {},
 ): Record<ShowMode, number> {
   const out: Record<ShowMode, number> = { all: 0, kept: 0, flagged: 0, unrated: 0, rejected: 0 };
   for (const show of Object.keys(out) as ShowMode[]) {
     // Bấm "chưa chấm" sẽ gỡ mức sao, nên đếm cũng phải gỡ.
-    const f: CullFilter = {
-      show,
-      minRating: show === 'unrated' ? 0 : minRating,
-      sort: 'newest',
-      ...(tag ? { tag } : {}),
-    };
+    const f: CullFilter = { show, minRating: show === 'unrated' ? 0 : minRating, sort: 'newest', tag, only };
     for (const item of items) if (matches(item, f)) out[show]++;
   }
   return out;

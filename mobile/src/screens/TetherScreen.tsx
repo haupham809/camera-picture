@@ -24,6 +24,7 @@ import {
   type Selection,
 } from '../features/cull/selection';
 import { SelectionBar } from '../features/cull/SelectionBar';
+import { ManualAddress } from '../features/tether/ManualAddress';
 import { IconButton } from '../features/widgets';
 import type { BatchState } from '../state/batchEditor';
 import type { FeedStatus } from '../state/eventFeed';
@@ -55,6 +56,8 @@ export interface GridTools {
   onSuggest: () => void;
   onShare: () => void;
   onRename: () => void;
+  /** Số link khách đã chốt, để thấy được cả khi bản chốt tới lúc app đang tắt. */
+  submitted?: number;
   onImport: () => void;
   off: FeaturesOff;
   /** Lấy được gói XMP: bảng xuất vẫn có ích dù máy chủ chưa bật xuất ảnh. */
@@ -207,7 +210,7 @@ export function TetherScreen({
             onPress={openMenuItem(tools.onSuggest)}
           />
           <MenuItem
-            label="Chia sẻ cho khách"
+            label={tools.submitted ? `Chia sẻ cho khách (${tools.submitted} link đã chốt ảnh)` : 'Chia sẻ cho khách'}
             off={tools.off.shares}
             onPress={openMenuItem(tools.onShare)}
           />
@@ -225,7 +228,7 @@ export function TetherScreen({
       {tools && panel === 'filter' ? (
         <FilterBar
           filter={filter}
-          counts={countByShow(all, filter.minRating, filter.tag)}
+          counts={countByShow(all, filter.minRating, filter)}
           tags={tagCounts(all)}
           onChange={tools.onFilterChange}
         />
@@ -233,7 +236,7 @@ export function TetherScreen({
       {/* Bộ lọc đang bật mà không nói thì ảnh vừa chụp "biến mất" không lý do. */}
       {tools && isFiltering(filter) ? (
         <View style={s.filtering}>
-          <Text style={s.filteringText}>{`Đang lọc: ${visible.length}/${tiles.length} ảnh`}</Text>
+          <Text style={s.filteringText}>{`${filter.only?.label ?? 'Đang lọc'}: ${visible.length}/${tiles.length} ảnh`}</Text>
           <Pressable
             onPress={() => tools.onFilterChange({ ...DEFAULT_FILTER, sort: filter.sort })}
             accessibilityRole="button"
@@ -567,6 +570,8 @@ function TetherPanel({ tether }: { tether: Tether }) {
           Đang tìm máy ảnh… Bật máy và cắm cáp USB-C, hoặc nối vào Wi-Fi của máy ảnh.
         </Text>
       ) : null}
+      {/* Cả khi đang tự nối lại: máy ảnh có thể đã nhận địa chỉ IP khác. */}
+      {!tether.camera ? <ManualAddress tether={tether} /> : null}
 
       {canRetry || tether.camera ? (
         <View style={s.actions}>

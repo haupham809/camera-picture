@@ -84,6 +84,8 @@ backend/
   internal/store/storetest/  Bộ test tuân thủ dùng chung
   migrations/           Lược đồ Postgres (nhúng vào binary)
 docs/adr/               Architecture decision records
+deploy/                 Production trên một máy chủ: compose, Caddy, sao lưu, khôi phục
+docs/van-hanh.md        Sổ tay triển khai và xử lý sự cố
 docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration nào
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
 docs/tags.md            Hợp đồng thẻ ảnh và luật chuẩn hoá
@@ -251,9 +253,11 @@ GET|PUT /v1/me/delivery-profile             hồ sơ giao ảnh nhúng vào bả
 POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
 POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
 POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
+GET  /v1/shares/{id}/submissions   POST /v1/shares/{id}/submissions/{sid}/reopen
 GET|PUT|DELETE /v1/me/watermark-logo       logo studio của tài khoản
 GET  /g/{token}                            trang khách xem, không cần tài khoản
-GET  /g/{token}/download[?favourites=1]    ZIP cả album hoặc ảnh khách đã thích
+GET  /g/{token}/download[?favourites=1|submitted=1]   ZIP cả album, ảnh khách đã thích hoặc đã chốt
+POST /g/{token}/submission                 khách chốt danh sách ảnh
 GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
@@ -278,6 +282,11 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 - **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
   ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
   ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.
+- **Khách chốt ảnh** chỉ khi link tạo với `selection` (`{"limit": 30}`, bỏ `limit` là không
+  giới hạn). Mỗi link một bản chốt: chụp lại ảnh yêu thích của ĐÚNG người bấm (theo máy, hai
+  điện thoại là hai người), chốt cùng lúc thì một người được. `limit` là tối đa, không phải
+  đúng bằng. Chốt xong lượt yêu thích của cả link bị khoá tới khi chủ album mở lại; bản cũ
+  được giữ làm lịch sử, và không đổi khi ảnh bị loại hay xoá sau đó.
 
 Cả ba cần MinIO; thiếu thì trả 501.
 
@@ -298,7 +307,8 @@ Bốn quyết định đáng biết:
 - **ID token luôn xác minh phía server** bằng JWKS của nhà cung cấp. Client sửa
   được thì khai được là bất kỳ ai.
 - **Nonce bắt buộc.** Không có nó, một ID token hợp lệ bị chặn được có thể phát
-  lại để đăng nhập dưới danh nghĩa nạn nhân.
+  lại để đăng nhập dưới danh nghĩa nạn nhân. App gửi SHA-256 (hex) của nonce cho
+  Apple/Google và gửi bản gốc cho server; token chỉ chứa bản băm.
 - **Chỉ tự động ghép tài khoản khi CẢ HAI phía có email đã xác minh.** Nếu không,
   kẻ tấn công đăng ký tài khoản mật khẩu bằng email nạn nhân rồi chờ nạn nhân
   đăng nhập Google là chiếm được tài khoản.
@@ -369,13 +379,18 @@ bản sao cùng lúc vẫn an toàn.
 | `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
+| `MINIO_PUBLIC_URL`, `MINIO_REGION` | Địa chỉ kho file mà điện thoại và khách mở được, khi khác `MINIO_ENDPOINT` |
+| `APP_ENV`, `METRICS_ADDR` | `production` thì từ chối chạy khi cấu hình thiếu hoặc yếu; cổng số đo nội bộ |
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |
 | `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `CLIENT_IP_HEADER` | Gọi API từ trình duyệt; link album cho khách |
 | `GOOGLE_DRIVE_FOLDER` | Tên thư mục gốc trên Drive. Mặc định `hfoto` |
-| `APPLE_ROOT_CERT_FILE`, `APPLE_BUNDLE_ID`, `APPLE_ENVIRONMENT` | Xác minh hoá đơn App Store. Thiếu thì **mọi hoá đơn bị từ chối** |
+| `APPLE_ROOT_CERT_FILE`, `APPLE_BUNDLE_ID`, `APPLE_ENVIRONMENT` | Xác minh hoá đơn App Store. Thiếu thì **mọi hoá đơn bị từ chối** và app không bán gói |
+| `APPLE_SANDBOX_USER_IDS` | Tài khoản thử được mua bằng Sandbox trên server Production (App Review, TestFlight) |
 
 Thiếu nhóm nào thì endpoint tương ứng trả **501** kèm mã `not_configured`, chứ
 không sập lúc khởi động — client ẩn nút thay vì báo lỗi.
+
+Chạy cho người dùng thật (TLS, sao lưu, nâng cấp, sự cố): **[docs/van-hanh.md](docs/van-hanh.md)**.
 
 ## Xác minh hoá đơn Apple
 
@@ -385,7 +400,9 @@ và chuỗi chứng thư trước khi cấp quyền lợi.
 Điểm cần hiểu: **chuỗi chứng thư nằm ngay trong header `x5c` của chính JWS cần
 kiểm.** Kẻ tấn công tự dựng chuỗi của hắn và ký một JWS trông hoàn toàn hợp lệ —
 mọi phép kiểm chữ ký đơn thuần đều nói "đúng". Thứ duy nhất phân biệt được là
-chuỗi đó có bắt nguồn từ **chứng thư gốc của Apple mà ta tự cấu hình** hay không.
+chuỗi đó có bắt nguồn từ **chứng thư gốc của Apple mà ta tự cấu hình** hay không, và có
+mang dấu riêng của App Store hay không: cùng gốc đó Apple còn cấp chứng thư cho nhà phát
+triển, và họ giữ khoá riêng.
 
 Tải Apple Root CA - G3 từ [apple.com/certificateauthority](https://www.apple.com/certificateauthority/)
 và trỏ `APPLE_ROOT_CERT_FILE` vào đó. Không tải lúc chạy: ai kiểm soát được đường
@@ -393,6 +410,21 @@ mạng sẽ thay được gốc tin cậy, và khi ấy toàn bộ lớp xác mi
 
 Webhook `POST /v1/billing/apple/notifications` **cố ý không yêu cầu xác thực** —
 Apple không có token của ta. Bảo vệ ở đây là chính chữ ký JWS.
+
+### Gói thay đổi thế nào
+
+| Chuyện xảy ra | Kết quả |
+|---|---|
+| Hoá đơn của tài khoản khác | 409. App gắn id người dùng vào giao dịch lúc mua (`appAccountToken`) |
+| Mua ngoài app, chưa gắn tài khoản | Tài khoản đầu tiên gửi hoá đơn nhận gói |
+| Nâng hoặc hạ gói | Gói mới thay gói cũ. Trong một nhóm thuê bao chỉ tính MỘT gói, không cộng |
+| Thông báo tới trễ, lặp, đảo thứ tự | Kỳ mới hơn thắng; cùng kỳ thì bản ký sau thắng |
+| Không trừ được tiền gia hạn | Dùng tiếp tới hết ân hạn của Apple; không bật ân hạn thì dừng ở ngày hết hạn |
+| Hoàn tiền, rời nhóm gia đình | Mất gói ngay. Gửi lại hoá đơn cũ không khôi phục được |
+| Gói kết thúc khi đang dùng quá mức miễn phí | **Không xoá gì.** Xem và tải về bình thường, chỉ không nhận ảnh mới |
+
+Luật nằm ở `billing.Merge` và `billing.Service.Active`. Phần iOS và cách thử:
+[mobile/ios/Store](mobile/ios/Store/README.md).
 
 ## Chạy ứng dụng
 
@@ -444,8 +476,12 @@ Wi-Fi **im lặng trả danh sách rỗng mãi mãi** — không lỗi, không c
 
 **Tầng capture chạy được ngay với `MockBackend`**: máy ảnh giả bắn ảnh về đều đặn,
 mô phỏng được cả rớt kết nối và trường hợp không có preview nhúng. Nhờ vậy toàn bộ
-luồng app phát triển và kiểm thử được trước khi tích hợp CascableCore. Xem
+luồng app phát triển và kiểm thử được mà không cần máy ảnh. Xem
 [mobile/ios/CaptureSource/README.md](mobile/ios/CaptureSource/README.md).
+
+**Máy thật nối qua Wi-Fi bằng PTP/IP tự viết** (`PTPIPBackend`). Nó mới chạy với máy ảnh
+giả của dự án, **chưa với máy Nikon thật nào**; ai có máy hãy làm theo
+[docs/thu-may-anh.md](docs/thu-may-anh.md).
 
 Tầng JavaScript của capture kiểm thử được ngay trên Windows, không cần máy ảnh:
 
@@ -537,7 +573,8 @@ Bốn năng lực quản lý ảnh chạy ở cả server và app:
 | Luồng tether | ✅ Với máy ảnh giả; **chưa tether được với máy thật** |
 | Dự án Xcode | ✅ Build và mở được trên simulator iOS 27.3 (Xcode 27.3), hiện màn hình đăng nhập; **chưa chạy trên máy thật** |
 | Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
-| Đăng nhập Apple/Google, IAP | ⚠️ Server xong; app cần thư viện native |
+| Đăng nhập Apple/Google | ⚠️ Có trong app iOS nhưng **chưa thử với Apple/Google thật**; tắt mặc định, xem `mobile/ios/SignIn/README.md` |
+| Mua gói dung lượng (iOS) | ⚠️ Test bằng StoreKitTest trên simulator; **chưa mua thử qua Sandbox của Apple** |
 | Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |
 | Giữ đăng nhập | ⚠️ iOS: đã viết bằng Keychain, **chưa chạy trên máy thật**. Android: tắt app là phải đăng nhập lại |
 | Google Drive | ⚠️ Xem, xuất, chọn ảnh và album đều chạy, nhưng mới test với Google giả; phần tải ảnh native **chưa chạy trên máy thật** |

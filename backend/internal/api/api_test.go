@@ -369,6 +369,7 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"POST", "/v1/storage/select", map[string]any{"provider": "device"}},
 		{"GET", "/v1/storage/drive/auth-url", nil},
 		{"POST", "/v1/storage/drive/link", map[string]any{"code": "x"}},
+		{"GET", "/v1/billing/plans", nil},
 		{"POST", "/v1/billing/redeem", map[string]any{"platform": "apple", "receipt": "x"}},
 	}
 

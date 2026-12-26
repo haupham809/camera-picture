@@ -29,10 +29,10 @@ Pod::Spec.new do |s|
   s.platforms    = { :ios => defined?(min_ios_version_supported) ? min_ios_version_supported : '15.1' }
   s.swift_version = '5.0'
 
-  # Chỉ file ở thư mục này, KHÔNG đệ quy: README.md và podspec không phải mã
-  # nguồn, và thư mục con trong tương lai phải được thêm vào đây một cách có ý
-  # thức chứ không lọt vào build một cách tình cờ.
-  s.source_files = '*.{swift,h,m,mm}'
+  # KHÔNG đệ quy: thư mục con phải được thêm vào đây một cách có ý thức chứ không
+  # lọt vào build một cách tình cờ. PTPIP/ là một gói SwiftPM để chạy `swift test`
+  # trên macOS; app chỉ lấy lõi giao thức, không lấy Package.swift, máy ảnh giả hay test.
+  s.source_files = '*.{swift,h,m,mm}', 'PTPIP/Sources/PTPIP/*.swift'
 
   s.dependency 'React-Core'
 
