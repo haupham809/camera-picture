@@ -363,8 +363,9 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	// --- xuất ảnh ---
 	if managed != nil {
 		workers = append(workers, srv.SetExport(export.NewPGRepo(pool), managed).Run)
+		srv.SetContactSheet(managed)
 	} else {
-		log.Warn("không có lưu trữ do máy chủ quản lý — xuất ảnh, gợi ý chọn ảnh và album cho khách bị tắt")
+		log.Warn("không có lưu trữ do máy chủ quản lý — xuất ảnh, gợi ý chọn ảnh, album cho khách và bảng ghép ảnh bị tắt")
 	}
 
 	// --- album cho khách ---

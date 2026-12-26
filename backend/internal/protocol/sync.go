@@ -268,6 +268,9 @@ const (
 	// ErrCodeRateLimited và ErrCodeBusy luôn đi kèm header Retry-After.
 	ErrCodeRateLimited = "rate_limited"
 	ErrCodeBusy        = "busy"
+	// ErrCodeEmptySession: buổi chụp chưa có ảnh nào để ghép bảng ghép ảnh. Khác
+	// not_found để giao diện nói "chưa có ảnh" thay vì "buổi chụp không tồn tại".
+	ErrCodeEmptySession = "empty_session"
 )
 
 // RegisterCameraRequest ghi nhận một thân máy vào tài khoản.
