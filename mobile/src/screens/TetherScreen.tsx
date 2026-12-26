@@ -53,6 +53,7 @@ export interface GridTools {
   onExport: (ids: string[] | null) => void;
   onSuggest: () => void;
   onShare: () => void;
+  onRename: () => void;
   onImport: () => void;
   off: FeaturesOff;
   /** Lấy được gói XMP: bảng xuất vẫn có ích dù máy chủ chưa bật xuất ảnh. */
@@ -208,6 +209,10 @@ export function TetherScreen({
             label="Chia sẻ cho khách"
             off={tools.off.shares}
             onPress={openMenuItem(tools.onShare)}
+          />
+          <MenuItem
+            label="Đổi tên hàng loạt"
+            onPress={openMenuItem(tools.onRename)}
           />
           <MenuItem
             label="Xuất ảnh của buổi chụp"
