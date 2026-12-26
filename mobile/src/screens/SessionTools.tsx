@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type {
-  CreateShareOptions, FeaturesApi, SessionExportOptions, ShareSummary, WatermarkLogoInfo,
+  CreateShareOptions, FeaturesApi, SessionExportOptions, WatermarkLogoInfo,
 } from '../features/api';
 import type { CullAction } from '../features/cull/selection';
 import { SuggestionPanel } from '../features/cull/SuggestionPanel';
@@ -11,6 +11,7 @@ import { SharePanel } from '../features/share/SharePanel';
 import type { CullingWatcher } from '../state/cullingReport';
 import { matchesExport, type ExportTracker } from '../state/exportTracker';
 import { errorText } from '../state/messages';
+import type { ShareInbox } from '../state/shareInbox';
 import { useObservable } from '../state/store';
 import { Notice } from '../ui/components';
 import { colors, spacing, typography } from '../ui/theme';
@@ -93,14 +94,18 @@ export function ShareScreen({
   shots,
   onBack,
   api,
+  inbox,
   sessionId,
   onServer,
   copyText,
   onBeforeCreate,
   onFlagPicks,
+  onShowInGrid,
+  onExport,
   footer,
 }: Common & {
   api: FeaturesApi;
+  inbox: ShareInbox;
   sessionId: string;
   /** Ảnh có file ở nơi máy chủ đọc được. Album không hiện được ảnh nào khác. */
   onServer: ReadonlySet<string>;
@@ -108,28 +113,20 @@ export function ShareScreen({
   onBeforeCreate: (opts: CreateShareOptions) => Promise<void>;
   copyText?: (text: string) => Promise<void>;
   onFlagPicks: (ids: string[]) => void;
+  onShowInGrid: (ids: string[], label: string) => void;
+  onExport?: (ids: string[]) => void;
   footer?: ReactNode;
 }) {
-  const [shares, setShares] = useState<ShareSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { shares, error, arrived } = useObservable(inbox, inbox.getSnapshot());
   const [logo, setLogo] = useState<WatermarkLogoInfo | null>(null);
   const [logoLoaded, setLogoLoaded] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
 
-  // Lỗi tải lại KHÔNG được ném ra khỏi đây: link đã tạo xong rồi, báo "tạo link
-  // hỏng" sẽ khiến người dùng tạo thêm một link nữa.
-  const reload = async () => {
-    try {
-      setShares(await api.listShares(sessionId));
-      setError(null);
-    } catch (e) {
-      setError(errorText(e));
-    }
-  };
+  useEffect(() => void inbox.reload(), [inbox]);
+  // Bản chốt tới lúc bảng này đang mở thì thẻ của link đã hiện nó rồi.
   useEffect(() => {
-    void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, sessionId]);
+    if (arrived) inbox.dismiss();
+  }, [inbox, arrived]);
 
   // Lỗi tải logo không chặn việc tạo link không logo; chỉ ẩn phần logo và nói lý do.
   useEffect(() => {
@@ -156,28 +153,37 @@ export function ShareScreen({
   return (
     <Frame title={title} onBack={onBack} footer={footer}>
       <SharePanel
-        shares={shares ?? []}
+        shares={[...(shares ?? [])]}
         visibleFor={f => {
           const matching = shots.filter(x => matchesExport(x, f));
           return { matching: matching.length, visible: matching.filter(x => onServer.has(x.id)).length };
         }}
-        loading={shares === null}
+        loading={shares === null && error === null}
         error={error}
         defaultTitle={title}
         onCreate={async opts => {
           await onBeforeCreate(opts);
           const made = await api.createShare(sessionId, opts);
-          await reload();
+          await inbox.reload();
           return made;
         }}
         onCopy={copyText}
         onRevoke={async id => {
           await api.revokeShare(id);
-          await reload();
+          await inbox.reload();
         }}
         onLoadFeedback={api.getFeedback}
         shotOf={id => byId.get(id)}
         onFlagPicks={onFlagPicks}
+        submissions={{
+          load: api.listSubmissions,
+          reopen: async (shareId, submissionId) => {
+            await api.reopenSubmission(shareId, submissionId);
+            await inbox.reload();
+          },
+          onShowInGrid,
+          onExport,
+        }}
         logo={logo}
         logoLoading={!logoLoaded}
         logoError={logoError}

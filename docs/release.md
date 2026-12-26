@@ -75,7 +75,7 @@ cần địa chỉ công khai của trang quyền riêng tư và trang hỗ tr�
 Chính sách phải khớp code. `TestPrivacyCoversEveryTable` hỏng khi có migration tạo bảng mà
 trang quyền riêng tư chưa nói tới: thêm câu vào `web/privacy.html`, khai trong `disclosed`,
 rồi xem lại bảng dưới đây. Test chỉ bắt được **bảng** mới; thêm cột, thêm dịch vụ bên ngoài
-(gửi email, đo lỗi) hay đổi thời hạn giữ thì phải tự nhớ sửa.
+(gửi email, đo lỗi) hay đổi thời hạn giữ (kể cả `BACKUP_KEEP_*`, trang đang ghi tối đa khoảng 6 tháng) thì phải tự nhớ sửa.
 
 ## Nhãn quyền riêng tư
 
@@ -108,5 +108,5 @@ Google không nhận scheme tự đặt cho loại client có secret, nên đư�
 
 Cần làm một lần: đặt `GOOGLE_DRIVE_REDIRECT_URI=https://<tên miền API>/v1/storage/drive/callback`
 và thêm đúng địa chỉ đó vào Authorized redirect URIs của client trong Google Cloud Console.
-Mã uỷ quyền nằm trong địa chỉ trang này, nên reverse proxy không nên ghi query string của nó
-vào nhật ký. Mã chỉ dùng một lần và cần client secret mới đổi được.
+Mã uỷ quyền nằm trong địa chỉ trang này, nên reverse proxy không được ghi địa chỉ vào nhật ký
+(`deploy/Caddyfile` đã bỏ trường đó). Mã chỉ dùng một lần và cần client secret mới đổi được.

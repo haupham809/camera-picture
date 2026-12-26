@@ -52,6 +52,10 @@ type UsageRepo interface {
 
 type Store struct {
 	client *minio.Client
+	// signer chỉ ký URL cho client, không bao giờ gọi mạng. Host nằm trong chữ ký, nên
+	// phải ký đúng địa chỉ mà điện thoại và trình duyệt của khách sẽ mở.
+	signer *minio.Client
+	origin string
 	bucket string
 	quota  QuotaFunc
 	usage  UsageRepo
@@ -63,6 +67,12 @@ type Config struct {
 	SecretKey string
 	Bucket    string
 	UseSSL    bool
+
+	// PublicURL là gốc mà client mở được, ví dụ "https://files.example.com". Để trống thì
+	// client dùng chung Endpoint với server.
+	PublicURL string
+	// Region chỉ dùng khi có PublicURL. Mặc định us-east-1, cũng là mặc định của MinIO.
+	Region string
 }
 
 func New(cfg Config, quota QuotaFunc, usage UsageRepo) (*Store, error) {
@@ -73,7 +83,49 @@ func New(cfg Config, quota QuotaFunc, usage UsageRepo) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("kết nối MinIO: %w", err)
 	}
-	return &Store{client: c, bucket: cfg.Bucket, quota: quota, usage: usage}, nil
+	s := &Store{client: c, signer: c, origin: c.EndpointURL().String(), bucket: cfg.Bucket, quota: quota, usage: usage}
+	if cfg.PublicURL != "" {
+		if s.signer, err = newSigner(cfg); err != nil {
+			return nil, err
+		}
+		s.origin = s.signer.EndpointURL().String()
+	}
+	return s, nil
+}
+
+func newSigner(cfg Config) (*minio.Client, error) {
+	u, err := url.Parse(strings.TrimRight(cfg.PublicURL, "/"))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("MINIO_PUBLIC_URL phải có dạng https://ten-mien[:cổng], không kèm đường dẫn")
+	}
+	region := cfg.Region
+	if region == "" {
+		// Phải có sẵn vùng: thiếu nó thư viện sẽ hỏi chính địa chỉ công khai, mà từ bên
+		// trong mạng server có khi không gọi vòng ra ngoài được.
+		region = "us-east-1"
+	}
+	c, err := minio.New(u.Host, &minio.Options{
+		Creds:  credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
+		Secure: u.Scheme == "https",
+		Region: region,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("địa chỉ công khai của kho file: %w", err)
+	}
+	return c, nil
+}
+
+// PublicOrigin là origin của mọi URL cấp cho client, dùng để mở CSP của trang album.
+func (s *Store) PublicOrigin() string { return s.origin }
+
+// Ping kiểm tra kho file còn trả lời và bucket còn đó.
+func (s *Store) Ping(ctx context.Context) error {
+	ok, err := s.client.BucketExists(ctx, s.bucket)
+	if err == nil && !ok {
+		err = fmt.Errorf("không thấy bucket %q", s.bucket)
+	}
+	return err
 }
 
 // EnsureBucket tạo bucket nếu chưa có. Gọi lúc khởi động.
@@ -153,7 +205,7 @@ func (s *Store) Upload(ctx context.Context, userID string, spec storage.UploadSp
 		return storage.Target{}, fmt.Errorf("kích thước upload phải dương, nhận %d", spec.Size)
 	}
 
-	u, err := s.client.PresignHeader(ctx, http.MethodPut, s.bucket, obj, uploadTTL, nil,
+	u, err := s.signer.PresignHeader(ctx, http.MethodPut, s.bucket, obj, uploadTTL, nil,
 		http.Header{"Content-Length": {strconv.FormatInt(spec.Size, 10)}})
 	if err != nil {
 		return storage.Target{}, fmt.Errorf("tạo URL upload: %w", err)
@@ -197,7 +249,7 @@ func (s *Store) Download(ctx context.Context, userID, key string) (storage.Targe
 	if err != nil {
 		return storage.Target{}, err
 	}
-	u, err := s.client.PresignedGetObject(ctx, s.bucket, obj, downloadTTL, url.Values{})
+	u, err := s.signer.PresignedGetObject(ctx, s.bucket, obj, downloadTTL, url.Values{})
 	if err != nil {
 		return storage.Target{}, fmt.Errorf("tạo URL tải về: %w", err)
 	}

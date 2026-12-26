@@ -52,6 +52,9 @@ type Server struct {
 	// legal là trang điều khoản và quyền riêng tư; nil thì không có route nào.
 	legal *legal.Handler
 
+	// ready trả lời /readyz; nil nghĩa là server không có phụ thuộc nào để chờ.
+	ready http.Handler
+
 	events       *events.Hub
 	eventTimings eventTimings
 }
@@ -75,6 +78,9 @@ func (s *Server) SetClientIP(f func(*http.Request) string) { s.clientIP = f }
 // SetLegal bật các trang /legal/*.
 func (s *Server) SetLegal(h *legal.Handler) { s.legal = h }
 
+// SetReady đặt nơi trả lời /readyz. Gọi trước Routes.
+func (s *Server) SetReady(h http.Handler) { s.ready = h }
+
 func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -86,10 +92,16 @@ func remoteIP(r *http.Request) string {
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+	alive := func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
-	})
+	}
+	mux.HandleFunc("GET /healthz", alive)
+	if s.ready != nil {
+		mux.Handle("GET /readyz", s.ready)
+	} else {
+		mux.HandleFunc("GET /readyz", alive)
+	}
 
 	// Đăng nhập/đăng ký: công khai theo bản chất.
 	mux.HandleFunc("POST /v1/auth/signup", s.signUp)
