@@ -107,6 +107,22 @@ func Draw(dst draw.Image, text string) error {
 	return nil
 }
 
+// NewFace dựng font.Face từ phông nhúng ở cỡ size pixel (DPI 72). Người gọi phải
+// Close. Để các chỗ vẽ chữ khác (bảng ghép ảnh) dùng chung một phông và một cách nạp
+// thay vì nhúng thêm một bản TTF nữa.
+func NewFace(size float64) (font.Face, error) { return newFace(size) }
+
+// HasGlyph báo phông nhúng có ký tự r không. Ký tự thiếu glyph sẽ thành ô vuông
+// trống, nên chỗ nào ghép chữ từ tên file do người dùng đặt cần lọc trước.
+func HasGlyph(r rune) bool {
+	if r == ' ' || r == '\t' {
+		return true
+	}
+	var buf sfnt.Buffer
+	i, err := face.GlyphIndex(&buf, r)
+	return err == nil && i != 0
+}
+
 func newFace(size float64) (font.Face, error) {
 	f, err := opentype.NewFace(face, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone})
 	if err != nil {

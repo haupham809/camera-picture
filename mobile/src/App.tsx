@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClient, memoryTokenStore, toApiError, type LookRecord, type TokenStore } from './api/client';
+import type { ContactSheetOptions } from './api/contactSheet';
 import { isMfaChallenge, type OidcAdapter, type PurchaseAdapter, type User } from './account/types';
 import { createCaptureSource, type CaptureSource } from './capture';
 import { PreviewUrlsContext } from './color/previewSource';
@@ -13,7 +14,7 @@ import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
 import { afterCull, nextId, position, previousId } from './features/cull/navigation';
 import { applyCull, planCull, toPatch, toRequest, type CullAction, type Selection } from './features/cull/selection';
 import { ImportScreen } from './screens/ImportScreen';
-import { ExportScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
+import { ExportScreen, RenameScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
 import { IDLE_BATCH } from './state/batchEditor';
 import { submissionHeadline } from './features/share/status';
 import { settleEdits } from './state/exportTracker';
@@ -40,6 +41,7 @@ import { backFrom, sessionIdOf, type Route } from './state/navigation';
 import { previewFiles } from './platform/previewFiles';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import {
+  useAuditLog,
   useAuthProviders,
   useDeliveryProfile,
   useEditHistory,
@@ -227,6 +229,7 @@ function Shell({
   );
   const sessions = useSessions(active, route.name === 'sessions');
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
+  const auditLog = useAuditLog(active, route.name === 'storage');
   const presets = usePresets(active);
   const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId);
@@ -471,6 +474,13 @@ function Shell({
     await deviceExporter.saveSidecars(sessionId, title, adjustments);
   };
 
+  const saveContactSheet = async (title: string, opts: ContactSheetOptions) => {
+    if (!deviceExporter || !sync.session || !sessionId) return;
+    const pending = await sync.session.flush();
+    if (pending) throw pending;
+    await deviceExporter.saveContactSheet(sessionId, title, opts);
+  };
+
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
   const renderOf = (x: ShotView): DeviceRender => {
     const { presetId, amount, crop, ...rest } = lookOf(x);
@@ -634,6 +644,7 @@ function Shell({
                 onSuggest: () => setRoute({ ...route, name: 'suggest' }),
                 onImport: () => setRoute({ ...route, name: 'import' }),
                 onShare: () => setRoute({ ...route, name: 'share' }),
+                onRename: () => setRoute({ ...route, name: 'rename' }),
                 submitted: inbox.shares?.filter(x => x.submission).length,
                 off: tools.off,
                 sidecars: !!deviceExporter,
@@ -689,6 +700,7 @@ function Shell({
             error={editError}
             onDismissError={dismissEditError}
             onCull={action => cullShot(shot.id, action)}
+            onTagsChange={tags => void sync.putEdit(shot.id, { tags })}
             position={position(order, shot.id)}
             onPrevious={goTo(previousId(order, shot.id))}
             onNext={goTo(nextId(order, shot.id))}
@@ -775,6 +787,19 @@ function Shell({
           />
         )}
 
+        {route.name === 'rename' && sync.session && (
+          <RenameScreen
+            title="Đổi tên hàng loạt"
+            sessionName={route.title}
+            shots={shots}
+            onBack={back}
+            onApply={async ({ pattern, start }) => {
+              const res = await sync.session!.renameImages({ pattern, start });
+              return { count: res.count };
+            }}
+          />
+        )}
+
         {route.name === 'export' && tools.exporter && (
           <ExportScreen
             title={route.title}
@@ -824,6 +849,9 @@ function Shell({
                   }
                 : undefined
             }
+            contactSheet={
+              deviceExporter ? { save: opts => saveContactSheet(route.title, opts) } : undefined
+            }
             openError={openError}
             onBack={() => {
               setOpenError(null);
@@ -866,6 +894,17 @@ function Shell({
               status: driveStatus,
             }}
             totp={totpActions}
+            audit={{
+              events: auditLog.events,
+              loading: auditLog.loading,
+              loadingMore: auditLog.loadingMore,
+              loaded: auditLog.loaded,
+              hasMore: auditLog.hasMore,
+              available: auditLog.available,
+              error: auditLog.error ? errorText(auditLog.error) : null,
+              onRetry: auditLog.reload,
+              onLoadMore: auditLog.loadMore,
+            }}
             copyText={copyText}
             account={{
               email: user?.email,

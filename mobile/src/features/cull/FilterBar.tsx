@@ -28,11 +28,14 @@ const SORT: readonly ChipOption<SortMode>[] = [
 export function FilterBar({
   filter,
   counts,
+  tags,
   onChange,
 }: {
   filter: CullFilter;
   /** Từ `countByShow`. */
   counts: Record<ShowMode, number>;
+  /** Các thẻ có trong buổi chụp (từ `tagCounts`). Rỗng hoặc vắng thì ẩn hàng lọc theo thẻ. */
+  tags?: readonly { tag: string; count: number }[];
   onChange: (f: CullFilter) => void;
 }) {
   const set = (patch: Partial<CullFilter>) => onChange(updateFilter(filter, patch));
@@ -49,6 +52,22 @@ export function FilterBar({
           a11y: `${o.label}, ${counts[o.value]} ảnh`,
         }))}
       />
+      {tags && tags.length > 0 ? (
+        <ChipGroup
+          label="Thẻ"
+          scroll
+          value={filter.tag ?? ''}
+          onChange={tag => set({ tag })}
+          options={[
+            { value: '', label: 'Mọi thẻ', a11y: 'Không lọc theo thẻ' },
+            ...tags.map(t => ({
+              value: t.tag,
+              label: `${t.tag} ${t.count}`,
+              a11y: `Thẻ ${t.tag}, ${t.count} ảnh`,
+            })),
+          ]}
+        />
+      ) : null}
       <ChipGroup
         label="Số sao tối thiểu"
         scroll

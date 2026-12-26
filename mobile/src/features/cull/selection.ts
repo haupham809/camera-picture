@@ -8,6 +8,7 @@
 
 import type { EditRecord, PutEditRequest } from '../../api/client';
 import type { EditPatch } from '../../state/sessionSync';
+import { sameTags } from '../../tags/normalize';
 
 // --- tập đang chọn ---
 
@@ -79,6 +80,7 @@ export function toRequest(edit: EditRecord | undefined): PutEditRequest {
     rating: edit?.rating ?? 0,
     flagged: edit?.flagged ?? false,
     rejected: edit?.rejected ?? false,
+    tags: edit?.tags ?? [],
   };
 }
 
@@ -149,6 +151,7 @@ export function toPatch(p: PlannedEdit): EditPatch {
   if (after.flagged !== before.flagged) patch.flagged = after.flagged;
   if (after.rejected !== before.rejected) patch.rejected = after.rejected;
   if (after.presetId !== before.presetId) patch.presetId = after.presetId;
+  if (!sameTags(before.tags, after.tags)) patch.tags = [...(after.tags ?? [])];
 
   const [a, b] = [after.overrides ?? {}, before.overrides ?? {}];
   const overrides: Record<string, unknown> = {};

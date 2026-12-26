@@ -7,6 +7,7 @@ import { useAction } from '../ui/useAction';
 import { parseDriveCallback } from '../state/driveLink';
 import { PlansSection, type PlanActions } from './PlansSection';
 import { DeliverySection, type DeliveryActions } from './DeliverySection';
+import { AuditSection, type AuditActions } from './AuditSection';
 import type {
   StorageCapability,
   StorageProvider,
@@ -80,6 +81,7 @@ export function StorageScreen({
   account,
   delivery,
   totp,
+  audit,
   copyText,
   onBack,
 }: {
@@ -101,6 +103,8 @@ export function StorageScreen({
   delivery?: DeliveryActions;
   /** null/thiếu khi máy chủ chưa bật TOTP — phần bảo mật không hiện. */
   totp?: TotpActions | null;
+  /** Nhật ký hoạt động tài khoản; vắng thì ẩn cả phần. */
+  audit?: AuditActions | null;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
   copyText?: (text: string) => Promise<void>;
   onBack: () => void;
@@ -225,6 +229,7 @@ export function StorageScreen({
 
         {delivery ? <DeliverySection delivery={delivery} /> : null}
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
+        {audit ? <AuditSection audit={audit} /> : null}
         {account ? <AccountSection account={account} /> : null}
       </ScrollView>
     </View>

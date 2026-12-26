@@ -10,6 +10,7 @@ import {
   countByShow,
   DEFAULT_FILTER,
   isFiltering,
+  tagCounts,
   type CullFilter,
 } from '../features/cull/filter';
 import {
@@ -54,6 +55,7 @@ export interface GridTools {
   onExport: (ids: string[] | null) => void;
   onSuggest: () => void;
   onShare: () => void;
+  onRename: () => void;
   /** Số link khách đã chốt, để thấy được cả khi bản chốt tới lúc app đang tắt. */
   submitted?: number;
   onImport: () => void;
@@ -213,6 +215,10 @@ export function TetherScreen({
             onPress={openMenuItem(tools.onShare)}
           />
           <MenuItem
+            label="Đổi tên hàng loạt"
+            onPress={openMenuItem(tools.onRename)}
+          />
+          <MenuItem
             label="Xuất ảnh của buổi chụp"
             off={tools.sidecars ? undefined : tools.off.export}
             onPress={openMenuItem(() => tools.onExport(null))}
@@ -222,7 +228,8 @@ export function TetherScreen({
       {tools && panel === 'filter' ? (
         <FilterBar
           filter={filter}
-          counts={countByShow(all, filter.minRating, filter.only)}
+          counts={countByShow(all, filter.minRating, filter)}
+          tags={tagCounts(all)}
           onChange={tools.onFilterChange}
         />
       ) : null}

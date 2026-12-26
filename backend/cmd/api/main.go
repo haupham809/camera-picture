@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hauph/camera/backend/internal/api"
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/auth/memrepo"
 	"github.com/hauph/camera/backend/internal/billing"
@@ -195,6 +196,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		storeRepo    *pg.StorageRepo
 		presetRepo   preset.Repo
 		deliveryRepo delivery.Repo
+		auditRepo    audit.Repo
 		hub          = events.NewHub()
 		workers      []func(context.Context)
 		checks       []observe.Check
@@ -241,6 +243,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		billRepo = pg.NewBillingRepo(pool, time.Now)
 		presetRepo = pg.NewPresetRepo(pool)
 		deliveryRepo = pg.NewDeliveryRepo(pool)
+		auditRepo = pg.NewAuditRepo(pool)
 		storeRepo = pg.NewStorageRepo(pool, cipher, time.Now)
 	} else {
 		// Cảnh báo phải rất rõ: chạy như thế này thì mọi dữ liệu mất khi tắt
@@ -255,6 +258,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		billRepo = billing.NewMemRepo()
 		presetRepo = preset.NewMemRepo()
 		deliveryRepo = delivery.NewMemRepo()
+		auditRepo = audit.NewMemRepo()
 	}
 
 	// --- xác thực ---
@@ -401,6 +405,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	srv := api.New(mainStore, authSvc, sd, log)
 	srv.SetPresets(presetRepo)
 	srv.SetDeliveryProfiles(deliveryRepo)
+	srv.SetAudit(audit.NewService(auditRepo, log))
 	srv.SetEvents(hub)
 	// ctx bị huỷ ngay trước srv.Shutdown, vốn đợi mọi kết nối đang mở tự kết thúc.
 	context.AfterFunc(ctx, hub.Close)
@@ -445,8 +450,9 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	// --- xuất ảnh ---
 	if managed != nil {
 		workers = append(workers, srv.SetExport(export.NewPGRepo(pool), managed).Run)
+		srv.SetContactSheet(managed)
 	} else {
-		log.Warn("không có lưu trữ do máy chủ quản lý — xuất ảnh, gợi ý chọn ảnh và album cho khách bị tắt")
+		log.Warn("không có lưu trữ do máy chủ quản lý — xuất ảnh, gợi ý chọn ảnh, album cho khách và bảng ghép ảnh bị tắt")
 	}
 
 	// --- album cho khách ---

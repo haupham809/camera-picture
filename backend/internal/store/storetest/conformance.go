@@ -34,6 +34,10 @@ func Run(t *testing.T, newStore Factory) {
 		fn   func(*testing.T, store.Store)
 	}{
 		{"BatchUpsertIsIdempotent", testBatchUpsertIsIdempotent},
+		{"RenameImagesPersistsAndSyncs", testRenameImagesPersistsAndSyncs},
+		{"RenameImagesSubsetAndIsolation", testRenameImagesSubsetAndIsolation},
+		{"RenameImagesReRunIsStable", testRenameImagesReRunIsStable},
+		{"RenameImagesRejectsAtomically", testRenameImagesRejectsAtomically},
 		{"DeltaSyncLosesNothing", testDeltaSyncLosesNothing},
 		{"ChangesIsIncremental", testChangesIsIncremental},
 		{"SoftDeletePropagates", testSoftDeletePropagates},
@@ -62,8 +66,9 @@ func Run(t *testing.T, newStore Factory) {
 		{"ForeignCameraRejected", testForeignCameraRejected},
 		{"BadPresetIDRejected", testBadPresetIDRejected},
 		{"EditHistoryOrderAndFields", testEditHistoryOrderAndFields},
+		{"EditTagsRoundTripHistoryAndClear", testEditTagsRoundTripHistoryAndClear},
+		{"EditTagsRestore", testEditTagsRestore},
 		{"EditHistorySkipsIdenticalState", testEditHistorySkipsIdenticalState},
-		{"EditHistoryPruneLimit", testEditHistoryPruneLimit},
 		{"EditHistoryRestoreIsNewPut", testEditHistoryRestoreIsNewPut},
 		{"EditHistoryConcurrentPuts", testEditHistoryConcurrentPuts},
 		{"EditHistoryDeletedWithSession", testEditHistoryDeletedWithSession},

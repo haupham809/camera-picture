@@ -6,6 +6,8 @@ export interface Cullable {
   rating: number;
   flagged: boolean;
   rejected: boolean;
+  /** Thẻ đã chuẩn hoá; vắng mặt là ảnh chưa có thẻ. */
+  tags?: readonly string[];
   /** ISO 8601. Vắng thì coi thứ tự truyền vào là mới nhất trước, như store trả về. */
   capturedAt?: string;
 }
@@ -18,6 +20,8 @@ export interface CullFilter {
   /** 0 là không lọc theo sao. */
   minRating: number;
   sort: SortMode;
+  /** Thẻ cần có; vắng hoặc rỗng là không lọc theo thẻ. */
+  tag?: string;
   /** Chỉ những ảnh này, ví dụ danh sách khách chốt. Dùng chung với `show` và `minRating`. */
   only?: { label: string; ids: ReadonlySet<string> };
 }
@@ -25,7 +29,7 @@ export interface CullFilter {
 export const DEFAULT_FILTER: CullFilter = { show: 'all', minRating: 0, sort: 'newest' };
 
 export function isFiltering(f: CullFilter): boolean {
-  return f.show !== 'all' || f.minRating > 0 || !!f.only;
+  return f.show !== 'all' || f.minRating > 0 || !!f.tag || !!f.only;
 }
 
 /**
@@ -44,6 +48,7 @@ export function updateFilter(f: CullFilter, patch: Partial<CullFilter>): CullFil
 }
 
 export function matches(item: Cullable, f: CullFilter): boolean {
+  if (f.tag && !(item.tags ?? []).includes(f.tag)) return false;
   if (item.rating < f.minRating || (f.only && !f.only.ids.has(item.id))) return false;
   switch (f.show) {
     case 'all':
@@ -88,20 +93,33 @@ interface Entry<T> {
   index: number;
 }
 
-/** Số ảnh của từng chế độ, đã tính cả mức sao đang chọn — để con số trên nút
+/** Số ảnh của từng chế độ, đã tính cả mức sao và thẻ đang chọn — để con số trên nút
  *  đúng bằng số ảnh sẽ hiện ra khi bấm. */
 export function countByShow(
   items: readonly Cullable[],
   minRating: number,
-  only?: CullFilter['only'],
+  { tag, only }: Pick<CullFilter, 'tag' | 'only'> = {},
 ): Record<ShowMode, number> {
   const out: Record<ShowMode, number> = { all: 0, kept: 0, flagged: 0, unrated: 0, rejected: 0 };
   for (const show of Object.keys(out) as ShowMode[]) {
     // Bấm "chưa chấm" sẽ gỡ mức sao, nên đếm cũng phải gỡ.
-    const f: CullFilter = { show, minRating: show === 'unrated' ? 0 : minRating, sort: 'newest', only };
+    const f: CullFilter = { show, minRating: show === 'unrated' ? 0 : minRating, sort: 'newest', tag, only };
     for (const item of items) if (matches(item, f)) out[show]++;
   }
   return out;
+}
+
+/** Các thẻ có trong buổi chụp, nhiều ảnh trước rồi theo tên — làm lựa chọn cho thanh lọc. */
+export function tagCounts(
+  items: readonly Pick<Cullable, 'tags'>[],
+): { tag: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    for (const tag of item.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
 }
 
 /** DSC_999 đứng trước DSC_1000. Tự viết vì tuỳ chọn `numeric` của localeCompare

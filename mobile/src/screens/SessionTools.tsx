@@ -1,19 +1,22 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
   CreateShareOptions, FeaturesApi, SessionExportOptions, WatermarkLogoInfo,
 } from '../features/api';
 import type { CullAction } from '../features/cull/selection';
 import { SuggestionPanel } from '../features/cull/SuggestionPanel';
-import { ExportPanel, type DeviceActions, type SidecarActions } from '../features/export/ExportPanel';
+import {
+  ExportPanel, type ContactSheetActions, type DeviceActions, type SidecarActions,
+} from '../features/export/ExportPanel';
 import type { TrackedJob } from '../features/export/jobs';
 import { SharePanel } from '../features/share/SharePanel';
 import type { CullingWatcher } from '../state/cullingReport';
 import { matchesExport, type ExportTracker } from '../state/exportTracker';
 import { errorText } from '../state/messages';
+import { evaluatePattern, PLACEHOLDER_HINTS } from '../state/renamePattern';
 import type { ShareInbox } from '../state/shareInbox';
 import { useObservable } from '../state/store';
-import { Notice } from '../ui/components';
+import { Button, Field, Input, Notice } from '../ui/components';
 import { colors, spacing, typography } from '../ui/theme';
 import type { ShotView } from './types';
 
@@ -213,6 +216,7 @@ export function ExportScreen({
   onSaveResult,
   device,
   sidecars,
+  contactSheet,
   serverOff,
   openError,
 }: Common & {
@@ -228,6 +232,8 @@ export function ExportScreen({
   /** Chỉ dùng khi `single`. */
   device?: DeviceActions;
   sidecars?: SidecarActions;
+  /** Tổng số ảnh của buổi chụp do màn hình này biết, để tính số trang bảng ghép. */
+  contactSheet?: Omit<ContactSheetActions, 'total'>;
   serverOff?: boolean;
   openError?: string | null;
 }) {
@@ -250,9 +256,145 @@ export function ExportScreen({
         onSaveResult={onSaveResult}
         device={single ? device : undefined}
         sidecars={sidecars}
+        contactSheet={contactSheet ? { ...contactSheet, total: shots.length } : undefined}
         serverOff={serverOff}
         nameOf={id => byId.get(id)?.filename}
       />
+    </Frame>
+  );
+}
+
+export function RenameScreen({
+  title,
+  sessionName,
+  shots,
+  onBack,
+  onApply,
+}: {
+  title: string;
+  /** Tên buổi chụp, dùng cho placeholder {ten}. */
+  sessionName: string;
+  shots: ShotView[];
+  onBack: () => void;
+  onApply: (req: { pattern: string; start: number }) => Promise<{ count: number }>;
+}) {
+  const [pattern, setPattern] = useState('{ten}-{so}');
+  const [startText, setStartText] = useState('1');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  const trimmedStart = startText.trim();
+  const start = /^\d+$/.test(trimmedStart) ? Number(trimmedStart) : NaN;
+  // Cùng quy tắc với server (state/renamePattern.ts), để người dùng thấy đúng
+  // tên sẽ nhận trước khi bấm áp dụng.
+  const preview = useMemo(
+    () =>
+      evaluatePattern(
+        pattern,
+        sessionName,
+        shots.map(shot => ({
+          id: shot.id,
+          filename: shot.filename,
+          capturedAt: shot.capturedAt ?? '',
+        })),
+        start,
+      ),
+    [pattern, sessionName, shots, start],
+  );
+  const shown = preview.ok ? preview.names.slice(0, 5) : [];
+  const total = preview.ok ? preview.names.length : 0;
+  const changed = preview.ok
+    ? preview.names.filter(x => x.oldFilename !== x.newFilename).length
+    : 0;
+
+  const apply = async () => {
+    if (busy || !preview.ok || changed === 0) return;
+    setBusy(true);
+    setResult(null);
+    try {
+      const res = await onApply({ pattern, start });
+      setResult({
+        tone: 'ok',
+        text: res.count > 0 ? `Đã đổi tên ${res.count} ảnh.` : 'Không có ảnh nào cần đổi tên.',
+      });
+    } catch (e) {
+      setResult({ tone: 'error', text: errorText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Frame title={title} onBack={onBack}>
+      <ScrollView contentContainerStyle={s.rsContent} keyboardShouldPersistTaps="handled">
+        <Text style={s.rsHeading}>Đổi tên hàng loạt</Text>
+        <Text style={s.rsSub}>
+          Đổi tên mọi ảnh chưa xoá của buổi chụp theo mẫu. Phần mở rộng gốc của mỗi file
+          luôn được giữ nguyên.
+        </Text>
+
+        <Field label="Mẫu tên file" hint={PLACEHOLDER_HINTS.map(x => `${x.token} ${x.label}`).join(' · ')}>
+          <Input
+            value={pattern}
+            onChangeText={setPattern}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="{ten}-{so}"
+            accessibilityLabel="Mẫu tên file"
+          />
+        </Field>
+
+        <Field label="Số thứ tự bắt đầu" hint="Ít nhất 4 chữ số, tự nới rộng khi cần.">
+          <Input
+            value={startText}
+            onChangeText={setStartText}
+            keyboardType="number-pad"
+            accessibilityLabel="Số thứ tự bắt đầu"
+          />
+        </Field>
+
+        <View style={s.rsPreview}>
+          <Text style={s.rsPreviewTitle}>Xem trước</Text>
+          {!preview.ok ? (
+            <Notice tone="danger">{preview.error}</Notice>
+          ) : total === 0 ? (
+            <Text style={s.rsMuted}>Buổi chụp chưa có ảnh nào để đổi tên.</Text>
+          ) : (
+            <>
+              {shown.map(x => (
+                <View key={x.id} style={s.rsRow}>
+                  <Text style={s.rsOld} numberOfLines={1}>
+                    {x.oldFilename}
+                  </Text>
+                  <Text style={s.rsArrow}>→</Text>
+                  <Text style={s.rsNew} numberOfLines={1}>
+                    {x.newFilename}
+                  </Text>
+                </View>
+              ))}
+              {total > shown.length ? (
+                <Text style={s.rsMuted}>{`… và ${total - shown.length} ảnh nữa`}</Text>
+              ) : null}
+              {changed === 0 ? (
+                <Text style={s.rsMuted}>Mẫu cho ra đúng tên hiện tại — không có gì để đổi.</Text>
+              ) : (
+                <Text style={s.rsMuted}>{`${changed}/${total} ảnh sẽ đổi tên.`}</Text>
+              )}
+            </>
+          )}
+        </View>
+
+        {result ? (
+          <Notice tone={result.tone === 'ok' ? 'info' : 'danger'}>{result.text}</Notice>
+        ) : null}
+
+        <Button
+          label={busy ? 'Đang đổi tên…' : 'Áp dụng cho cả buổi chụp'}
+          onPress={() => void apply()}
+          disabled={busy || !preview.ok || changed === 0}
+          loading={busy}
+        />
+      </ScrollView>
     </Frame>
   );
 }
@@ -264,4 +406,22 @@ const s = StyleSheet.create({
   back: { fontSize: 30, color: colors.textMuted, lineHeight: 32 },
   title: { ...typography.label, flex: 1 },
   body: { flex: 1 },
+
+  rsContent: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
+  rsHeading: { ...typography.heading },
+  rsSub: { ...typography.caption, lineHeight: 18 },
+  rsPreview: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    padding: spacing.md,
+    gap: spacing.xs,
+  },
+  rsPreviewTitle: { ...typography.label, textTransform: 'uppercase', letterSpacing: 0.6 },
+  rsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  rsOld: { ...typography.mono, flex: 1 },
+  rsArrow: { color: colors.textMuted, fontSize: 12 },
+  rsNew: { ...typography.mono, color: colors.text, flex: 1 },
+  rsMuted: { ...typography.caption },
 });

@@ -32,6 +32,7 @@ export function demoShots(count = 12): ShotView[] {
       rating: i === 0 ? 5 : i === 3 ? 4 : 0,
       flagged: i === 0 || i === 3,
       rejected: i === 7,
+      tags: i % 4 === 0 ? ['chọn', 'cưới'] : i % 4 === 1 ? ['cưới'] : i % 4 === 2 ? ['gia đình'] : [],
       originalUploaded: i < 2,
     };
   });

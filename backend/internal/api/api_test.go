@@ -333,9 +333,11 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 	}{
 		{"POST", "/v1/sessions", map[string]any{"name": "x"}},
 		{"POST", "/v1/sessions/bat-ky/images/batch", protocol.BatchImagesRequest{}},
+		{"POST", "/v1/sessions/bat-ky/rename-images", map[string]any{"pattern": "{so}"}},
 		{"GET", "/v1/sessions/bat-ky/changes?since=0", nil},
 		{"GET", "/v1/sessions/bat-ky/events", nil},
 		{"GET", "/v1/sessions/bat-ky/xmp", nil},
+		{"GET", "/v1/sessions/bat-ky/contact-sheet", nil},
 		{"PUT", "/v1/images/bat-ky/edit", protocol.PutEditRequest{}},
 		{"GET", "/v1/images/bat-ky/edits", nil},
 		{"POST", "/v1/images/bat-ky/edits/bat-ky/restore", nil},
@@ -350,6 +352,7 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"PUT", "/v1/sessions/bat-ky/look", map[string]any{"presetId": "x"}},
 		{"DELETE", "/v1/sessions/bat-ky/look", nil},
 		{"GET", "/v1/me", nil},
+		{"GET", "/v1/audit", nil},
 		{"GET", "/v1/me/delivery-profile", nil},
 		{"PUT", "/v1/me/delivery-profile", map[string]any{"creator": "x"}},
 		{"GET", "/v1/me/watermark-logo", nil},
@@ -422,6 +425,7 @@ func TestCannotAccessOtherUsersData(t *testing.T) {
 		{"xoá ảnh người khác", "DELETE", "/v1/images/" + imgID, nil},
 		{"đổi tên buổi chụp người khác", "PATCH", "/v1/sessions/" + sid, map[string]any{"name": "x"}},
 		{"xoá buổi chụp người khác", "DELETE", "/v1/sessions/" + sid, nil},
+		{"tải bảng ghép ảnh người khác", "GET", "/v1/sessions/" + sid + "/contact-sheet", nil},
 	}
 
 	for _, a := range attempts {

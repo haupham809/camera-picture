@@ -1,5 +1,11 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  CONTACT_SHEET,
+  contactSheetPageCount,
+  contactSheetParams,
+  type ContactSheetOptions,
+} from '../../api/contactSheet';
 import { Button, Card, Field, Notice, Pill } from '../../ui/components';
 import { colors, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
@@ -27,6 +33,13 @@ const RATINGS = [
   { value: 5, label: '5★', a11y: '5 sao' },
 ] as const;
 
+const COLUMNS = [
+  { value: 2, label: '2 cột' },
+  { value: 4, label: '4 cột' },
+  { value: 6, label: '6 cột' },
+  { value: 8, label: '8 cột' },
+] as const;
+
 const STATUS: Record<TrackedJob['status'], { label: string; tone: 'neutral' | 'accent' | 'success' | 'danger' | 'warning' }> = {
   queued: { label: 'Đang chờ', tone: 'neutral' },
   running: { label: 'Đang xuất', tone: 'accent' },
@@ -48,6 +61,14 @@ export interface SidecarActions {
   save: (adjustments: boolean) => Promise<void>;
 }
 
+/** Tải bảng ghép ảnh do máy chủ dựng (JPEG, phía native tải thành file). */
+export interface ContactSheetActions {
+  /** Ném lỗi khi hỏng. */
+  save: (opts: ContactSheetOptions) => Promise<void>;
+  /** Tổng số ảnh trong buổi chụp, để tính số trang; bỏ trống thì luôn dùng trang 1. */
+  total?: number;
+}
+
 export function ExportPanel({
   scope,
   selected,
@@ -62,6 +83,7 @@ export function ExportPanel({
   onSaveResult,
   device,
   sidecars,
+  contactSheet,
   serverOff,
   nameOf,
 }: {
@@ -88,6 +110,8 @@ export function ExportPanel({
   device?: DeviceActions;
   /** Bỏ trống khi máy không ghi được file. Chỉ hiện khi `scope` là `session`. */
   sidecars?: SidecarActions;
+  /** Bảng ghép ảnh của cả buổi chụp. Chỉ hiện khi `scope` là `session`. */
+  contactSheet?: ContactSheetActions;
   /** Máy chủ chưa bật xuất ảnh: chỉ còn phần xuất ngay trên máy. */
   serverOff?: boolean;
   nameOf: (imageId: string) => string | undefined;
@@ -153,6 +177,7 @@ export function ExportPanel({
       )}
 
       {device ? <DeviceCard {...device} /> : null}
+      {scope === 'session' && contactSheet && !serverOff ? <ContactSheetCard {...contactSheet} /> : null}
       {scope === 'session' && sidecars ? <SidecarCard {...sidecars} /> : null}
 
       {skipped > 0 ? (
@@ -211,6 +236,67 @@ function DeviceCard({ save, upload }: DeviceActions) {
       </View>
       {action.error ? <ErrorText>{action.error}</ErrorText> : null}
       {uploaded ? <Notice tone="info">Đã tải ảnh lên nơi lưu trữ của bạn.</Notice> : null}
+    </Card>
+  );
+}
+
+function ContactSheetCard({ save, total }: ContactSheetActions) {
+  const action = useAction();
+  const [cols, setCols] = useState<number>(CONTACT_SHEET.defaultCols);
+  const [page, setPage] = useState(1);
+  const shownCols = contactSheetParams({ cols }).cols;
+  const pages = total === undefined ? 0 : Math.max(1, contactSheetPageCount(total, cols));
+  const safePage = pages > 0 ? Math.min(page, pages) : page;
+  const hasImages = total === undefined || total > 0;
+
+  return (
+    <Card style={s.card}>
+      <Text style={s.headline}>Bảng ghép ảnh</Text>
+      <Text style={s.more}>
+        Máy chủ ghép ảnh xem trước thành lưới kèm tên file, số sao, cờ và dấu loại, rồi tải về để lưu hoặc gửi khách.
+        Ảnh chưa có bản xem trước trên máy chủ sẽ hiện ô giữ chỗ.
+      </Text>
+      <Field label="Số cột">
+        <ChipGroup
+          label="Số cột"
+          options={COLUMNS}
+          value={shownCols}
+          onChange={v => {
+            setCols(v);
+            setPage(1);
+          }}
+        />
+      </Field>
+      {pages > 1 ? (
+        <Field label="Trang" hint={`Mỗi trang tối đa ${shownCols * CONTACT_SHEET.rowsPerPage} ảnh`}>
+          <View style={s.job}>
+            <Button
+              label="Trang trước"
+              variant="secondary"
+              disabled={safePage <= 1 || action.busy}
+              onPress={() => setPage(Math.max(1, safePage - 1))}
+              style={s.grow}
+            />
+            <Text style={s.pageText}>{`Trang ${safePage}/${pages}`}</Text>
+            <Button
+              label="Trang sau"
+              variant="secondary"
+              disabled={safePage >= pages || action.busy}
+              onPress={() => setPage(Math.min(pages, safePage + 1))}
+              style={s.grow}
+            />
+          </View>
+        </Field>
+      ) : null}
+      {total === 0 ? <Notice>Buổi chụp chưa có ảnh nào để ghép.</Notice> : null}
+      {action.error ? <ErrorText>{action.error}</ErrorText> : null}
+      <Button
+        label={pages > 1 ? `Tải bảng ghép ảnh (trang ${safePage})` : 'Tải bảng ghép ảnh'}
+        variant="secondary"
+        loading={action.busy}
+        disabled={!hasImages}
+        onPress={() => void action.run(() => save({ cols: shownCols, page: safePage }))}
+      />
     </Card>
   );
 }
@@ -351,4 +437,5 @@ const s = StyleSheet.create({
   jobName: { ...typography.body, fontSize: 14 },
   jobError: { ...typography.caption, color: colors.danger, lineHeight: 17 },
   more: { ...typography.caption },
+  pageText: { ...typography.body, fontSize: 14, minWidth: 88, textAlign: 'center' },
 });
