@@ -9,6 +9,8 @@ Cầu nối giữa React Native và SDK máy ảnh.
 | `CaptureSourceModule.swift` | ✅ Hoàn chỉnh — bridging, sự kiện, promise, tuần tự hoá luồng |
 | `CaptureSourceModule.m` | ✅ Hoàn chỉnh — khai báo cầu nối cho Swift |
 | `CameraBackend.swift` | ✅ Hoàn chỉnh — giao thức và kiểu dữ liệu |
+| `CaptureBackendFactory.swift` | ✅ Chỗ duy nhất chọn backend, và công tắc Chế độ dùng thử |
+| `UnavailableBackend.swift` | ✅ Báo rõ "chưa kết nối được máy ảnh thật" cho tới khi có đường thật |
 | `MockBackend.swift` | ✅ **Chạy được thật** — máy ảnh giả, dùng ngay được |
 | `CascableBackend.swift` | ⚠️ Khung sườn — các chỗ gọi SDK đánh dấu `NEEDS SDK` |
 | `CaptureSource.podspec` | ✅ Nối module vào dự án Xcode bằng `pod install` |
@@ -17,7 +19,7 @@ Mọi thứ trừ `CascableBackend` đều chạy được ngay và không phụ
 
 Phía JavaScript đã nối xong: `mobile/src/capture/createNativeCaptureSource.ts` giải mã dữ
 liệu từ module này, `mobile/src/state/tetherController.ts` đưa ảnh lên lưới và đẩy metadata lên
-máy chủ. Nghĩa là đổi `MockBackend` sang `CascableBackend` là đủ để có tether
+máy chủ. Nghĩa là trả `CascableBackend` từ `CaptureBackendFactory` là đủ để có tether
 thật — không còn phần nào của luồng chờ được viết.
 
 ## Vì sao có `MockBackend`
@@ -83,8 +85,8 @@ Không cần bridging header: `CaptureSourceModule.m` chỉ dùng macro
    `https://github.com/Cascable/cascablecore-distribution`
 2. Bỏ chú thích hai dòng `import` đầu `CascableBackend.swift`
 3. Điền các chỗ `NEEDS SDK`
-4. Đổi backend trong `CaptureSourceModule.init()`:
-   `backend = CascableBackend()` thay cho `MockBackend()`
+4. Trong `CaptureBackendFactory.make`, trả `CascableBackend()` thay cho
+   `UnavailableBackend()`
 
 **Không commit binary hoặc file license của CascableCore.** `.gitignore` đã chặn —
 đó là SDK thương mại.
@@ -92,13 +94,14 @@ Không cần bridging header: `CaptureSourceModule.m` chỉ dùng macro
 ## Quyền cần khai trong `Info.plist`
 
 ```xml
-<key>NSCameraUsageDescription</key>
-<string>Kết nối với máy ảnh của bạn để nhận ảnh trong lúc chụp.</string>
 <key>NSLocalNetworkUsageDescription</key>
 <string>Kết nối Wi-Fi trực tiếp tới máy ảnh của bạn.</string>
 <key>NSBonjourServices</key>
 <array><string>_ptp._tcp</string></array>
 ```
+
+App không dùng camera của điện thoại nên không khai `NSCameraUsageDescription`; đường USB
+qua ImageCaptureCore có thể cần khoá đó, thêm lại khi làm tới.
 
 `NSLocalNetworkUsageDescription` và `NSBonjourServices` là **bắt buộc** cho tether
 qua Wi-Fi từ iOS 14. Thiếu chúng, việc tìm máy ảnh im lặng không trả kết quả nào —

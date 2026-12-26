@@ -75,6 +75,7 @@ export function TetherScreen({
   title,
   shots,
   camera,
+  demo = false,
   presets,
   newShotsLook = null,
   newShotsPresetMissing = false,
@@ -89,6 +90,8 @@ export function TetherScreen({
   shots: ShotView[];
   /** null khi chưa kết nối máy ảnh nào. */
   camera: CameraView | null;
+  /** Đang dùng máy ảnh giả. */
+  demo?: boolean;
   presets: PresetView[];
   /** Màu máy chủ sẽ gắn cho ảnh chụp tiếp; null là không đặt. */
   newShotsLook?: PhotoLook | null;
@@ -257,6 +260,15 @@ export function TetherScreen({
         {tether ? <SyncPills tether={tether} /> : null}
         {updates ? <UpdatesPill status={updates} /> : null}
       </View>
+
+      {demo ? (
+        <View style={s.panel}>
+          <Notice>
+            Chế độ dùng thử: máy ảnh và ảnh "DÙNG THỬ" là mô phỏng, không phải máy ảnh của bạn. Tắt
+            trong Cài đặt.
+          </Notice>
+        </View>
+      ) : null}
 
       {newShotsLook && !selecting ? (
         <NewShotsBar

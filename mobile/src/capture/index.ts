@@ -4,6 +4,7 @@ import { createNativeCaptureSource } from './createNativeCaptureSource';
 import type { CaptureSource } from './types';
 
 export * from './types';
+export { demoMode, type DemoMode } from './demoMode';
 export { CAPTURE_EVENT_NAME, createNativeCaptureSource } from './createNativeCaptureSource';
 
 /**

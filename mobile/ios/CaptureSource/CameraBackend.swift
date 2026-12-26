@@ -101,6 +101,8 @@ enum CameraCapability: String {
 
 enum CaptureErrorCode: String {
     case permissionDenied
+    /// Bản build này không có đường nào tới máy ảnh thật.
+    case cameraUnavailable
     case cameraBusy
     case connectionLost
     case unsupportedOperation

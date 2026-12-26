@@ -116,6 +116,8 @@ export type CaptureEvent =
  */
 export type CaptureErrorCode =
   | 'permissionDenied'
+  /** Bản build này không có đường nào tới máy ảnh thật. */
+  | 'cameraUnavailable'
   | 'cameraBusy'
   | 'connectionLost'
   | 'unsupportedOperation'

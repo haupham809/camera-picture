@@ -105,6 +105,8 @@ const owners = new WeakMap<CaptureSource, TetherController>();
 
 const ERROR_TEXT: Record<CaptureErrorCode, string> = {
   permissionDenied: 'Chưa được cấp quyền truy cập máy ảnh. Mở Cài đặt để cho phép.',
+  cameraUnavailable:
+    'Bản ứng dụng này chưa kết nối được máy ảnh thật. Muốn xem thử, bật "Chế độ dùng thử" trong Cài đặt.',
   cameraBusy: 'Máy ảnh đang bận. Đóng menu trên thân máy rồi thử lại.',
   connectionLost: 'Mất kết nối với máy ảnh.',
   unsupportedOperation: 'Máy ảnh không hỗ trợ thao tác này.',
@@ -540,6 +542,8 @@ export class TetherController {
           return;
         }
         this.captureError = describe(e.code, e.message);
+        // Không có gì để tìm: hiện "Đang tìm máy ảnh…" cạnh lỗi này là nói hai điều ngược nhau.
+        if (e.code === 'cameraUnavailable') this.endDiscovery();
         break;
       default:
         return;

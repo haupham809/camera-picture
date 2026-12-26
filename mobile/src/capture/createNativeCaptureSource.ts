@@ -84,6 +84,7 @@ const FORMATS: ReadonlySet<string> = new Set<ImageFormat>([
 
 const ERROR_CODES: ReadonlySet<string> = new Set<CaptureErrorCode>([
   'permissionDenied',
+  'cameraUnavailable',
   'cameraBusy',
   'connectionLost',
   'unsupportedOperation',
