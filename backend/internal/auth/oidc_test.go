@@ -83,7 +83,7 @@ func claimSet() jwt.MapClaims {
 		"sub":            testSub,
 		"exp":            now.Add(time.Hour).Unix(),
 		"iat":            now.Unix(),
-		"nonce":          testNonce,
+		"nonce":          HashNonce(testNonce),
 		"email":          "Nguoi.Dung@Example.com",
 		"email_verified": true,
 		"name":           "Người Dùng",
@@ -254,6 +254,31 @@ func TestRejectNonceMismatch(t *testing.T) {
 	_, err := e.verifier.Verify(context.Background(), e.mint(t, claimSet()), "nonce-cua-phien-khac")
 	if !errors.Is(err, ErrNonceMismatch) {
 		t.Errorf("lỗi = %v, muốn ErrNonceMismatch", err)
+	}
+}
+
+// TestRejectNonceReadFromToken: claim nonce đọc được từ chính token. Nếu nộp lại nó mà
+// qua được thì nonce không chứng minh được gì.
+func TestRejectNonceReadFromToken(t *testing.T) {
+	e := newTestEnv(t)
+
+	if _, err := e.verifier.Verify(context.Background(), e.mint(t, claimSet()), HashNonce(testNonce)); !errors.Is(err, ErrNonceMismatch) {
+		t.Errorf("nộp lại nonce trong token: lỗi = %v, muốn ErrNonceMismatch", err)
+	}
+
+	c := claimSet()
+	c["nonce"] = testNonce
+	if _, err := e.verifier.Verify(context.Background(), e.mint(t, c), testNonce); !errors.Is(err, ErrNonceMismatch) {
+		t.Errorf("token chứa nonce chưa băm: lỗi = %v, muốn ErrNonceMismatch", err)
+	}
+}
+
+// TestHashNonceVector ghim đúng dạng mà app iOS gửi cho Apple và Google. Giá trị này
+// cũng nằm trong mobile/ios/SignIn/Tests/main.swift: đổi một bên là đăng nhập hỏng.
+func TestHashNonceVector(t *testing.T) {
+	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	if got := HashNonce("abc"); got != want {
+		t.Errorf("HashNonce = %q, muốn %q", got, want)
 	}
 }
 
