@@ -7,7 +7,7 @@
 | Đợt | 1 |
 | Migration được cấp | — |
 | Vùng file chính | deploy/ (mới), backend/Dockerfile (mới), cmd/api/main.go, .github/workflows, docs |
-| Pull request | — |
+| Pull request | #21 |
 
 ## Vì sao
 
