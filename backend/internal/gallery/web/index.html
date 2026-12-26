@@ -43,13 +43,14 @@
 <header>
 <h1 id="title" tabindex="-1">Album ảnh</h1>
 <p id="summary"></p>
+<p id="picked" class="picked" tabindex="-1" hidden></p>
 <div class="filters" role="group" aria-label="Lọc ảnh">
 <button id="filter-all" class="btn" type="button" aria-pressed="true">Tất cả</button>
-<button id="filter-fav" class="btn" type="button" aria-pressed="false">Yêu thích <span id="fav-count">0</span></button>
+<button id="filter-fav" class="btn" type="button" aria-pressed="false"><span id="fav-label">Yêu thích</span> <span id="fav-count">0</span></button>
 </div>
 <div id="downloads" class="downloads" role="group" aria-label="Tải ảnh về máy" hidden>
 <button id="download-all" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>Tải tất cả</button>
-<button id="download-fav" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>Tải ảnh yêu thích</button>
+<button id="download-fav" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg><span id="download-fav-label">Tải ảnh yêu thích</span></button>
 </div>
 </header>
 <main>
@@ -57,11 +58,16 @@
 <p id="empty" class="empty" hidden></p>
 <div id="more-wrap"><button id="more" class="btn" type="button" hidden>Xem thêm ảnh</button></div>
 </main>
+<section id="pick-bar" aria-label="Chốt danh sách ảnh" hidden>
+<p id="pick-count" role="status"></p>
+<button id="pick-open" class="btn primary" type="button">Chốt ảnh</button>
+</section>
 </div>
 
 <dialog id="viewer" aria-labelledby="viewer-title">
 <div class="viewer-bar">
 <h2 id="viewer-title"></h2>
+<p id="viewer-picks" class="viewer-picks" hidden></p>
 <button id="download-one" class="icon" type="button" aria-label="Tải ảnh này" hidden><svg aria-hidden="true"><use href="#i-down"/></svg></button>
 <button id="close" class="icon" type="button" aria-label="Đóng ảnh"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
 </div>
@@ -92,6 +98,23 @@
 </section>
 </div>
 <p id="toast-dialog" class="toast" role="status"></p>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-title">
+<form id="confirm-form">
+<h2 id="confirm-title" tabindex="-1"></h2>
+<p id="confirm-text"></p>
+<ul id="confirm-photos" aria-label="Ảnh sẽ chốt"></ul>
+<label for="confirm-name">Tên của bạn</label>
+<input id="confirm-name" type="text" maxlength="60" autocomplete="name" placeholder="Khách">
+<label for="confirm-note">Lời nhắn cho nhiếp ảnh gia (không bắt buộc)</label>
+<textarea id="confirm-note" rows="3" maxlength="1000" aria-describedby="confirm-hint confirm-error"></textarea>
+<p id="confirm-hint" class="hint">Chỉ nhiếp ảnh gia đọc được lời nhắn. Ai có link album cũng thấy tên bạn.</p>
+<p id="confirm-error" class="error" role="alert"></p>
+<div class="confirm-actions">
+<button id="confirm-cancel" class="btn" type="button">Xem lại</button>
+<button id="confirm-submit" class="btn primary" type="submit"></button>
+</div>
+</form>
 </dialog>
 <p id="toast" class="toast" role="status"></p>
 <script>/*APP_JS*/</script>

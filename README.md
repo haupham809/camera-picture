@@ -84,6 +84,8 @@ backend/
   internal/store/storetest/  Bộ test tuân thủ dùng chung
   migrations/           Lược đồ Postgres (nhúng vào binary)
 docs/adr/               Architecture decision records
+deploy/                 Production trên một máy chủ: compose, Caddy, sao lưu, khôi phục
+docs/van-hanh.md        Sổ tay triển khai và xử lý sự cố
 docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration nào
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
@@ -246,9 +248,11 @@ GET|PUT /v1/me/delivery-profile             hồ sơ giao ảnh nhúng vào bả
 POST /v1/images/{id}/export   POST /v1/sessions/{id}/export   GET /v1/jobs/{id}
 POST /v1/sessions/{id}/culling/analyze   GET /v1/sessions/{id}/culling
 POST|GET /v1/sessions/{id}/shares   DELETE /v1/shares/{id}   GET /v1/shares/{id}/feedback
+GET  /v1/shares/{id}/submissions   POST /v1/shares/{id}/submissions/{sid}/reopen
 GET|PUT|DELETE /v1/me/watermark-logo       logo studio của tài khoản
 GET  /g/{token}                            trang khách xem, không cần tài khoản
-GET  /g/{token}/download[?favourites=1]    ZIP cả album hoặc ảnh khách đã thích
+GET  /g/{token}/download[?favourites=1|submitted=1]   ZIP cả album, ảnh khách đã thích hoặc đã chốt
+POST /g/{token}/submission                 khách chốt danh sách ảnh
 GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
@@ -273,6 +277,11 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 - **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
   ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
   ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.
+- **Khách chốt ảnh** chỉ khi link tạo với `selection` (`{"limit": 30}`, bỏ `limit` là không
+  giới hạn). Mỗi link một bản chốt: chụp lại ảnh yêu thích của ĐÚNG người bấm (theo máy, hai
+  điện thoại là hai người), chốt cùng lúc thì một người được. `limit` là tối đa, không phải
+  đúng bằng. Chốt xong lượt yêu thích của cả link bị khoá tới khi chủ album mở lại; bản cũ
+  được giữ làm lịch sử, và không đổi khi ảnh bị loại hay xoá sau đó.
 
 Cả ba cần MinIO; thiếu thì trả 501.
 
@@ -364,6 +373,8 @@ bản sao cùng lúc vẫn an toàn.
 | `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
+| `MINIO_PUBLIC_URL`, `MINIO_REGION` | Địa chỉ kho file mà điện thoại và khách mở được, khi khác `MINIO_ENDPOINT` |
+| `APP_ENV`, `METRICS_ADDR` | `production` thì từ chối chạy khi cấu hình thiếu hoặc yếu; cổng số đo nội bộ |
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |
 | `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `CLIENT_IP_HEADER` | Gọi API từ trình duyệt; link album cho khách |
 | `GOOGLE_DRIVE_FOLDER` | Tên thư mục gốc trên Drive. Mặc định `hfoto` |
@@ -371,6 +382,8 @@ bản sao cùng lúc vẫn an toàn.
 
 Thiếu nhóm nào thì endpoint tương ứng trả **501** kèm mã `not_configured`, chứ
 không sập lúc khởi động — client ẩn nút thay vì báo lỗi.
+
+Chạy cho người dùng thật (TLS, sao lưu, nâng cấp, sự cố): **[docs/van-hanh.md](docs/van-hanh.md)**.
 
 ## Xác minh hoá đơn Apple
 

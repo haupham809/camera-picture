@@ -1,0 +1,51 @@
+{
+	email {$ACME_EMAIL}
+	{$CADDY_GLOBAL}
+
+	# Khi một request hỏng, Caddy ghi cả URI vào log. URI của album chứa token, URI kho
+	# file chứa chữ ký: ai đọc được log sẽ mở được ảnh của khách.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
+}
+
+{$API_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+
+	reverse_proxy api:8080 {
+		# Ghi ĐÈ, không nối thêm: giá trị người gọi tự gửi lên biến mất ở đây.
+		header_up X-Real-IP {remote_host}
+
+		# Lúc nâng cấp, API vắng mặt vài giây. Chờ nó thay vì trả 502 ngay.
+		lb_try_duration 20s
+		lb_try_interval 500ms
+
+		# Cố ý không đặt flush_interval: Caddy tự gửi ngay SSE và phản hồi không khai độ
+		# dài (ZIP). Đặt -1 thì khách đóng trang rồi mà server vẫn dựng tiếp cả ZIP.
+	}
+}
+
+{$FILES_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Chỉ mở đúng thứ client cần: đọc, ghi object bằng URL đã ký. API quản trị của MinIO và
+	# việc liệt kê bucket không ra khỏi máy chủ.
+	@signed {
+		method GET HEAD PUT
+		path /{$MINIO_BUCKET}/*
+		query X-Amz-Signature=*
+	}
+	handle @signed {
+		# Host được giữ nguyên, vì nó nằm trong chữ ký.
+		reverse_proxy minio:9000
+	}
+	handle {
+		respond 404
+	}
+}

@@ -145,3 +145,15 @@ jobs:
       - name: swift test
         working-directory: mobile/ios/CaptureSource/PTPIP
         run: swift test
+
+  deploy:
+    name: Production image và khôi phục sao lưu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # Image chỉ build để thử, không đẩy đi đâu. Bản sao lưu chưa từng khôi phục thì
+      # chưa phải bản sao lưu, nên khôi phục là một phần của lượt chạy này.
+      - name: dựng, chạy thử, sao lưu, khôi phục
+        run: ./deploy/smoke-test.sh

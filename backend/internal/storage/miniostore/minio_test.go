@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -317,5 +320,83 @@ func TestServerSideOpenPut(t *testing.T) {
 	// Khoá của người khác bị ghép vào không gian của người gọi nên không bao giờ mở được.
 	if _, err := s.Open(ctx, "u2", key); !errors.Is(err, storage.ErrObjectNotFound) {
 		t.Errorf("mở file của người khác: %v, muốn ErrObjectNotFound", err)
+	}
+}
+
+// Chữ ký ràng buộc host. Server nói chuyện với MinIO qua địa chỉ nội bộ, nhưng URL cấp cho
+// điện thoại phải ký đúng tên miền công khai, kể cả khi proxy đứng giữa.
+func TestPublicURLSignsPublicHost(t *testing.T) {
+	ctx := context.Background()
+	internal, usage := newTestStore(t, 10<<20)
+
+	// Đóng vai reverse proxy: giữ nguyên Host như Caddy.
+	target, err := url.Parse("http://" + testEndpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hosts []string
+	proxy := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(target)
+		r.Out.Host = r.In.Host
+		hosts = append(hosts, r.In.Host)
+	}})
+	defer proxy.Close()
+	public := strings.Replace(proxy.URL, "127.0.0.1", "localhost", 1)
+
+	s, err := New(Config{
+		Endpoint: testEndpoint, AccessKey: testAccess, SecretKey: testSecret,
+		Bucket: internal.bucket, PublicURL: public + "/",
+	}, func(context.Context, string) (int64, error) { return 10 << 20, nil }, usage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.PublicOrigin() != public {
+		t.Errorf("PublicOrigin = %q, muốn %q", s.PublicOrigin(), public)
+	}
+	if len(hosts) != 0 {
+		t.Error("server tự gọi địa chỉ công khai lúc khởi tạo")
+	}
+
+	data := []byte("anh cua khach")
+	up, err := s.Upload(ctx, "u1", storage.UploadSpec{Key: "s/i/preview", Size: int64(len(data))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(up.URL, public+"/") {
+		t.Fatalf("URL tải lên không trỏ địa chỉ công khai: %s", strings.SplitN(up.URL, "?", 2)[0])
+	}
+	resp := putTo(t, up.URL, data)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT qua proxy trả %d", resp.StatusCode)
+	}
+	if size, err := s.Confirm(ctx, "u1", "s/i/preview", up.Key); err != nil || size != int64(len(data)) {
+		t.Fatalf("Confirm: %d, %v", size, err)
+	}
+
+	down, err := s.Download(ctx, "u1", up.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := http.Get(down.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got.Body.Close()
+	if body, _ := io.ReadAll(got.Body); got.StatusCode != http.StatusOK || !bytes.Equal(body, data) {
+		t.Errorf("GET qua proxy: %d %q", got.StatusCode, body)
+	}
+	for _, h := range hosts {
+		if "http://"+h != public {
+			t.Errorf("proxy nhận Host %q", h)
+		}
+	}
+}
+
+func TestPublicURLRejectsNonOrigins(t *testing.T) {
+	for _, u := range []string{"files.example.com", "ftp://files.example.com", "https://", "https://a.example.com/kho", "https://u:p@a.example.com", "https://a.example.com?x=1"} {
+		if _, err := New(Config{Endpoint: "127.0.0.1:1", AccessKey: "a", SecretKey: "b", Bucket: "c", PublicURL: u}, nil, nil); err == nil {
+			t.Errorf("%q được chấp nhận", u)
+		}
 	}
 }

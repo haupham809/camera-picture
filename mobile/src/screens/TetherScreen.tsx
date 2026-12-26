@@ -54,6 +54,8 @@ export interface GridTools {
   onExport: (ids: string[] | null) => void;
   onSuggest: () => void;
   onShare: () => void;
+  /** Số link khách đã chốt, để thấy được cả khi bản chốt tới lúc app đang tắt. */
+  submitted?: number;
   onImport: () => void;
   off: FeaturesOff;
   /** Lấy được gói XMP: bảng xuất vẫn có ích dù máy chủ chưa bật xuất ảnh. */
@@ -206,7 +208,7 @@ export function TetherScreen({
             onPress={openMenuItem(tools.onSuggest)}
           />
           <MenuItem
-            label="Chia sẻ cho khách"
+            label={tools.submitted ? `Chia sẻ cho khách (${tools.submitted} link đã chốt ảnh)` : 'Chia sẻ cho khách'}
             off={tools.off.shares}
             onPress={openMenuItem(tools.onShare)}
           />
@@ -220,14 +222,14 @@ export function TetherScreen({
       {tools && panel === 'filter' ? (
         <FilterBar
           filter={filter}
-          counts={countByShow(all, filter.minRating)}
+          counts={countByShow(all, filter.minRating, filter.only)}
           onChange={tools.onFilterChange}
         />
       ) : null}
       {/* Bộ lọc đang bật mà không nói thì ảnh vừa chụp "biến mất" không lý do. */}
       {tools && isFiltering(filter) ? (
         <View style={s.filtering}>
-          <Text style={s.filteringText}>{`Đang lọc: ${visible.length}/${tiles.length} ảnh`}</Text>
+          <Text style={s.filteringText}>{`${filter.only?.label ?? 'Đang lọc'}: ${visible.length}/${tiles.length} ảnh`}</Text>
           <Pressable
             onPress={() => tools.onFilterChange({ ...DEFAULT_FILTER, sort: filter.sort })}
             accessibilityRole="button"
