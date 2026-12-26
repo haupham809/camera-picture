@@ -7,7 +7,7 @@
 | Đợt | 1 |
 | Migration được cấp | — |
 | Vùng file chính | mobile/ios/CaptureSource (file mới), docs/adr |
-| Pull request | — |
+| Pull request | #22 |
 
 ## Vì sao
 
