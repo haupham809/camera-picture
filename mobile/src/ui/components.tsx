@@ -35,6 +35,8 @@ export function Button({
     <Pressable
       onPress={isDisabled ? undefined : onPress}
       accessibilityRole="button"
+      // Không có nhãn này VoiceOver đọc cả biểu tượng: "G, Đăng nhập bằng Google".
+      accessibilityLabel={label}
       accessibilityState={{ disabled: isDisabled }}
       style={({ pressed }) => [
         s.btn,
