@@ -23,7 +23,7 @@ Việc nhiếp ảnh gia chờ nhất: khách chọn đúng số ảnh trong gó
 
 - [x] Hai khách cùng chốt một lúc thì chỉ một bản được ghi
 - [x] Vượt số ảnh bị chặn ở server
-- [ ] Các mục chung trong [README](README.md#xong-nghĩa-là)
+- [x] Các mục chung trong [README](README.md#xong-nghĩa-là)
 
 ## Nhật ký
 
