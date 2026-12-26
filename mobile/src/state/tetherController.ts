@@ -709,8 +709,12 @@ export class TetherController {
     const { seen, baselined, entries } = this.ledger;
     const unseen = items.filter(i => !seen.has(i.id));
 
+    // Không còn tấm nào từng thấy: thẻ đã bị thay lúc mất kết nối, và thẻ mới có thể đầy ảnh của
+    // khách khác. Lúc đó phải lọc theo giờ chụp như khi chưa từng duyệt thẻ.
+    const swapped = seen.size > 0 && unseen.length === items.length;
+
     let missed: CaptureItemRef[] = [];
-    if (baselined.has(camera.id)) {
+    if (baselined.has(camera.id) && !swapped) {
       missed = unseen;
     } else if (returning) {
       // Rớt trước khi kịp duyệt xong thẻ lần đầu: không biết chắc ảnh nào có sẵn,

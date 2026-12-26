@@ -466,6 +466,28 @@ async function controllerTests() {
     check('bấm chụp từ app: đúng một ảnh, mới nhất trước', t.getSnapshot().captured.length === 2 && t.getSnapshot().captured[1]!.id === a.id);
     t.dispose();
   }
+  console.log('\nTether: thay thẻ lúc mất kết nối');
+  {
+    const { source, clock, make } = newTether({ existingItems: 2, pushPreview: false });
+    const listItems = source.listItems;
+    const t = make();
+    t.start();
+    await flush();
+    await t.connect(CAM);
+    await flush();
+    const live = source.shoot();
+    const at = (id: string, ms: number) => ({ ...live, id, capturedAt: new Date(Date.parse(live.capturedAt) + ms).toISOString() });
+    // Thẻ mới: một tấm của khách tuần trước, một tấm chụp sau khi thay thẻ.
+    source.listItems = async (_id, page = {}) => (page.after ? [] : [at('khach-khac', -7 * 86_400_000), at('vua-chup', 60_000)]);
+    source.drop();
+    await clock.advance(2000);
+    const ids = t.getSnapshot().captured.map(i => i.id);
+    check('ảnh khách khác trên thẻ mới KHÔNG bị nhập', t.getSnapshot().camera !== null && !ids.includes('khach-khac'), ids);
+    check('ảnh chụp sau khi thay thẻ vẫn về', ids.includes('vua-chup') && ids.includes(live.id), ids);
+    source.listItems = listItems;
+    t.dispose();
+  }
+
   console.log('\nTether: ảnh thu nhỏ và địa chỉ nhập tay');
   {
     const { source, server, clock, make } = newTether({ pushPreview: false });
