@@ -84,6 +84,8 @@ backend/
   internal/store/storetest/  Bộ test tuân thủ dùng chung
   migrations/           Lược đồ Postgres (nhúng vào binary)
 docs/adr/               Architecture decision records
+deploy/                 Production trên một máy chủ: compose, Caddy, sao lưu, khôi phục
+docs/van-hanh.md        Sổ tay triển khai và xử lý sự cố
 docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration nào
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
@@ -364,6 +366,8 @@ bản sao cùng lúc vẫn an toàn.
 | `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
+| `MINIO_PUBLIC_URL`, `MINIO_REGION` | Địa chỉ kho file mà điện thoại và khách mở được, khi khác `MINIO_ENDPOINT` |
+| `APP_ENV`, `METRICS_ADDR` | `production` thì từ chối chạy khi cấu hình thiếu hoặc yếu; cổng số đo nội bộ |
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |
 | `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `CLIENT_IP_HEADER` | Gọi API từ trình duyệt; link album cho khách |
 | `GOOGLE_DRIVE_FOLDER` | Tên thư mục gốc trên Drive. Mặc định `hfoto` |
@@ -371,6 +375,8 @@ bản sao cùng lúc vẫn an toàn.
 
 Thiếu nhóm nào thì endpoint tương ứng trả **501** kèm mã `not_configured`, chứ
 không sập lúc khởi động — client ẩn nút thay vì báo lỗi.
+
+Chạy cho người dùng thật (TLS, sao lưu, nâng cấp, sự cố): **[docs/van-hanh.md](docs/van-hanh.md)**.
 
 ## Xác minh hoá đơn Apple
 
