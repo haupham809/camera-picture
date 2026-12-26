@@ -34,6 +34,10 @@ func Run(t *testing.T, newStore Factory) {
 		fn   func(*testing.T, store.Store)
 	}{
 		{"BatchUpsertIsIdempotent", testBatchUpsertIsIdempotent},
+		{"RenameImagesPersistsAndSyncs", testRenameImagesPersistsAndSyncs},
+		{"RenameImagesSubsetAndIsolation", testRenameImagesSubsetAndIsolation},
+		{"RenameImagesReRunIsStable", testRenameImagesReRunIsStable},
+		{"RenameImagesRejectsAtomically", testRenameImagesRejectsAtomically},
 		{"DeltaSyncLosesNothing", testDeltaSyncLosesNothing},
 		{"ChangesIsIncremental", testChangesIsIncremental},
 		{"SoftDeletePropagates", testSoftDeletePropagates},
