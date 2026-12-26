@@ -20,6 +20,7 @@ target 'CameraPicture' do
   # Tầng capture: native module nằm trong repo, không phải trong
   # node_modules, nên autolink không thấy. Xem CaptureSource/CaptureSource.podspec.
   pod 'CaptureSource', :path => './CaptureSource'
+  pod 'AppInfo', :path => './AppInfo'
   pod 'ImageExport', :path => './ImageExport'
   pod 'SecureStore', :path => './SecureStore'
 

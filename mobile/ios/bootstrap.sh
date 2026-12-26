@@ -102,7 +102,7 @@ PODFILE="$IOS_DIR/Podfile"
 [ -f "$PODFILE" ] || die "không thấy Podfile ở $PODFILE"
 
 # Kiểm từng pod một: Podfile từ lần chạy trước có thể mới khai một phần.
-for POD in CaptureSource ImageExport SecureStore; do
+for POD in CaptureSource AppInfo ImageExport SecureStore; do
   if grep -q "pod '$POD'" "$PODFILE"; then
     say "Podfile đã khai $POD"
     continue
@@ -173,7 +173,7 @@ say "Đặt tên hiển thị và khai quyền vào Info.plist"
 # dính liền và không phải thứ người dùng nhìn thấy ở mọi chỗ khác trong app.
 plist_set_string CFBundleDisplayName 'hfoto'
 
-plist_set_string NSCameraUsageDescription 'Kết nối với máy ảnh của bạn để nhận ảnh trong lúc chụp.'
+# KHÔNG khai NSCameraUsageDescription: app không dùng camera của điện thoại.
 plist_set_string NSLocalNetworkUsageDescription 'Kết nối Wi-Fi trực tiếp tới máy ảnh của bạn.'
 # Mục "Lưu hình ảnh" trong bảng chia sẻ cần quyền này; thiếu là iOS tắt app ngay.
 plist_set_string NSPhotoLibraryAddUsageDescription 'Lưu ảnh đã chỉnh màu vào thư viện ảnh của bạn.'
@@ -241,6 +241,6 @@ Chạy thử:
   cd $MOBILE_DIR && npm run ios
 
 Lần chạy đầu dùng MockBackend: máy ảnh giả bắn ảnh về mỗi 3,5 giây, đủ để thấy
-toàn bộ luồng tether chạy thật mà không cần máy ảnh. Đổi sang CascableBackend
-sau khi có license — xem CaptureSource/README.md.
+toàn bộ luồng tether chạy thật mà không cần máy ảnh (bản Release thì phải bật Chế
+độ dùng thử trong Cài đặt). Địa chỉ máy chủ: docs/release.md.
 DONE

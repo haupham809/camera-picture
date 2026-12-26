@@ -5,6 +5,8 @@ import { colors, radius, spacing, typography } from '../ui/theme';
 import { formatBytes } from '../ui/format';
 import { useAction } from '../ui/useAction';
 import { parseDriveCallback } from '../state/driveLink';
+import { AboutSection, DemoSection, type AboutActions } from './AboutSections';
+import type { DemoSwitch } from '../state/useDemoMode';
 import { DeliverySection, type DeliveryActions } from './DeliverySection';
 import type {
   PurchaseOffer,
@@ -89,6 +91,8 @@ export function StorageScreen({
   delivery,
   totp,
   copyText,
+  demo,
+  about,
   onBack,
 }: {
   options: readonly StorageOptionView[];
@@ -111,6 +115,9 @@ export function StorageScreen({
   totp?: TotpActions | null;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
   copyText?: (text: string) => Promise<void>;
+  /** null khi nền tảng không có máy ảnh giả. */
+  demo?: DemoSwitch | null;
+  about?: AboutActions;
   onBack: () => void;
 }) {
   const { busy, error: actionError, run } = useAction();
@@ -214,7 +221,9 @@ export function StorageScreen({
 
         {delivery ? <DeliverySection delivery={delivery} /> : null}
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
+        {demo ? <DemoSection demo={demo} /> : null}
         {account ? <AccountSection account={account} /> : null}
+        {about ? <AboutSection about={about} /> : null}
       </ScrollView>
     </View>
   );
@@ -298,9 +307,8 @@ function BuyStorage({
 /**
  * Liên kết Drive.
  *
- * Ô dán địa chỉ không phải lối đi phụ cho lập trình viên: deep link chỉ chạy khi
- * app đã đăng ký scheme với hệ điều hành, và khi nó hỏng thì đây là đường duy
- * nhất để hoàn tất.
+ * Ô dán địa chỉ không phải lối đi phụ cho lập trình viên: bình thường trang callback
+ * của máy chủ mở lại app, và khi nó hỏng thì đây là đường duy nhất để hoàn tất.
  */
 function DriveLink({ drive }: { drive: DriveActions }) {
   const [opened, setOpened] = useState(false);

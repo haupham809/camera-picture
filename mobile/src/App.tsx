@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-n
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClient, memoryTokenStore, toApiError, type LookRecord, type TokenStore } from './api/client';
 import { isMfaChallenge, type OidcAdapter, type PurchaseAdapter, type User } from './account/types';
-import { createCaptureSource, type CaptureSource } from './capture';
+import { createCaptureSource, demoMode as nativeDemoMode, type CaptureSource, type DemoMode } from './capture';
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
 import { createDeviceExporter, type DeviceRender } from './export';
@@ -25,7 +25,8 @@ import { StorageScreen, type DriveActions } from './screens/StorageScreen';
 import type { TotpActions } from './screens/TotpSection';
 import { ClientReviewScreen } from './screens/ClientReviewScreen';
 import { providerState } from './state/authOptions';
-import { parseDriveCallback } from './state/driveLink';
+import { parseDriveDeepLink } from './state/driveLink';
+import { legalUrl, type LegalPage } from './state/legalLinks';
 import {
   DEFAULT_LOOK,
   fromRecord,
@@ -49,6 +50,7 @@ import {
   useSessionTools,
   useStorage,
 } from './state/store';
+import { useDemoMode } from './state/useDemoMode';
 import { useTether } from './state/useTether';
 import { toShotView, type CameraView, type SessionView, type ShotView } from './screens/types';
 import { Button, EmptyState, Notice } from './ui/components';
@@ -73,6 +75,10 @@ export interface AppProps {
   tokens?: AppTokenStore;
   /** Đường capture. Mặc định lấy của nền tảng; `null` là không có tether. */
   captureSource?: CaptureSource | null;
+  /** Công tắc máy ảnh giả. Mặc định lấy của nền tảng; `null` là không có. */
+  demoMode?: DemoMode | null;
+  /** Phiên bản hiện trong Cài đặt. */
+  version?: string;
   /** SDK Sign in with Apple / Google. */
   oidc?: OidcAdapter | null;
   /** StoreKit / Play Billing. */
@@ -110,6 +116,8 @@ function Shell({
   baseUrl = 'http://127.0.0.1:8420',
   tokens,
   captureSource,
+  demoMode = nativeDemoMode,
+  version,
   oidc = null,
   purchases = null,
   openUrl = openInBrowser,
@@ -139,6 +147,8 @@ function Shell({
   );
   const source = captureSource === undefined ? nativeSource : captureSource;
   const tokenStore: AppTokenStore = tokens ?? fallbackTokens;
+  const demo = useDemoMode(demoMode);
+  const openLegal = (page: LegalPage) => openUrl(legalUrl(baseUrl, page));
 
   const client = useMemo(
     () =>
@@ -336,7 +346,7 @@ function Shell({
 
   const onDeepLink = useCallback(
     (url: string | null) => {
-      const cb = url ? parseDriveCallback(url) : null;
+      const cb = url ? parseDriveDeepLink(url) : null;
       if (!cb) return;
       setRoute({ name: 'storage' });
       if (cb.kind === 'denied') {
@@ -528,6 +538,7 @@ function Shell({
             apple={apple}
             google={google}
             notice={signInNotice}
+            onOpenLegal={openLegal}
             onEmail={async (email, password, isSignUp) => {
               if (isSignUp) {
                 enter((await client.signUp(email, password)).user);
@@ -588,6 +599,7 @@ function Shell({
               title={route.title}
               shots={shots}
               camera={camera}
+              demo={demo?.on}
               tether={tether}
               presets={[...presets.presets]}
               newShotsLook={newShotsLook}
@@ -836,6 +848,8 @@ function Shell({
             }}
             totp={totpActions}
             copyText={copyText}
+            demo={demo}
+            about={{ version, open: openLegal }}
             account={{
               email: user?.email,
               name: user?.name,
