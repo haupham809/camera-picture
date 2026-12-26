@@ -11,7 +11,7 @@ import { Observable } from './observable';
 
 /** Phần chỉnh sửa mà người dùng vừa đổi. Trường vắng mặt nghĩa là GIỮ NGUYÊN. */
 export type EditPatch = Partial<
-  Pick<EditRecord, 'rating' | 'flagged' | 'rejected' | 'presetId' | 'overrides'>
+  Pick<EditRecord, 'rating' | 'flagged' | 'rejected' | 'presetId' | 'overrides' | 'tags'>
 >;
 
 export interface SessionSyncState {
@@ -288,6 +288,8 @@ export class SessionSync extends Observable<SessionSyncState> {
       rejected: next.rejected,
       presetId: next.presetId ?? '',
       overrides: next.overrides,
+      // PUT ghi đè nguyên bản ghi: thiếu tags ở đây là chấm sao/gắn cờ xoá sạch thẻ.
+      tags: next.tags ?? [],
     });
   }
 
@@ -330,6 +332,7 @@ function applyPatch(
     rejected: merged.rejected ?? false,
     presetId: merged.presetId,
     overrides: merged.overrides,
+    tags: merged.tags ?? [],
     revision: base?.revision ?? 0,
     updatedAt: base?.updatedAt ?? '',
   };

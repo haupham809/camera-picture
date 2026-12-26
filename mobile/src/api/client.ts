@@ -128,6 +128,9 @@ export interface EditRecord {
   rating: number;
   flagged: boolean;
   rejected: boolean;
+  /** Thẻ tự do của ảnh, đã chuẩn hoá (chữ thường, không trùng, đã sắp xếp).
+   *  Vắng mặt nghĩa là ảnh chưa có thẻ. */
+  tags?: string[];
   revision: number;
   updatedAt: string;
   updatedByDevice?: string;
@@ -143,6 +146,7 @@ export interface EditHistoryEntry {
   rating: number;
   flagged: boolean;
   rejected: boolean;
+  tags?: string[];
   updatedByDevice?: string;
   recordedAt: string;
 }
@@ -169,6 +173,8 @@ export interface PutEditRequest {
   rating: number;
   flagged: boolean;
   rejected: boolean;
+  /** Ghi đè NGUYÊN trạng thái: bỏ trống hoặc [] là xoá hết thẻ. */
+  tags?: string[];
   deviceId?: string;
 }
 

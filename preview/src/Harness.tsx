@@ -194,6 +194,7 @@ export function Harness() {
               })
             }
             position={{ index: 1, total: shots.length }}
+            onTagsChange={tags => setShot(x => ({ ...x, tags }))}
             onNext={() => {}}
             onExport={() => {}}
             onCopyLook={() => {}}

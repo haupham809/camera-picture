@@ -19,6 +19,7 @@ import (
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
+	"github.com/hauph/camera/backend/internal/tags"
 )
 
 const defaultLimit = 500
@@ -144,8 +145,16 @@ func cloneOverrides(in map[string]any) map[string]any {
 	return out
 }
 
+func cloneTags(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	return append([]string(nil), in...)
+}
+
 func cloneEdit(rec protocol.EditRecord) protocol.EditRecord {
 	rec.Overrides = cloneOverrides(rec.Overrides)
+	rec.Tags = cloneTags(rec.Tags)
 	return rec
 }
 
@@ -533,6 +542,7 @@ func (s *Store) PutEdit(_ context.Context, imageID string, in protocol.PutEditRe
 		Rating:          in.Rating,
 		Flagged:         in.Flagged,
 		Rejected:        in.Rejected,
+		Tags:            cloneTags(in.Tags),
 		Revision:        s.nextRevision(sess),
 		UpdatedAt:       s.now(),
 		UpdatedByDevice: in.DeviceID,
@@ -550,6 +560,7 @@ func (s *Store) PutEdit(_ context.Context, imageID string, in protocol.PutEditRe
 			Rating:          rec.Rating,
 			Flagged:         rec.Flagged,
 			Rejected:        rec.Rejected,
+			Tags:            cloneTags(rec.Tags),
 			UpdatedByDevice: rec.UpdatedByDevice,
 			RecordedAt:      rec.UpdatedAt,
 		}
@@ -567,6 +578,7 @@ func (s *Store) PutEdit(_ context.Context, imageID string, in protocol.PutEditRe
 func sameEditState(a, b protocol.EditRecord) bool {
 	return a.PresetID == b.PresetID && a.Rating == b.Rating &&
 		a.Flagged == b.Flagged && a.Rejected == b.Rejected &&
+		tags.Equal(a.Tags, b.Tags) &&
 		sameOverrides(a.Overrides, b.Overrides)
 }
 
@@ -581,6 +593,7 @@ func sameOverrides(a, b map[string]any) bool {
 
 func cloneHistoryEntry(e protocol.EditHistoryEntry) protocol.EditHistoryEntry {
 	e.Overrides = cloneOverrides(e.Overrides)
+	e.Tags = cloneTags(e.Tags)
 	return e
 }
 

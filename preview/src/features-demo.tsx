@@ -14,7 +14,7 @@ import {
 } from '@app/features/api';
 import { CompareView } from '@app/features/compare/CompareView';
 import { FilterBar } from '@app/features/cull/FilterBar';
-import { applyFilter, countByShow, DEFAULT_FILTER } from '@app/features/cull/filter';
+import { applyFilter, countByShow, DEFAULT_FILTER, tagCounts } from '@app/features/cull/filter';
 import { afterCull, nextId, position, previousId } from '@app/features/cull/navigation';
 import * as sel from '@app/features/cull/selection';
 import { SelectionBar } from '@app/features/cull/SelectionBar';
@@ -319,7 +319,12 @@ function CullDemo({ items, edits, look, onPlan, onUndo }: {
 
   return (
     <View style={s.fill}>
-      <FilterBar filter={filter} counts={countByShow(items, filter.minRating)} onChange={setFilter} />
+      <FilterBar
+        filter={filter}
+        counts={countByShow(items, filter.minRating, filter.tag)}
+        tags={tagCounts(items)}
+        onChange={setFilter}
+      />
       <View style={s.nav}>
         <IconButton icon="‹" label="Ảnh trước" onPress={() => setCurrent(c => (c && previousId(order, c)) || c)} />
         <Text style={s.navText} testID="position">{`${current ?? '—'} · ${pos.index}/${pos.total}`}</Text>
