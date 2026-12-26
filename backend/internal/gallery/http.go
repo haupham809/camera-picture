@@ -166,6 +166,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/shares", h.owner(h.listShares))
 	mux.HandleFunc("DELETE /v1/shares/{shareID}", h.owner(h.revokeShare))
 	mux.HandleFunc("GET /v1/shares/{shareID}/feedback", h.owner(h.feedback))
+	mux.HandleFunc("GET /v1/shares/{shareID}/submissions", h.owner(h.submissions))
+	mux.HandleFunc("POST /v1/shares/{shareID}/submissions/{submissionID}/reopen", h.owner(h.reopenSubmission))
 	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(h.getLogo))
 	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(h.putLogo))
 	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(h.deleteLogo))
@@ -181,6 +183,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /g/{token}/photos/{imageID}/favourite", h.public(h.favourite(false)))
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/comments", h.public(h.comments))
 	mux.HandleFunc("POST /g/{token}/photos/{imageID}/comments", h.public(h.addComment))
+	mux.HandleFunc("POST /g/{token}/submission", h.public(h.submit))
 	// Bắt mọi thứ còn lại dưới /g/, nếu không 404 mặc định của mux sẽ thiếu các header
 	// no-store/no-referrer và trông khác với 404 của link sai.
 	mux.HandleFunc("/g/", h.public(func(http.ResponseWriter, *http.Request) error { return ErrNotFound }))
@@ -214,6 +217,7 @@ type createRequest struct {
 	Watermark     string                `json:"watermark"`
 	AllowDownload bool                  `json:"allowDownload"`
 	WatermarkLogo *watermarkLogoRequest `json:"watermarkLogo"`
+	Selection     *selectionRequest     `json:"selection"`
 }
 
 type createResponse struct {
@@ -258,6 +262,9 @@ type sharePayload struct {
 	PhotoCount     int          `json:"photoCount"`
 	FavouriteCount int          `json:"favouriteCount"`
 	CommentCount   int          `json:"commentCount"`
+
+	Selection  *selectionPayload  `json:"selection,omitempty"`
+	Submission *submissionSummary `json:"submission,omitempty"`
 }
 
 func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string) error {
@@ -274,6 +281,7 @@ func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string)
 			Graded: s.Graded, Watermark: s.Watermark, HasLogo: s.Logo != nil, WatermarkLogo: toLogoPayload(s.Logo),
 			AllowDownload: s.AllowDownload,
 			PhotoCount:    s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
+			Selection: toSelectionPayload(s.Share), Submission: toSubmissionSummary(s.Submission),
 		})
 	}
 	respond(w, http.StatusOK, map[string]any{"shares": out})
@@ -385,10 +393,14 @@ func (h *Handler) info(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	respond(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"locked": false, "title": sh.Title, "expiresAt": sh.ExpiresAt,
 		"total": total, "favourites": favs, "download": sh.AllowDownload,
-	})
+	}
+	if err := h.selectionInfo(r.Context(), sh, viewer, out); err != nil {
+		return err
+	}
+	respond(w, http.StatusOK, out)
 	return nil
 }
 
@@ -413,6 +425,7 @@ type photoPayload struct {
 	Width     int    `json:"width,omitempty"`
 	Height    int    `json:"height,omitempty"`
 	Favourite bool   `json:"favourite"`
+	Submitted bool   `json:"submitted,omitempty"`
 	Comments  int    `json:"comments"`
 	Filename  string `json:"filename,omitempty"`
 }
@@ -436,7 +449,7 @@ func (h *Handler) photos(w http.ResponseWriter, r *http.Request) error {
 	}
 	// Xin dư một ảnh để biết còn trang sau hay không mà không phải đếm.
 	list, err := h.d.Repo.Photos(r.Context(), sh, viewerHash(r), PhotoQuery{
-		After: after, Limit: limit + 1, FavouritesOnly: q.Get("favourites") == "1",
+		After: after, Limit: limit + 1, FavouritesOnly: q.Get("favourites") == "1", SubmittedOnly: q.Get("submitted") == "1",
 	})
 	if err != nil {
 		return err
@@ -448,7 +461,7 @@ func (h *Handler) photos(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := make([]photoPayload, 0, len(list))
 	for _, p := range list {
-		v := photoPayload{ID: p.ID, Width: p.Width, Height: p.Height, Favourite: p.Favourite, Comments: p.Comments}
+		v := photoPayload{ID: p.ID, Width: p.Width, Height: p.Height, Favourite: p.Favourite, Submitted: p.Submitted, Comments: p.Comments}
 		if sh.ShowFilenames {
 			v.Filename = p.Filename
 		}
@@ -540,6 +553,10 @@ func writeJPEG(w http.ResponseWriter, data []byte) {
 	_, _ = w.Write(data)
 }
 
+// errNoViewer: không tự cấp danh tính ở các đường ghi. Trình duyệt chặn cookie sẽ thành
+// một người mới ở mỗi lần bấm, đếm sai và không bao giờ bỏ chọn được.
+var errNoViewer = fmt.Errorf("%w: trình duyệt đang chặn cookie nên không lưu được lựa chọn", ErrInvalid)
+
 func (h *Handler) favourite(on bool) func(http.ResponseWriter, *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		sh, err := h.open(r)
@@ -548,9 +565,7 @@ func (h *Handler) favourite(on bool) func(http.ResponseWriter, *http.Request) er
 		}
 		viewer := viewerHash(r)
 		if viewer == nil {
-			// Không tự cấp danh tính ở đây: trình duyệt chặn cookie sẽ thành một người
-			// mới ở mỗi lần bấm, đếm sai và không bao giờ bỏ chọn được.
-			return fmt.Errorf("%w: trình duyệt đang chặn cookie nên không lưu được lựa chọn", ErrInvalid)
+			return errNoViewer
 		}
 		if err := h.svc.setFavourite(r.Context(), sh, r.PathValue("imageID"), viewer, on, h.d.ClientIP(r)); err != nil {
 			return err
@@ -705,8 +720,14 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusUnauthorized, codePasswordRequired, ErrLocked.Error())
 	case errors.Is(err, ErrWrongPassword):
 		fail(w, http.StatusUnauthorized, codeWrongPassword, ErrWrongPassword.Error())
-	case errors.Is(err, errDownloadOff):
-		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, errDownloadOff.Error())
+	case errors.Is(err, errDownloadOff), errors.Is(err, ErrSelectionOff):
+		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, err.Error())
+	case errors.Is(err, ErrSelectionLocked):
+		fail(w, http.StatusConflict, codeSelectionLocked, ErrSelectionLocked.Error())
+	case errors.Is(err, ErrSelectionChanged):
+		fail(w, http.StatusConflict, codeSelectionChanged, ErrSelectionChanged.Error())
+	case errors.As(err, new(overLimitError)):
+		fail(w, http.StatusConflict, codeSelectionOverLimit, err.Error())
 	case errors.Is(err, errDownloadBusy):
 		w.Header().Set("Retry-After", strconv.Itoa(int(busyRetryAfter/time.Second)))
 		fail(w, http.StatusTooManyRequests, codeDownloadBusy, errDownloadBusy.Error())

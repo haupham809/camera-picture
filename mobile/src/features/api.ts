@@ -110,6 +110,8 @@ export interface CreateShareOptions {
   watermarkLogo?: WatermarkLogoOptions;
   /** Khách tải được ảnh về máy. Máy chủ mặc định là KHÔNG. */
   allowDownload?: boolean;
+  /** Có mặt là khách chốt được danh sách ảnh; `limit` vắng là không giới hạn số ảnh. */
+  selection?: { limit?: number };
 }
 
 export interface CreatedShare {
@@ -137,6 +139,27 @@ export interface ShareSummary {
   hasLogo?: boolean;
   watermarkLogo?: ShareLogoInfo;
   allowDownload?: boolean;
+  selection?: { limit?: number };
+  /** Bản khách đã chốt và còn hiệu lực. Vắng là chưa chốt, hoặc đã được mở lại. */
+  submission?: SubmissionSummary;
+}
+
+export interface SubmissionSummary {
+  id: string;
+  name: string;
+  submittedAt: string;
+  count: number;
+}
+
+/** Một lần khách chốt: bản chụp, còn nguyên dù ảnh bị xoá hay loại sau đó. */
+export interface Submission {
+  id: string;
+  name: string;
+  note: string;
+  submittedAt: string;
+  /** Có mặt khi đã mở lại: chỉ còn là lịch sử. */
+  reopenedAt?: string;
+  photos: { imageId: string; filename: string }[];
 }
 
 export interface ShareComment {
@@ -224,6 +247,18 @@ export function createFeaturesApi(request: FeatureRequest) {
     },
 
     revokeShare: (shareId: string) => request<void>('DELETE', `/v1/shares/${seg(shareId)}`),
+
+    /** Mọi lần khách chốt của một link, mới nhất trước. */
+    listSubmissions: async (shareId: string): Promise<Submission[]> => {
+      const res = await request<{
+        submissions?: (Omit<Submission, 'photos'> & { photos?: Submission['photos'] | null })[] | null;
+      }>('GET', `/v1/shares/${seg(shareId)}/submissions`);
+      return (res.submissions ?? []).map(x => ({ ...x, photos: x.photos ?? [] }));
+    },
+
+    /** Cho khách chọn lại. Gửi id của bản đang xem để không mở nhầm bản khách vừa chốt sau đó. */
+    reopenSubmission: (shareId: string, submissionId: string) =>
+      request<void>('POST', `/v1/shares/${seg(shareId)}/submissions/${seg(submissionId)}/reopen`),
 
     /** Logo studio hiện tại của tài khoản, `null` khi chưa tải lên. */
     getWatermarkLogo: async (): Promise<WatermarkLogoInfo | null> => {
