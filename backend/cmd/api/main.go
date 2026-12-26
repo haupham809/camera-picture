@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hauph/camera/backend/internal/api"
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/auth/memrepo"
 	"github.com/hauph/camera/backend/internal/billing"
@@ -131,6 +132,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		storeRepo    *pg.StorageRepo
 		presetRepo   preset.Repo
 		deliveryRepo delivery.Repo
+		auditRepo    audit.Repo
 		hub          = events.NewHub()
 	)
 
@@ -172,6 +174,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		billRepo = pg.NewBillingRepo(pool, time.Now)
 		presetRepo = pg.NewPresetRepo(pool)
 		deliveryRepo = pg.NewDeliveryRepo(pool)
+		auditRepo = pg.NewAuditRepo(pool)
 		storeRepo = pg.NewStorageRepo(pool, cipher, time.Now)
 	} else {
 		// Cảnh báo phải rất rõ: chạy như thế này thì mọi dữ liệu mất khi tắt
@@ -186,6 +189,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		billRepo = billing.NewMemRepo()
 		presetRepo = preset.NewMemRepo()
 		deliveryRepo = delivery.NewMemRepo()
+		auditRepo = audit.NewMemRepo()
 	}
 
 	// --- xác thực ---
@@ -318,6 +322,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	srv := api.New(mainStore, authSvc, sd, log)
 	srv.SetPresets(presetRepo)
 	srv.SetDeliveryProfiles(deliveryRepo)
+	srv.SetAudit(audit.NewService(auditRepo, log))
 	srv.SetEvents(hub)
 	// ctx bị huỷ ngay trước srv.Shutdown, vốn đợi mọi kết nối đang mở tự kết thúc.
 	context.AfterFunc(ctx, hub.Close)
