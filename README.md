@@ -86,7 +86,12 @@ backend/
 docs/adr/               Architecture decision records
 docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration nào
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
+docs/tags.md            Hợp đồng thẻ ảnh và luật chuẩn hoá
+docs/contact-sheet.md   Bảng ghép ảnh (contact sheet) do server dựng
+docs/audit-log.md       Nhật ký hoạt động tài khoản
+docs/batch-rename.md    Đổi tên hàng loạt ảnh theo mẫu
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
+.claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```
 
 `.claude/skills/photo-tether-app/` chứa nghiên cứu đã kiểm chứng về Nikon SDK, libgphoto2, CascableCore, pipeline màu, và model AI. Claude Code tự đọc khi cần; con người cũng đọc được.
@@ -510,10 +515,21 @@ Adapter không import `react-native`, nên toàn bộ phần giải mã, đếm 
 cd preview && npx tsx capture-test.ts
 ```
 
+## Thẻ, tên ảnh, nhật ký, bảng ghép
+
+Bốn năng lực quản lý ảnh chạy ở cả server và app:
+
+- **Thẻ ảnh** — gắn thẻ tự do cho từng ảnh, lọc lưới ảnh theo thẻ. Thẻ nằm trong bản ghi chỉnh sửa nên đi theo `/changes`, lịch sử chỉnh sửa và khôi phục: [docs/tags.md](docs/tags.md).
+- **Đổi tên hàng loạt** — đặt tên ảnh của cả buổi chụp theo mẫu (`{ten}`, `{ngay}`, `{so}`, `{goc}`), nguyên tử trong một giao dịch, tên mới đồng bộ qua revision: [docs/batch-rename.md](docs/batch-rename.md).
+- **Bảng ghép ảnh** — server dựng một ảnh JPEG dạng lưới cho buổi chụp (có nhãn tên ảnh, sao/cờ), app tải qua module native rồi mở chia sẻ: [docs/contact-sheet.md](docs/contact-sheet.md).
+- **Nhật ký hoạt động** — ghi các thao tác bảo mật của tài khoản (đăng nhập, bật/tắt TOTP, xoá buổi chụp, tạo/xoá preset…) theo kiểu best-effort và hiển thị trong Cài đặt: [docs/audit-log.md](docs/audit-log.md).
+
 ## Trạng thái
 
 | Phần | Trạng thái |
 |---|---|
+| Thẻ ảnh, đổi tên hàng loạt, bảng ghép ảnh | ✅ Server + app; test với Postgres và MinIO thật |
+| Nhật ký hoạt động | ✅ Server + app; ghi best-effort, không chặn thao tác chính |
 | Pipeline màu + chỉnh màu | ✅ Test đối chiếu thiết bị/server; chưa xem trên máy thật |
 | API đồng bộ, tài khoản, asset, preset | ✅ Test với Postgres và MinIO thật |
 | Xuất ảnh, gợi ý chọn ảnh, album cho khách | ✅ Chạy trên server thật; chỉ đọc được JPEG, **không giải mã RAW** |
