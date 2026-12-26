@@ -70,6 +70,10 @@ check('Info.plist lấy địa chỉ từ build setting', plist.includes('<strin
 check('không khai quyền mà app không dùng', !/NSLocation|NSCameraUsage/.test(plist));
 check('không có câu xin quyền rỗng', !/UsageDescription<\/key>\s*<string>\s*<\/string>/.test(plist));
 
+// RCTDeviceInfo đọc delegate.window mà không hỏi trước; chỉ XCUITest mới thấy app văng.
+check('AppDelegate có window cho React Native',
+  /class AppDelegate[^}]*var window: UIWindow\?/.test(read('mobile/ios/CameraPicture/AppDelegate.swift')));
+
 // --- quay lại app sau khi liên kết Drive ---
 
 const scheme = DRIVE_LINK_PREFIX.split(':')[0]!;
