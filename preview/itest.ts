@@ -763,6 +763,32 @@ async function main() {
   check('gói XMP tải được bằng địa chỉ client dựng', packed.status === 200 && zipBytes.toString('latin1', 0, 2) === 'PK', `HTTP ${packed.status}`);
   check('thiếu token thì bị từ chối', (await fetch(xmp.url)).status === 401);
 
+  // --- bảng ghép ảnh ---
+  console.log('\nBảng ghép ảnh');
+  const sheetSrc = c.contactSheetSource(session.ID, { cols: 4, cell: 200, page: 1 });
+  const sheetRes = await fetch(sheetSrc.url, { headers: sheetSrc.headers });
+  if (sheetRes.status === 501) {
+    skip('bảng ghép ảnh: máy chủ chưa bật lưu trữ managed');
+  } else {
+    const sheetBytes = Buffer.from(await sheetRes.arrayBuffer());
+    const sheetSize = jpegSize(sheetBytes);
+    check(
+      'bảng ghép tải được là JPEG',
+      sheetRes.status === 200 && sheetRes.headers.get('content-type') === 'image/jpeg' && sheetSize !== null && sheetSize.width > 0,
+      `HTTP ${sheetRes.status}, ${sheetSize?.width}x${sheetSize?.height}`,
+    );
+    check('bảng ghép: thiếu token thì bị từ chối', (await fetch(sheetSrc.url)).status === 401);
+    const sheetClamped = await fetch(
+      c.contactSheetSource(session.ID, { cols: 99, cell: 10, page: 0 }).url,
+      { headers: sheetSrc.headers },
+    );
+    check('bảng ghép: client kẹp tham số nên server nhận', sheetClamped.status === 200, `HTTP ${sheetClamped.status}`);
+    const sheetBad = await fetch(`${BASE}/v1/sessions/${session.ID}/contact-sheet?cols=99`, {
+      headers: sheetSrc.headers,
+    });
+    check('bảng ghép: tham số ngoài khoảng bị từ chối', sheetBad.status === 400, `HTTP ${sheetBad.status}`);
+  }
+
   // Preset tự lưu: chỉ có bộ chỉnh màu, không có LUT.
   const own = await c.createBasicPreset('Cưới ấm', { exposure: 1.5, temperature: 0.35 });
   check('lưu bộ chỉnh màu thành preset', !!own.id && own.basic?.exposure === 1.5, JSON.stringify(own));
