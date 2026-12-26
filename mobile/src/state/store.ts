@@ -4,6 +4,7 @@ import { ApiError, toApiError, type ApiClient } from '../api/client';
 import type { AuthProviders, StorageProvider } from '../account/types';
 import type { Observable } from './observable';
 import { createFeaturesApi } from '../features/api';
+import { AuditLog, IDLE_AUDIT_LOG } from './audit';
 import { BatchEditor } from './batchEditor';
 import { CullingWatcher } from './cullingReport';
 import { DeliveryProfileStore, IDLE_DELIVERY_PROFILE } from './deliveryProfile';
@@ -124,6 +125,23 @@ export function useStorage(client: ApiClient | null) {
     error: options.error?.isNotConfigured ? null : options.error,
     select,
     reload,
+  };
+}
+
+/**
+ * Nhật ký hoạt động của tài khoản. Tải lại mỗi lần màn hình Cài đặt hiện ra để
+ * thao tác vừa làm (đổi nơi lưu, bật TOTP...) có mặt ngay.
+ */
+export function useAuditLog(client: ApiClient | null, visible: boolean) {
+  const log = useMemo(() => (client ? new AuditLog(client) : null), [client]);
+  const state = useObservable(log, IDLE_AUDIT_LOG);
+  useEffect(() => {
+    if (visible) void log?.reload();
+  }, [log, visible]);
+  return {
+    ...state,
+    reload: useCallback(() => void log?.reload(), [log]),
+    loadMore: useCallback(() => void log?.loadMore(), [log]),
   };
 }
 

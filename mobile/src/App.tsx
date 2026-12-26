@@ -39,6 +39,7 @@ import { previewFiles } from './platform/previewFiles';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import { buyStorage, restorePurchases } from './state/purchases';
 import {
+  useAuditLog,
   useAuthProviders,
   useDeliveryProfile,
   useEditHistory,
@@ -225,6 +226,7 @@ function Shell({
   );
   const sessions = useSessions(active, route.name === 'sessions');
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
+  const auditLog = useAuditLog(active, route.name === 'storage');
   const presets = usePresets(active);
   const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId);
@@ -835,6 +837,17 @@ function Shell({
               status: driveStatus,
             }}
             totp={totpActions}
+            audit={{
+              events: auditLog.events,
+              loading: auditLog.loading,
+              loadingMore: auditLog.loadingMore,
+              loaded: auditLog.loaded,
+              hasMore: auditLog.hasMore,
+              available: auditLog.available,
+              error: auditLog.error ? errorText(auditLog.error) : null,
+              onRetry: auditLog.reload,
+              onLoadMore: auditLog.loadMore,
+            }}
             copyText={copyText}
             account={{
               email: user?.email,

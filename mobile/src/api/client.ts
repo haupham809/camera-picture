@@ -210,6 +210,43 @@ export interface PresetRecord {
 }
 
 // ---------------------------------------------------------------------------
+// Nhật ký hoạt động — phản chiếu backend/internal/audit
+// ---------------------------------------------------------------------------
+
+/** Mã ổn định do server cấp; đừng so khớp chữ hiển thị. */
+export type AuditAction =
+  | 'auth.signup'
+  | 'auth.signin'
+  | 'auth.signin_totp'
+  | 'auth.signin_oidc'
+  | 'auth.signout_everywhere'
+  | 'auth.totp_enable'
+  | 'auth.totp_disable'
+  | 'auth.totp_backup_codes'
+  | 'session.delete'
+  | 'image.delete'
+  | 'preset.create'
+  | 'preset.delete'
+  | 'storage.select';
+
+/** Một hoạt động tài khoản. Metadata chỉ gồm các khoá an toàn (provider/factor/kind). */
+export interface AuditEvent {
+  id: string;
+  userId: string;
+  action: AuditAction | string;
+  targetKind?: string;
+  targetId?: string;
+  metadata?: Record<string, string>;
+  createdAt: string;
+}
+
+export interface AuditPage {
+  events: AuditEvent[];
+  /** Con trỏ mờ cho trang sau; vắng/rỗng khi đã hết. */
+  nextBefore?: string;
+}
+
+// ---------------------------------------------------------------------------
 // Lỗi
 // ---------------------------------------------------------------------------
 
@@ -519,6 +556,14 @@ export class ApiClient {
   /** Lưu đè cả hồ sơ; server cắt khoảng trắng và từ chối trường không hợp lệ bằng 400. */
   putDeliveryProfile(profile: DeliveryProfile): Promise<DeliveryProfile> {
     return this.request<DeliveryProfile>('PUT', '/v1/me/delivery-profile', profile);
+  }
+
+  /** Nhật ký hoạt động của tài khoản, mới nhất trước. `before` là `nextBefore` trang trước. */
+  async listAudit(opts: { limit?: number; before?: string } = {}): Promise<AuditPage> {
+    const q = [`limit=${opts.limit ?? 50}`];
+    if (opts.before) q.push(`before=${encodeURIComponent(opts.before)}`);
+    const page = await this.request<AuditPage>('GET', `/v1/audit?${q.join('&')}`);
+    return { events: page.events ?? [], nextBefore: page.nextBefore ?? '' };
   }
 
   // --- buổi chụp và đồng bộ ---
