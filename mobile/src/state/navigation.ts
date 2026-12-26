@@ -23,6 +23,7 @@ export type Route =
   | ({ name: 'presets'; imageId: string } & InSession)
   | ({ name: 'suggest' } & InSession)
   | ({ name: 'share' } & InSession)
+  | ({ name: 'rename' } & InSession)
   /** Chọn ảnh có sẵn trên thẻ. */
   | ({ name: 'import' } & InSession)
   /**
@@ -44,6 +45,7 @@ export function backFrom(route: Route): Route {
       return { name: 'tether', sessionId: route.sessionId, title: route.title };
     case 'suggest':
     case 'share':
+    case 'rename':
     case 'import':
       return { name: 'tether', sessionId: route.sessionId, title: route.title };
     case 'export':

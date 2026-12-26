@@ -174,6 +174,16 @@ type Store interface {
 	// buổi chụp thật hay rớt mạng và client buộc phải retry mù.
 	BatchUpsertImages(ctx context.Context, sessionID string, in []protocol.ImageInput) (BatchResult, error)
 
+	// RenameImages đổi tên một tập ảnh chưa xoá của buổi chụp theo mẫu, NGUYÊN TỬ:
+	// hoặc mọi ảnh được đổi tên, hoặc không ảnh nào đổi. Mỗi ảnh thực sự đổi tên
+	// nhận revision riêng, tăng dần theo thứ tự xác định, để /changes giao tên mới
+	// cho mọi thiết bị. Ảnh có tên mới trùng tên cũ không tốn revision.
+	//
+	// Lỗi: ErrNotFound nếu không có buổi chụp; ErrInvalidInput cho mẫu/tên/imageId
+	// không hợp lệ hoặc trùng tên trong lô; ErrConflict khi tên mới trùng tên một
+	// ảnh chưa xoá KHÁC không nằm trong lô.
+	RenameImages(ctx context.Context, sessionID string, req protocol.RenameImagesRequest) ([]protocol.RenamedImage, error)
+
 	// Changes trả về mọi thay đổi có revision > since, sắp xếp tăng dần theo
 	// revision, tối đa limit bản ghi.
 	//

@@ -13,7 +13,7 @@ import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
 import { afterCull, nextId, position, previousId } from './features/cull/navigation';
 import { applyCull, planCull, toPatch, toRequest, type CullAction, type Selection } from './features/cull/selection';
 import { ImportScreen } from './screens/ImportScreen';
-import { ExportScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
+import { ExportScreen, RenameScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
 import { IDLE_BATCH } from './state/batchEditor';
 import { settleEdits } from './state/exportTracker';
 import { SignInScreen } from './screens/SignInScreen';
@@ -611,6 +611,7 @@ function Shell({
                 onSuggest: () => setRoute({ ...route, name: 'suggest' }),
                 onImport: () => setRoute({ ...route, name: 'import' }),
                 onShare: () => setRoute({ ...route, name: 'share' }),
+                onRename: () => setRoute({ ...route, name: 'rename' }),
                 off: tools.off,
                 sidecars: !!deviceExporter,
               }}
@@ -742,6 +743,19 @@ function Shell({
             onFlagPicks={ids => cullMany(ids, { type: 'flag', value: true })}
             footer={batchNotice}
             onBack={back}
+          />
+        )}
+
+        {route.name === 'rename' && sync.session && (
+          <RenameScreen
+            title="Đổi tên hàng loạt"
+            sessionName={route.title}
+            shots={shots}
+            onBack={back}
+            onApply={async ({ pattern, start }) => {
+              const res = await sync.session!.renameImages({ pattern, start });
+              return { count: res.count };
+            }}
           />
         )}
 

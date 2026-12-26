@@ -911,6 +911,42 @@ async function main() {
   await c.deleteSession(wedding.ID);
   check('xoá xong không còn trong danh sách', (await find('duc hanh')).length === 0);
 
+  // --- đổi tên hàng loạt ảnh ---
+  console.log('\nĐổi tên hàng loạt ảnh');
+  {
+    const rs = await c.createSession('Đám cưới');
+    const base = Date.UTC(2026, 7, 26, 9, 0, 0);
+    const made = await c.batchImages(rs.ID, [
+      { clientId: 'r1', filename: 'DSC_0002.NEF', format: 'NEF', byteSize: 1, capturedAt: new Date(base + 1000).toISOString(), isRaw: true },
+      { clientId: 'r0', filename: 'DSC_0001.NEF', format: 'NEF', byteSize: 1, capturedAt: new Date(base).toISOString(), isRaw: true },
+    ]);
+    const firstRename = await c.renameImages(rs.ID, { pattern: '{ten}-{ngay}-{so}', start: 98 });
+    check(
+      'đổi tên theo mẫu, giữ đuôi và thứ tự CapturedAt',
+      firstRename.count === 2 &&
+        firstRename.renamed[0]?.id === made.ids['r0'] &&
+        firstRename.renamed[0]?.oldFilename === 'DSC_0001.NEF' &&
+        firstRename.renamed[0]?.newFilename === 'dam-cuoi-20260826-0098.NEF' &&
+        firstRename.renamed[1]?.newFilename === 'dam-cuoi-20260826-0099.NEF',
+      JSON.stringify(firstRename),
+    );
+    const pulled = await pullAllChanges(c, rs.ID, 0);
+    check(
+      'tên mới tới /changes',
+      pulled.images.length === 2 && pulled.images.every(x => x.filename.startsWith('dam-cuoi-20260826-009')),
+      JSON.stringify(pulled.images.map(x => x.filename)),
+    );
+    const runAgain = await c.renameImages(rs.ID, { pattern: '{ten}-{ngay}-{so}', start: 98 });
+    check('chạy lại cùng mẫu là no-op', runAgain.count === 0 && runAgain.renamed.length === 0, JSON.stringify(runAgain));
+    await expectError('placeholder lạ trả invalid_input', () => c.renameImages(rs.ID, { pattern: '{tacgia}' }), 'invalid_input');
+    await expectError(
+      'trùng tên ảnh khác trong buổi trả conflict',
+      () => c.renameImages(rs.ID, { pattern: 'dam-cuoi-20260826-0099', imageIds: [made.ids['r0']!] }),
+      'conflict',
+    );
+    await expectError('người khác không đổi tên được', () => attacker.renameImages(rs.ID, { pattern: '{so}' }), 'not_found');
+  }
+
   // --- lịch sử chỉnh sửa ---
   console.log('\nLịch sử chỉnh sửa');
   {

@@ -158,6 +158,25 @@ export interface BatchImagesResponse {
   revision: number;
 }
 
+/** Đổi tên hàng loạt theo mẫu. `start` vắng mặt nghĩa là 1. */
+export interface RenameImagesRequest {
+  pattern: string;
+  start?: number;
+  /** Vắng mặt hoặc rỗng nghĩa là mọi ảnh chưa xoá của buổi chụp. */
+  imageIds?: string[];
+}
+
+export interface RenamedImage {
+  id: string;
+  oldFilename: string;
+  newFilename: string;
+}
+
+export interface RenameImagesResponse {
+  renamed: RenamedImage[];
+  count: number;
+}
+
 export interface ChangesResponse {
   images: ImageRecord[];
   edits: EditRecord[];
@@ -579,6 +598,21 @@ export class ApiClient {
       `/v1/sessions/${encodeURIComponent(sessionId)}/images/batch`,
       { images },
     );
+  }
+
+  /**
+   * Đổi tên hàng loạt ảnh theo mẫu (xem docs/batch-rename.md).
+   *
+   * Nguyên tử: hoặc mọi ảnh đổi tên, hoặc không ảnh nào. Tên mới tới mọi thiết
+   * bị qua /changes như mọi thay đổi khác.
+   */
+  async renameImages(sessionId: string, req: RenameImagesRequest): Promise<RenameImagesResponse> {
+    const res = await this.request<RenameImagesResponse>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/rename-images`,
+      req,
+    );
+    return { renamed: res.renamed ?? [], count: res.count ?? 0 };
   }
 
   changes(sessionId: string, since: number, limit = 200): Promise<ChangesResponse> {
