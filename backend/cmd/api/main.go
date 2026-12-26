@@ -394,7 +394,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	srv.SetEvents(hub)
 	legalPages, err := legalFromEnv(log)
 	if err != nil {
-		return nil, cleanup, err
+		return a, err
 	}
 	srv.SetLegal(legalPages)
 	// ctx bị huỷ ngay trước srv.Shutdown, vốn đợi mọi kết nối đang mở tự kết thúc.

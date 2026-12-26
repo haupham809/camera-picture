@@ -10,17 +10,33 @@ Cầu nối giữa React Native và SDK máy ảnh.
 | `CaptureSourceModule.m` | ✅ Hoàn chỉnh — khai báo cầu nối cho Swift |
 | `CameraBackend.swift` | ✅ Hoàn chỉnh — giao thức và kiểu dữ liệu |
 | `CaptureBackendFactory.swift` | ✅ Chỗ duy nhất chọn backend, và công tắc Chế độ dùng thử |
-| `UnavailableBackend.swift` | ✅ Báo rõ "chưa kết nối được máy ảnh thật" cho tới khi có đường thật |
 | `MockBackend.swift` | ✅ **Chạy được thật** — máy ảnh giả, dùng ngay được |
+| `PTPIPBackend.swift` | ⚠️ Máy thật qua Wi-Fi, tự viết. Chạy với máy ảnh giả, **CHƯA thử với máy Nikon thật** |
+| `PTPIP/` | Gói SwiftPM: lõi giao thức (app biên dịch cùng các file này), máy ảnh giả, test |
+| `CombinedBackend.swift` | Chỉ ở Debug: máy thật và máy giả cùng lúc |
 | `CascableBackend.swift` | ⚠️ Khung sườn — các chỗ gọi SDK đánh dấu `NEEDS SDK` |
 | `CaptureSource.podspec` | ✅ Nối module vào dự án Xcode bằng `pod install` |
 
-Mọi thứ trừ `CascableBackend` đều chạy được ngay và không phụ thuộc SDK nào.
+Mọi thứ trừ `CascableBackend` đều biên dịch và chạy được ngay, không phụ thuộc SDK nào.
 
 Phía JavaScript đã nối xong: `mobile/src/capture/createNativeCaptureSource.ts` giải mã dữ
 liệu từ module này, `mobile/src/state/tetherController.ts` đưa ảnh lên lưới và đẩy metadata lên
-máy chủ. Nghĩa là trả `CascableBackend` từ `CaptureBackendFactory` là đủ để có tether
-thật — không còn phần nào của luồng chờ được viết.
+máy chủ. Bản phát hành dùng `PTPIPBackend`, bản Debug có thêm máy giả; chọn ở
+`CaptureBackendFactory`.
+
+## Máy thật qua Wi-Fi (PTP/IP)
+
+```bash
+cd PTPIP && swift test                                      # không cần thiết bị
+swift run fake-camera --port 15740 --existing 3 --every 4   # rồi nhập 127.0.0.1 trong app
+```
+
+Podspec chỉ lấy `PTPIP/Sources/PTPIP/*.swift`. Lõi đó không được import UIKit hay React,
+nếu không `swift test` trên macOS sẽ hỏng. Kiểu trong lõi mang tiền tố `PTP` vì trong app
+chúng nằm chung module với phần còn lại.
+
+Quyết định và giới hạn: [ADR 0003](../../../docs/adr/0003-capture-fallback.md). Thử với máy
+thật: [docs/thu-may-anh.md](../../../docs/thu-may-anh.md).
 
 ## Vì sao có `MockBackend`
 
@@ -85,8 +101,7 @@ Không cần bridging header: `CaptureSourceModule.m` chỉ dùng macro
    `https://github.com/Cascable/cascablecore-distribution`
 2. Bỏ chú thích hai dòng `import` đầu `CascableBackend.swift`
 3. Điền các chỗ `NEEDS SDK`
-4. Trong `CaptureBackendFactory.make`, trả `CascableBackend()` thay cho
-   `UnavailableBackend()`
+4. Trả `CascableBackend()` từ `CaptureBackendFactory.make`
 
 **Không commit binary hoặc file license của CascableCore.** `.gitignore` đã chặn —
 đó là SDK thương mại.

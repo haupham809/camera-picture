@@ -45,6 +45,10 @@ export interface Spec extends TurboModule {
   readSettings(cameraId: string): Promise<Object>;
   writeSetting(cameraId: string, key: string, valueJson: string): Promise<void>;
 
+  discoveryOptions(): Promise<Object>;
+  addCamera(address: string): Promise<Object>;
+  exportDebugLog(): Promise<string>;
+
   /** Bắt buộc cho NativeEventEmitter trên New Architecture. */
   addListener(eventName: string): void;
   removeListeners(count: number): void;

@@ -20,6 +20,10 @@ export interface Tether extends TetherSnapshot {
   available: boolean;
   /** Không hàm nào reject; lỗi đi ra qua `error`. */
   connect(id: string): Promise<void>;
+  /** Nối tới địa chỉ nhập tay. Chỉ có nghĩa khi `manualAddress`. */
+  connectAddress(address: string): Promise<void>;
+  /** URI file nhật ký kết nối, hoặc null. Chỉ có nghĩa khi `debugLog`. */
+  exportDebugLog(): Promise<string | null>;
   disconnect(): Promise<void>;
   retry(): void;
   triggerShutter(): Promise<void>;
@@ -93,6 +97,8 @@ export function useTether(
   }, [source, client, sessionId]);
 
   const connect = useCallback(async (id: string) => controller.current?.it.connect(id), []);
+  const connectAddress = useCallback(async (address: string) => controller.current?.it.connectAddress(address), []);
+  const exportDebugLog = useCallback(async () => (await controller.current?.it.exportDebugLog()) ?? null, []);
   const disconnect = useCallback(async () => controller.current?.it.disconnect(), []);
   const triggerShutter = useCallback(async () => controller.current?.it.triggerShutter(), []);
   const retry = useCallback(() => controller.current?.it.retry(), []);
@@ -120,6 +126,8 @@ export function useTether(
       ...snapshot,
       available: source !== null,
       connect,
+      connectAddress,
+      exportDebugLog,
       disconnect,
       retry,
       triggerShutter,
@@ -127,6 +135,6 @@ export function useTether(
       importItems,
       storageChanged,
     }),
-    [snapshot, source, connect, disconnect, retry, triggerShutter, browseCard, importItems, storageChanged],
+    [snapshot, source, connect, connectAddress, exportDebugLog, disconnect, retry, triggerShutter, browseCard, importItems, storageChanged],
   );
 }

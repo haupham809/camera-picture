@@ -2,10 +2,17 @@ import Foundation
 
 /// Chỗ DUY NHẤT quyết định app nói chuyện với máy ảnh nào.
 ///
-/// Thêm một đường capture thật thì chỉ đổi nhánh `demo == false` ở đây.
+/// Đường thật là PTP/IP qua Wi-Fi; nó chưa được thử với máy ảnh thật nào.
 enum CaptureBackendFactory {
     static func make(demo: Bool) -> CameraBackend {
-        demo ? MockBackend() : UnavailableBackend()
+        guard demo else { return PTPIPBackend() }
+        #if DEBUG
+        // Lập trình viên cần cả hai cùng lúc: máy giả trên simulator, và fake-camera của
+        // gói PTPIP qua mạng.
+        return CombinedBackend()
+        #else
+        return MockBackend()
+        #endif
     }
 }
 

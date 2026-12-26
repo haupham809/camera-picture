@@ -47,7 +47,9 @@ Bản phát hành **không** tự hiện máy ảnh giả. Người dùng bật 
 thử**; buổi chụp hiện nhãn, máy tên "Máy ảnh dùng thử", file tên `DUNGTHU_…`, và chữ
 "DÙNG THỬ" in thẳng lên ảnh nên bản xuất và album cũng nhận ra. Debug mặc định bật.
 
-Chọn backend nằm ở một chỗ: `CaptureBackendFactory.swift`.
+Tắt chế độ này thì bản phát hành chỉ tìm máy ảnh thật qua PTP/IP, đường **chưa được thử với
+máy Nikon thật nào** ([phiếu thử](thu-may-anh.md)). Chọn backend nằm ở một chỗ:
+`CaptureBackendFactory.swift`.
 
 Người duyệt App Store không có máy ảnh. Ghi chú cho họ (điền tài khoản thử lúc nộp, không
 ghi vào repo):

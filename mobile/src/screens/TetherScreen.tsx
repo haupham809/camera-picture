@@ -23,6 +23,7 @@ import {
   type Selection,
 } from '../features/cull/selection';
 import { SelectionBar } from '../features/cull/SelectionBar';
+import { ManualAddress } from '../features/tether/ManualAddress';
 import { IconButton } from '../features/widgets';
 import type { BatchState } from '../state/batchEditor';
 import type { FeedStatus } from '../state/eventFeed';
@@ -574,6 +575,8 @@ function TetherPanel({ tether }: { tether: Tether }) {
           Đang tìm máy ảnh… Bật máy và cắm cáp USB-C, hoặc nối vào Wi-Fi của máy ảnh.
         </Text>
       ) : null}
+      {/* Cả khi đang tự nối lại: máy ảnh có thể đã nhận địa chỉ IP khác. */}
+      {!tether.camera ? <ManualAddress tether={tether} /> : null}
 
       {canRetry || tether.camera ? (
         <View style={s.actions}>

@@ -55,6 +55,19 @@ protocol CameraBackend: AnyObject {
     func readSettings(cameraID: String, completion: @escaping (Result<[String: Any], Error>) -> Void)
     func writeSetting(cameraID: String, key: String, valueJSON: String,
                       completion: @escaping (Result<Void, Error>) -> Void)
+
+    /// Nối được tới một địa chỉ người dùng tự nhập, cho mạng chặn Bonjour.
+    var acceptsManualAddress: Bool { get }
+    /// Chỉ ghi nhận địa chỉ; việc nối vẫn đi qua `connect` với id trả về.
+    func addCamera(address: String) throws -> CameraInfo
+    /// Nhật ký kết nối để người dùng gửi đi. Không được chứa nội dung ảnh, tên file hay số serial.
+    func debugLog() -> String?
+}
+
+extension CameraBackend {
+    var acceptsManualAddress: Bool { false }
+    func addCamera(address: String) throws -> CameraInfo { throw CaptureError.unsupported("nhập địa chỉ máy ảnh") }
+    func debugLog() -> String? { nil }
 }
 
 protocol CameraBackendDelegate: AnyObject {
@@ -68,6 +81,10 @@ protocol CameraBackendDelegate: AnyObject {
     /// đừng chặn giao diện chờ nó. Cả điểm hấp dẫn của tether nằm ở việc ảnh xuất
     /// hiện dưới một giây.
     func backend(_ backend: CameraBackend, didCapture item: CaptureItem, preview: LocalImage?)
+
+    /// Ảnh thu nhỏ của máy ảnh, vài KB, tới trước preview. Chỉ để lấp ô ảnh trên lưới: quá nhỏ
+    /// để xem hay để gửi lên máy chủ, nên không được đi qua tham số `preview` ở trên.
+    func backend(_ backend: CameraBackend, didLoadThumbnail image: LocalImage, itemID: String)
 
     /// Thông số đổi trên thân máy. `changed` chỉ chứa khoá vừa đổi, cùng bộ khoá
     /// với `readSettings`.
@@ -101,14 +118,19 @@ enum CameraCapability: String {
 
 enum CaptureErrorCode: String {
     case permissionDenied
-    /// Bản build này không có đường nào tới máy ảnh thật.
-    case cameraUnavailable
     case cameraBusy
     case connectionLost
     case unsupportedOperation
     case storageReadFailed
     case transferFailed
     case licenseInvalid
+    /// Người dùng chưa cho app dùng mạng cục bộ.
+    case localNetworkDenied
+    /// Không nối được tới địa chỉ đó, khác với đang nối mà mất.
+    case cameraUnreachable
+    /// Máy ảnh từ chối điện thoại này, thường vì chưa ghép đôi.
+    case pairingRejected
+    case deviceStorageFull
     case unknown
 }
 

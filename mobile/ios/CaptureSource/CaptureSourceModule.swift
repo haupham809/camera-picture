@@ -204,6 +204,33 @@ final class CaptureSourceModule: RCTEventEmitter {
         }
     }
 
+    @objc(discoveryOptions:rejecter:)
+    func discoveryOptions(resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        queue.async {
+            resolve(["manualAddress": self.backend.acceptsManualAddress, "debugLog": self.backend.debugLog() != nil])
+        }
+    }
+
+    @objc(addCamera:resolver:rejecter:)
+    func addCamera(address: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        queue.async {
+            self.settle(Result { try self.backend.addCamera(address: address).toDictionary() }, resolve, reject)
+        }
+    }
+
+    /// Trả đường dẫn file, để hộp chia sẻ của iOS gửi đi như một tệp đính kèm.
+    @objc(exportDebugLog:rejecter:)
+    func exportDebugLog(resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        queue.async {
+            self.settle(Result { () throws -> String in
+                guard let text = self.backend.debugLog() else { throw CaptureError.unsupported("nhật ký kết nối") }
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("hfoto-nhat-ky-may-anh.txt")
+                try Data(text.utf8).write(to: url, options: .atomic)
+                return url.absoluteString
+            }, resolve, reject)
+        }
+    }
+
     // MARK: - Trợ giúp
 
     /// Trả promise về JavaScript trên main queue.
@@ -245,6 +272,10 @@ extension CaptureSourceModule: CameraBackendDelegate {
         var payload: [String: Any] = ["type": "itemCaptured", "item": item.toDictionary()]
         if let preview { payload["preview"] = preview.toDictionary() }
         emit(payload)
+    }
+
+    func backend(_ backend: CameraBackend, didLoadThumbnail image: LocalImage, itemID: String) {
+        emit(["type": "itemThumbnail", "itemId": itemID, "handle": image.toDictionary()])
     }
 
     func backend(_ backend: CameraBackend, didChangeSettings changed: [String: Any]) {

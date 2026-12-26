@@ -10,7 +10,7 @@
 <li><strong>Địa chỉ mạng (IP):</strong> khi bạn đăng nhập thành công bằng mật khẩu, một mã băm ghép từ email và địa chỉ mạng, giữ 90 ngày kể từ lần đăng nhập gần nhất. Bộ đếm lượt đăng nhập sai chỉ nằm trong bộ nhớ, theo cửa sổ 15 phút. Chúng tôi không lưu địa chỉ dạng đọc được trong cơ sở dữ liệu.</li>
 <li><strong>Buổi chụp:</strong> tên buổi chụp, tên khách bạn nhập, thời gian, và màu bạn đặt cho buổi đó.</li>
 <li><strong>Thông tin của mọi ảnh trong buổi chụp:</strong> tên file, định dạng, dung lượng, giờ chụp, thông số chụp nếu có. Phần này được đồng bộ <em>kể cả khi bạn chọn “Chỉ trên máy”</em>; khi đó riêng file ảnh không được gửi lên.</li>
-<li><strong>Máy ảnh:</strong> hãng, đời máy, phiên bản firmware, cách kết nối và những gì máy hỗ trợ. Không có số máy (serial).</li>
+<li><strong>Máy ảnh:</strong> hãng, đời máy, phiên bản firmware, cách kết nối và những gì máy hỗ trợ. Số máy (serial) không được gửi lên dạng đọc được; nó chỉ góp vào một mã băm dùng làm mã của ảnh, để cùng một ảnh không bị nhập hai lần.</li>
 <li><strong>File ảnh:</strong> khi bạn chọn “Lưu trữ của hfoto”, ứng dụng gửi lên ảnh xem trước JPEG và bản xuất. File RAW ở lại trên thẻ nhớ. Ảnh xem trước là file do máy ảnh tạo: nếu máy ảnh ghi toạ độ vào ảnh thì toạ độ nằm trong file đó. Ứng dụng không tự lấy vị trí của điện thoại.</li>
 <li><strong>Chỉnh sửa:</strong> màu, cắt, số sao, cờ, và tối đa 50 phiên bản gần nhất của mỗi ảnh; preset của bạn, kể cả file .cube bạn tải lên.</li>
 <li><strong>Gợi ý chọn ảnh</strong> (khi bạn yêu cầu): số đo độ nét và độ sáng của ảnh. Không nhận diện khuôn mặt và không tạo dữ liệu sinh trắc học.</li>
@@ -34,7 +34,7 @@
 <p>Ai có link là xem được album, nên hãy đặt mật khẩu và hạn dùng phù hợp.</p>
 
 <h2>4. Dữ liệu nằm trên điện thoại</h2>
-<p>Mã phiên nằm trong Keychain. Ảnh xem trước và bản xuất tạm nằm trong bộ nhớ của ứng dụng. Quyền “Mạng cục bộ” chỉ để nối với máy ảnh; quyền “Thêm ảnh” chỉ để lưu bản xuất khi bạn bấm lưu, không đọc thư viện ảnh.</p>
+<p>Mã phiên nằm trong Keychain. Ảnh xem trước và bản xuất tạm nằm trong bộ nhớ của ứng dụng. Nhật ký kết nối máy ảnh chỉ rời điện thoại khi bạn tự chia sẻ nó. Quyền “Mạng cục bộ” chỉ để nối với máy ảnh; quyền “Thêm ảnh” chỉ để lưu bản xuất khi bạn bấm lưu, không đọc thư viện ảnh.</p>
 
 <h2>5. Dùng để làm gì, và gửi cho ai</h2>
 <p>Chúng tôi dùng dữ liệu trên để cung cấp chính các tính năng đó, giữ an toàn tài khoản và xử lý sự cố. Dữ liệu chỉ tới:</p>

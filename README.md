@@ -457,10 +457,14 @@ Hai khoá `Info.plist` mà script tự đặt không phải thủ tục: thiếu
 Wi-Fi **im lặng trả danh sách rỗng mãi mãi** — không lỗi, không cảnh báo.
 
 **Tầng capture chạy được ngay với `MockBackend`**: máy ảnh giả bắn ảnh về đều đặn,
-mô phỏng được cả rớt kết nối và trường hợp không có preview nhúng. Bản Release chỉ dùng nó
-khi người dùng bật Chế độ dùng thử. Nhờ vậy toàn bộ
-luồng app phát triển và kiểm thử được trước khi tích hợp CascableCore. Xem
+mô phỏng được cả rớt kết nối và trường hợp không có preview nhúng. Nhờ vậy toàn bộ
+luồng app phát triển và kiểm thử được mà không cần máy ảnh. Bản Release chỉ dùng nó khi
+người dùng bật Chế độ dùng thử. Xem
 [mobile/ios/CaptureSource/README.md](mobile/ios/CaptureSource/README.md).
+
+**Máy thật nối qua Wi-Fi bằng PTP/IP tự viết** (`PTPIPBackend`). Nó mới chạy với máy ảnh
+giả của dự án, **chưa với máy Nikon thật nào**; ai có máy hãy làm theo
+[docs/thu-may-anh.md](docs/thu-may-anh.md).
 
 Tầng JavaScript của capture kiểm thử được ngay trên Windows, không cần máy ảnh:
 

@@ -10,11 +10,8 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createDemoCaptureSource } from '@app/capture/demoCaptureSource';
-import type { CaptureEvent } from '@app/capture/types';
 import { DRIVE_LINK_PREFIX, parseDriveDeepLink } from '@app/state/driveLink';
 import { legalUrl } from '@app/state/legalLinks';
-import { TetherController, type TetherSnapshot } from '@app/state/tetherController';
 
 let passed = 0;
 let failed = 0;
@@ -101,9 +98,9 @@ for (const type of declared) check(`docs/release.md giải thích ${type}`, rele
 // --- máy ảnh giả ---
 
 const factory = read('mobile/ios/CaptureSource/CaptureBackendFactory.swift');
-const uses = ['CaptureSourceModule.swift', 'CameraBackend.swift', 'UnavailableBackend.swift']
-  .filter(f => /MockBackend\(\)/.test(read(`mobile/ios/CaptureSource/${f}`)));
-check('chỉ factory tạo máy ảnh giả', factory.includes('MockBackend()') && uses.length === 0, uses);
+check('module không tự chọn backend',
+  !/(Mock|Combined|PTPIP)Backend\(\)/.test(read('mobile/ios/CaptureSource/CaptureSourceModule.swift')));
+check('tắt dùng thử thì chỉ có máy ảnh thật', factory.includes('guard demo else { return PTPIPBackend() }'));
 check('bản phát hành mặc định tắt dùng thử', /#if DEBUG\s+true\s+#else\s+false\s+#endif/.test(factory));
 
 const codes = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map(m => m[1]!).sort().join();
@@ -117,29 +114,6 @@ const tsCodes = codes(
 );
 check('mã lỗi máy ảnh khớp giữa Swift và TypeScript', swiftCodes === tsCodes, { swiftCodes, tsCodes });
 
-// Bản build chưa nối được máy thật phải nói thẳng, không để màn hình "đang tìm" mãi.
-{
-  const demo = createDemoCaptureSource();
-  const listeners: ((e: CaptureEvent) => void)[] = [];
-  let snapshot: TetherSnapshot | undefined;
-  let stopped = false;
-  const it = new TetherController({
-    source: {
-      ...demo,
-      subscribe: l => (listeners.push(l), () => {}),
-      startDiscovery: () => () => void (stopped = true),
-    },
-    client: null,
-    sessionId: 's',
-    onChange: s => (snapshot = s),
-  });
-  it.start();
-  for (const l of listeners) l({ type: 'error', code: 'cameraUnavailable', message: '' });
-  check('nói rõ chưa kết nối được máy thật và chỉ sang dùng thử',
-    !!snapshot?.error?.includes('chưa kết nối được máy ảnh thật') && snapshot.error.includes('Chế độ dùng thử'), snapshot?.error);
-  check('thôi tìm máy', stopped && snapshot?.discovering === false);
-  it.dispose();
-}
 
 console.log(`\n${passed} đạt, ${failed} hỏng`);
 process.exit(failed === 0 ? 0 : 1);
