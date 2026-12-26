@@ -34,12 +34,16 @@ func (r *MemRepo) ByTransaction(_ context.Context, p Platform, txID string) (Ent
 	return e, nil
 }
 
-func (r *MemRepo) Upsert(_ context.Context, e Entitlement) error {
+func (r *MemRepo) Upsert(_ context.Context, e Entitlement) (Entitlement, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.byTx[txKey(e.Platform, e.TransactionID)] = e
-	return nil
+	key := txKey(e.Platform, e.TransactionID)
+	if cur, ok := r.byTx[key]; ok {
+		e = Merge(cur, e)
+	}
+	r.byTx[key] = e
+	return e, nil
 }
 
 func (r *MemRepo) OfUser(_ context.Context, userID string) ([]Entitlement, error) {

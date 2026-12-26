@@ -39,13 +39,13 @@ import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
 import { previewFiles } from './platform/previewFiles';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
-import { buyStorage, restorePurchases } from './state/purchases';
 import {
   useAuthProviders,
   useDeliveryProfile,
   useEditHistory,
   useObservable,
   usePresets,
+  usePurchases,
   useSessions,
   useSessionSync,
   useSessionTools,
@@ -77,7 +77,7 @@ export interface AppProps {
   captureSource?: CaptureSource | null;
   /** SDK Sign in with Apple / Google. */
   oidc?: OidcAdapter | null;
-  /** StoreKit / Play Billing. */
+  /** StoreKit / Play Billing. Trên iOS, index.js truyền vào platform/purchases.ts. */
   purchases?: PurchaseAdapter | null;
   /** Mở trang ngoài app. Mặc định là trình duyệt hệ thống. */
   openUrl?: (url: string) => Promise<unknown>;
@@ -373,24 +373,25 @@ function Shell({
     return () => sub?.remove();
   }, [signedIn]);
 
-  const purchaseActions = useMemo(
+  // --- gói dung lượng ---
+
+  const { store: shop, ...plans } = usePurchases(active, purchases, user?.id ?? null);
+  useEffect(() => {
+    if (plans.changes > 0) reloadStorage();
+  }, [plans.changes, reloadStorage]);
+  const shopActions = useMemo(
     () =>
-      purchases
+      shop
         ? {
-            offers: () => purchases.offers(),
-            buy: async (id: string) => {
-              const bought = await buyStorage(client, purchases, id);
-              if (bought) reloadStorage();
-              return bought;
-            },
-            restore: async () => {
-              const n = await restorePurchases(client, purchases);
-              if (n > 0) reloadStorage();
-              return n;
-            },
+            offers: () => shop.offers(),
+            buy: (id: string) => shop.buy(id),
+            restore: () => shop.restore(),
+            manage: () => shop.manage(),
+            openLegal: (page: 'terms' | 'privacy') =>
+              openUrl(`${baseUrl.replace(/\/+$/, '')}/legal/${page}`),
           }
         : null,
-    [purchases, client, reloadStorage],
+    [shop, openUrl, baseUrl],
   );
 
   // --- đăng nhập ---
@@ -854,7 +855,7 @@ function Shell({
             error={storage.error ? errorText(storage.error) : null}
             onRetry={storage.reload}
             onSelect={storage.select}
-            purchases={purchaseActions}
+            purchases={shopActions && { ...plans, ...shopActions }}
             drive={{
               open: async () => {
                 setDriveStatus(null);
