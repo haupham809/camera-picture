@@ -162,6 +162,11 @@ type EditRecord struct {
 	Rating    int            `json:"rating"`
 	Flagged   bool           `json:"flagged"`
 	Rejected  bool           `json:"rejected"`
+	// Tags là thẻ tự do của ảnh, đã chuẩn hoá bằng internal/tags: chữ thường, không
+	// trùng, sắp xếp theo điểm mã Unicode. Vắng mặt (hoặc rỗng) nghĩa là ảnh chưa có
+	// thẻ. Nằm trong bản ghi chỉnh sửa để đi cùng sao/cờ qua /changes, lịch sử và khôi
+	// phục — xem docs/tags.md.
+	Tags []string `json:"tags,omitempty"`
 
 	Revision  int64     `json:"revision"`
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -183,6 +188,8 @@ type EditHistoryEntry struct {
 	Rating    int            `json:"rating"`
 	Flagged   bool           `json:"flagged"`
 	Rejected  bool           `json:"rejected"`
+	// Tags là ảnh chụp của thẻ tại lúc ghi; khôi phục đọc lại trường này.
+	Tags []string `json:"tags,omitempty"`
 	// UpdatedByDevice là thiết bị đã ghi ra trạng thái này, để biết máy nào đã sửa.
 	UpdatedByDevice string    `json:"updatedByDevice,omitempty"`
 	RecordedAt      time.Time `json:"recordedAt"`
@@ -194,12 +201,16 @@ type EditHistoryResponse struct {
 }
 
 // PutEditRequest ghi chỉnh sửa cho một ảnh.
+//
+// Ghi đè NGUYÊN trạng thái (last-write-wins): client phải gửi lại cả tags, nếu không
+// việc chấm sao hay gắn cờ sẽ xoá sạch thẻ của ảnh. Bỏ trống tags là xoá hết thẻ.
 type PutEditRequest struct {
 	PresetID  string         `json:"presetId,omitempty"`
 	Overrides map[string]any `json:"overrides,omitempty"`
 	Rating    int            `json:"rating"`
 	Flagged   bool           `json:"flagged"`
 	Rejected  bool           `json:"rejected"`
+	Tags      []string       `json:"tags,omitempty"`
 	DeviceID  string         `json:"deviceId,omitempty"`
 }
 

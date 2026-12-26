@@ -23,6 +23,7 @@ import (
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
+	"github.com/hauph/camera/backend/internal/tags"
 )
 
 // maxBodyBytes chặn body quá lớn.
@@ -409,6 +410,14 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "rating phải trong khoảng 0..5")
 		return
 	}
+	// Chuẩn hoá ở đúng một chỗ: store chỉ lưu dữ liệu đã chuẩn, nên hai bản store
+	// cư xử giống nhau và luật chỉ nằm ở internal/tags (+ bản TS đối chiếu).
+	normalizedTags, err := tags.Normalize(req.Tags)
+	if err != nil {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
+		return
+	}
+	req.Tags = normalizedTags
 	if !s.checkPresetID(w, r, req.PresetID) {
 		return
 	}
@@ -468,6 +477,7 @@ func (s *Server) restoreEdit(w http.ResponseWriter, r *http.Request) {
 		Rating:    entry.Rating,
 		Flagged:   entry.Flagged,
 		Rejected:  entry.Rejected,
+		Tags:      entry.Tags,
 	})
 	if err != nil {
 		s.failStore(w, err, "PutEdit")
