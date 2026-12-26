@@ -31,6 +31,8 @@ export interface ShotView {
   rating: number;
   flagged: boolean;
   rejected: boolean;
+  /** Thẻ tự do của ảnh, đã chuẩn hoá. Vắng mặt là chưa có thẻ. */
+  tags?: string[];
   /** Bản gốc đã lên máy chủ chưa. `false` là trạng thái BÌNH THƯỜNG — phần lớn
    *  ảnh nằm trên thẻ suốt buổi chụp. Xem docs/adr/0001-capture-strategy.md. */
   originalUploaded: boolean;
@@ -95,6 +97,7 @@ export function toShotView(
     rating: edit?.rating ?? 0,
     flagged: edit?.flagged ?? false,
     rejected: edit?.rejected ?? false,
+    tags: edit?.tags ?? [],
     // Có bản gốc trên máy chủ nghĩa là asset tier `original` tồn tại. Không có
     // là bình thường, không phải lỗi đồng bộ.
     originalUploaded: !!img.assets?.original,

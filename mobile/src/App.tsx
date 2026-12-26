@@ -665,6 +665,7 @@ function Shell({
             error={editError}
             onDismissError={dismissEditError}
             onCull={action => cullShot(shot.id, action)}
+            onTagsChange={tags => void sync.putEdit(shot.id, { tags })}
             position={position(order, shot.id)}
             onPrevious={goTo(previousId(order, shot.id))}
             onNext={goTo(nextId(order, shot.id))}

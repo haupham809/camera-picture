@@ -10,6 +10,7 @@ import {
   countByShow,
   DEFAULT_FILTER,
   isFiltering,
+  tagCounts,
   type CullFilter,
 } from '../features/cull/filter';
 import {
@@ -219,7 +220,8 @@ export function TetherScreen({
       {tools && panel === 'filter' ? (
         <FilterBar
           filter={filter}
-          counts={countByShow(all, filter.minRating)}
+          counts={countByShow(all, filter.minRating, filter.tag)}
+          tags={tagCounts(all)}
           onChange={tools.onFilterChange}
         />
       ) : null}
