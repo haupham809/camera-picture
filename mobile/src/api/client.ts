@@ -7,6 +7,7 @@
  */
 
 import type { DeliveryProfile } from '../export/jpegMeta';
+import { contactSheetPath, type ContactSheetOptions } from './contactSheet';
 import {
   isMfaChallenge,
   type AuthErrorCode,
@@ -219,6 +220,7 @@ export type ApiErrorCode =
   | 'not_configured'
   | 'quota_exceeded'
   | 'not_linked'
+  | 'empty_session'
   | 'network';
 
 /**
@@ -593,6 +595,24 @@ export class ApiClient {
     const token = this.tokens.get();
     return {
       url: `${this.baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/xmp?adjustments=${adjustments}`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
+  /**
+   * Địa chỉ bảng ghép ảnh JPEG của buổi chụp, để phía native tự tải thành file.
+   *
+   * Cùng lý do với gói XMP: `request` chỉ đọc JSON, còn ảnh bảng ghép (vài trăm KB
+   * tới vài MB) đi thẳng từ máy chủ vào file qua `download` của module native —
+   * pixel không bao giờ nằm trong state React.
+   */
+  contactSheetSource(
+    sessionId: string,
+    opts: ContactSheetOptions = {},
+  ): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}${contactSheetPath(sessionId, opts)}`,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     };
   }

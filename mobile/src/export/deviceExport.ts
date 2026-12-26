@@ -1,4 +1,5 @@
 import type { ApiClient } from '../api/client';
+import { contactSheetFileName, type ContactSheetOptions } from '../api/contactSheet';
 import type { Adjustments } from '../color/adjust';
 import type { Crop } from '../color/crop';
 import type { PresetVisual } from '../color/GradedImageProps';
@@ -35,7 +36,10 @@ export interface DeviceRender {
 
 export interface DeviceExportDeps {
   files: ExportFiles;
-  client: Pick<ApiClient, 'downloadUrl' | 'requestUpload' | 'confirmAsset' | 'storageOptions' | 'sessionXmpSource'>;
+  client: Pick<
+    ApiClient,
+    'downloadUrl' | 'requestUpload' | 'confirmAsset' | 'storageOptions' | 'sessionXmpSource' | 'contactSheetSource'
+  >;
   /** Đổi `asset://` thành URL tải được. */
   resolveUri(uri: string): Promise<string | null>;
   render(
@@ -122,6 +126,21 @@ export class DeviceExporter {
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
       'Không tải được gói XMP',
+    );
+  }
+
+  /** Lấy bảng ghép ảnh JPEG của cả buổi rồi mở bảng chia sẻ để lưu hoặc gửi khách. */
+  async saveContactSheet(
+    sessionId: string,
+    title: string,
+    opts: ContactSheetOptions = {},
+  ): Promise<void> {
+    const { url, headers } = this.deps.client.contactSheetSource(sessionId, opts);
+    const name = contactSheetFileName(title, opts.page);
+    await this.withFile(
+      () => this.deps.files.download(url, headers, name),
+      uri => this.deps.share(uri, name),
+      'Không tải được bảng ghép ảnh',
     );
   }
 
