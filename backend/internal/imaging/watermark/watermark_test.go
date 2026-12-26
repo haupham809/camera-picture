@@ -78,3 +78,25 @@ func TestDrawStaysInCorner(t *testing.T) {
 		t.Error("chữ rỗng không được đổi ảnh")
 	}
 }
+
+func TestExportedFontHelpers(t *testing.T) {
+	for _, r := range []rune{'ệ', 'Đ', '—', '…', '·', ' ', '0'} {
+		if !HasGlyph(r) {
+			t.Errorf("HasGlyph(%q) = false, muốn true", r)
+		}
+	}
+	// Phông nhúng không có ký hiệu sao/cờ/emoji: bảng ghép phải tự vẽ hoặc đổi ký tự.
+	for _, r := range []rune{'★', '⚑', '📷'} {
+		if HasGlyph(r) {
+			t.Errorf("HasGlyph(%q) = true, muốn false", r)
+		}
+	}
+	f, err := NewFace(14)
+	if err != nil {
+		t.Fatalf("NewFace: %v", err)
+	}
+	if f == nil {
+		t.Fatal("NewFace trả nil")
+	}
+	f.Close()
+}
