@@ -22,6 +22,7 @@ import {
   decodeItem,
   type NativeEventEmitterLike,
 } from '@app/capture/createNativeCaptureSource';
+import { readFileSync } from 'node:fs';
 import { can, type CaptureErrorCode, type CaptureEvent } from '@app/capture/types';
 import type { Spec } from '@app/capture/NativeCaptureSource';
 
@@ -171,6 +172,18 @@ class FakeSpec {
     this.record('listItems', cameraId, after, limit);
     return this.settle('listItems') as Promise<Object[]>;
   }
+  discoveryOptions() {
+    this.record('discoveryOptions');
+    return this.settle('discoveryOptions') as Promise<Object>;
+  }
+  addCamera(address: string) {
+    this.record('addCamera', address);
+    return this.settle('addCamera') as Promise<Object>;
+  }
+  exportDebugLog() {
+    this.record('exportDebugLog');
+    return this.settle('exportDebugLog') as Promise<string>;
+  }
   fetchPreview(cameraId: string, itemId: string) {
     this.record('fetchPreview', cameraId, itemId);
     return this.settle('fetchPreview') as Promise<Object>;
@@ -298,6 +311,18 @@ async function main() {
     bytesTotal: 100,
   });
   check('transferProgress giữ số', progress?.type === 'transferProgress' && progress.bytesTotal === 100);
+
+  const thumb = decodeEvent({ type: 'itemThumbnail', itemId: 'i1', handle: HANDLE });
+  check('itemThumbnail mang ảnh', thumb?.type === 'itemThumbnail' && thumb.handle.uri === HANDLE.uri);
+
+  // Mã Swift gửi mà TypeScript không biết sẽ thành "lỗi không xác định" mà không ai hay.
+  const swift = readFileSync(new URL('../mobile/ios/CaptureSource/CameraBackend.swift', import.meta.url), 'utf8');
+  const codes = [...swift.split('enum CaptureErrorCode')[1]!.split('\n}')[0]!.matchAll(/^ {4}case (\w+)$/gm)].map((m) => m[1]!);
+  const lost = codes.filter((code) => {
+    const e = decodeEvent({ type: 'error', code, message: 'x' });
+    return e?.type !== 'error' || e.code !== code;
+  });
+  check('mọi mã lỗi của Swift đều có bên TypeScript', codes.length >= 12 && lost.length === 0, `${codes.length} mã, thiếu ${lost}`);
 
   expectThrows('loại sự kiện lạ thì ném', () => decodeEvent({ type: 'somethingNew' }));
 
@@ -464,6 +489,21 @@ async function main() {
     // không phải TypeError ở màn hình nào đó phía sau.
     spec.results.fetchOriginal = { uri: 'file:///x', width: 'to' };
     await expectRejects('payload trả về sai kiểu thành CaptureError', () => src.fetchOriginal('cam-1', 'i1'), 'unknown');
+  }
+
+  console.log('\nNhập địa chỉ và nhật ký');
+
+  {
+    const { spec, src } = newSource();
+    spec.results.discoveryOptions = { manualAddress: true, debugLog: false };
+    check('đọc được khả năng của đường capture', (await src.discoveryOptions!()).manualAddress === true);
+    spec.results.addCamera = { ...CAMERA, id: 'ptpip:host:192.168.1.1:15740', capabilities: [] };
+    const added = await src.addCamera!('192.168.1.1');
+    check('addCamera trả máy để nối', added.id.endsWith('192.168.1.1:15740') && spec.argsOf('addCamera')?.[0] === '192.168.1.1');
+    spec.rejectWith.addCamera = Object.assign(new Error('x'), { code: 'cameraUnreachable' });
+    await expectRejects('địa chỉ hỏng giữ nguyên mã lỗi', () => src.addCamera!('x'), 'cameraUnreachable');
+    spec.results.exportDebugLog = 'file:///tmp/log.txt';
+    check('nhật ký là một URI', (await src.exportDebugLog!()) === 'file:///tmp/log.txt');
   }
 
   console.log('\nTiến độ tải');

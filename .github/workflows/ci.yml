@@ -134,6 +134,18 @@ jobs:
         working-directory: preview
         run: npm run typecheck && npm run build
 
+  # Lõi PTP/IP dùng Network.framework và ImageIO nên chỉ chạy được trên macOS. Không cần
+  # thiết bị: máy ảnh giả nghe TCP ngay trong test.
+  ptpip:
+    name: PTP/IP (Swift)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: swift test
+        working-directory: mobile/ios/CaptureSource/PTPIP
+        run: swift test
+
   deploy:
     name: Production image và khôi phục sao lưu
     runs-on: ubuntu-latest
