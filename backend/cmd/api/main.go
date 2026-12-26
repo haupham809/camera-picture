@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -35,6 +36,7 @@ import (
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/migrate"
+	"github.com/hauph/camera/backend/internal/observe"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/secrets"
 	"github.com/hauph/camera/backend/internal/storage"
@@ -45,13 +47,29 @@ import (
 	"github.com/hauph/camera/backend/internal/store/pg"
 )
 
-func main() {
-	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
+// version do Dockerfile gắn lúc build, để biết chắc bản nào đang chạy.
+var version = "dev"
 
+func main() {
 	// Nạp .env nếu có. Biến môi trường đã đặt sẵn LUÔN thắng file, nên trên
 	// production và CI cấu hình thật không bao giờ bị một file lỡ tay commit đè lên.
-	if err := envfile.Load(); err != nil {
-		log.Warn("không đọc được .env", "err", err)
+	envErr := envfile.Load()
+
+	mode, err := appEnv(os.Getenv)
+	var logs slog.Handler = slog.NewTextHandler(os.Stdout, nil)
+	if mode == envProduction {
+		logs = slog.NewJSONHandler(os.Stdout, nil)
+	}
+	log := slog.New(logs)
+	if envErr != nil {
+		log.Warn("không đọc được .env", "err", envErr)
+	}
+	if err == nil && mode == envProduction {
+		err = checkProduction(os.Getenv)
+	}
+	if err != nil {
+		log.Error("cấu hình không dùng được, từ chối khởi động", "err", err)
+		os.Exit(1)
 	}
 
 	if err := run(log); err != nil {
@@ -60,20 +78,36 @@ func main() {
 	}
 }
 
+// Tổng hai hạn này phải nhỏ hơn stop_grace_period trong deploy/compose.yml, nếu không
+// Docker giết tiến trình giữa lúc đang dọn.
+const (
+	// httpDrain là thời gian cho request đang chạy kết thúc. ZIP dài hơn sẽ bị cắt.
+	httpDrain = 20 * time.Second
+	// workerDrain là thời gian cho worker trả việc đang dở về hàng đợi.
+	workerDrain = 10 * time.Second
+)
+
 func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	handler, cleanup, err := wire(ctx, log)
+	log.Info("khởi động", "version", version)
+	metrics := observe.NewMetrics()
+	metrics.Collect(func(_ context.Context, w *observe.Writer) {
+		w.Family("hfoto_build_info", "gauge", "Phiên bản đang chạy.")
+		w.Sample("hfoto_build_info", 1, "version", version)
+	})
+	a, err := wire(ctx, log, metrics)
+	defer a.cleanup()
 	if err != nil {
 		return err
 	}
-	defer cleanup()
 
 	addr := env("API_ADDR", ":8080")
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           handler,
+		Handler:           observe.HTTP(a.handler, metrics, log),
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Thiếu các trần này thì mỗi client gửi hoặc nhận nhỏ giọt giữ một kết nối vô
 		// thời hạn. Đặt rộng cho mạng di động chậm; file RAW đi thẳng lên nơi lưu trữ,
@@ -83,7 +117,20 @@ func run(log *slog.Logger) error {
 		IdleTimeout:  2 * time.Minute,
 	}
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
+	if maddr := env("METRICS_ADDR", ""); maddr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", metrics)
+		ms := &http.Server{Addr: maddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
+		go func() {
+			log.Info("số đo đang lắng nghe", "addr", maddr)
+			if err := ms.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("cổng số đo: %w", err)
+			}
+		}()
+		// Đóng sau cùng để còn xem được số đo trong lúc server đang tắt.
+		defer ms.Close()
+	}
 	go func() {
 		log.Info("api đang lắng nghe", "addr", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -97,13 +144,30 @@ func run(log *slog.Logger) error {
 	case <-ctx.Done():
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// Từ đây tín hiệu thứ hai giết hẳn tiến trình, để người vận hành không phải chờ.
+	stop()
+
+	// Thứ tự: thôi nhận khách mới, cắt SSE (hub đóng theo ctx, nếu không Shutdown đợi
+	// chúng tới hết hạn), chờ request đang chạy, chờ worker, rồi mới đóng pool. Worker
+	// thôi nhận việc ngay từ lúc có tín hiệu nên hai lượt chờ chồng lên nhau.
+	log.Info("đang tắt")
+	a.ready.Drain()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), httpDrain)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Error("tắt không sạch", "err", err)
+		log.Warn("hết giờ chờ, cắt các request còn lại", "err", err)
+		_ = srv.Close()
 	}
+	a.cleanup()
 	log.Info("đã dừng")
 	return nil
+}
+
+type app struct {
+	handler http.Handler
+	ready   *observe.Readiness
+	// cleanup luôn gọi được, kể cả khi wire trả lỗi, và gọi hai lần là vô hại.
+	cleanup func()
 }
 
 // wire dựng toàn bộ phụ thuộc từ biến môi trường.
@@ -114,13 +178,13 @@ func run(log *slog.Logger) error {
 //
 // Ngoại lệ là những cấu hình mà chạy tiếp NGUY HIỂM hơn dừng lại — ví dụ bật
 // Drive mà không có khoá mã hoá, vì khi đó refresh token sẽ nằm dạng thô.
-func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
+func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app, error) {
 	var cleanups []func()
-	cleanup := func() {
+	a := app{cleanup: sync.OnceFunc(func() {
 		for i := len(cleanups) - 1; i >= 0; i-- {
 			cleanups[i]()
 		}
-	}
+	})}
 
 	var (
 		pool         *pgxpool.Pool
@@ -132,6 +196,8 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		presetRepo   preset.Repo
 		deliveryRepo delivery.Repo
 		hub          = events.NewHub()
+		workers      []func(context.Context)
+		checks       []observe.Check
 	)
 
 	// Đọc khoá mã hoá trước, vì quyết định có bật Drive hay không phụ thuộc nó.
@@ -139,7 +205,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	if os.Getenv("STORAGE_SECRET_KEY") != "" {
 		c, err := secrets.FromEnv("STORAGE_SECRET_KEY")
 		if err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
 		cipher = c
 	}
@@ -147,19 +213,22 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
 		p, err := pgxpool.New(ctx, dsn)
 		if err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
 		pool = p
 		cleanups = append(cleanups, pool.Close)
 		if err := pool.Ping(ctx); err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
 
 		// Chạy migration lúc khởi động. Advisory lock trong migrate.Run xử lý
 		// trường hợp nhiều bản sao cùng khởi động khi rolling deploy.
 		if err := migrate.Run(ctx, pool); err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
+		checks = append(checks, observe.Check{Name: "postgres", Run: pool.Ping})
+		metrics.Collect(poolMetrics(pool))
+		metrics.Collect(queueMetrics(pool))
 		applied, _ := migrate.Applied(ctx, pool)
 		log.Info("cơ sở dữ liệu sẵn sàng", "migrations", len(applied))
 
@@ -168,7 +237,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		// TOTP trả 501 chứ không ghi dạng thô.
 		pgAuth := pg.NewAuthRepo(pool, time.Now).WithCipher(cipher)
 		authRepo = pgAuth
-		go purgeAuth(ctx, pgAuth, log)
+		workers = append(workers, func(ctx context.Context) { purgeAuth(ctx, pgAuth, log) })
 		billRepo = pg.NewBillingRepo(pool, time.Now)
 		presetRepo = pg.NewPresetRepo(pool)
 		deliveryRepo = pg.NewDeliveryRepo(pool)
@@ -217,13 +286,13 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	if certFile := os.Getenv("APPLE_ROOT_CERT_FILE"); certFile != "" {
 		bundleID := os.Getenv("APPLE_BUNDLE_ID")
 		if bundleID == "" {
-			return nil, cleanup, errors.New(
+			return a, errors.New(
 				"APPLE_ROOT_CERT_FILE được đặt nhưng thiếu APPLE_BUNDLE_ID — " +
 					"không kiểm bundle id thì hoá đơn hợp lệ của app KHÁC cũng được chấp nhận")
 		}
 		pemBytes, err := os.ReadFile(certFile)
 		if err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
 		env := os.Getenv("APPLE_ENVIRONMENT")
 		if env == "" {
@@ -239,7 +308,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 			Now:               time.Now,
 		})
 		if err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
 		appleVerifier = v
 		receiptVerifier = appstore.NewReceiptVerifier(v)
@@ -269,7 +338,7 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 
 	if ep := os.Getenv("MINIO_ENDPOINT"); ep != "" {
 		if storeRepo == nil {
-			return nil, cleanup, errors.New(
+			return a, errors.New(
 				"MINIO_ENDPOINT được đặt nhưng thiếu DATABASE_URL — " +
 					"không theo dõi được dung lượng đã dùng thì hạn mức là vô nghĩa")
 		}
@@ -279,16 +348,19 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 			SecretKey: os.Getenv("MINIO_SECRET_KEY"),
 			Bucket:    env("MINIO_BUCKET", "camera"),
 			UseSSL:    os.Getenv("MINIO_USE_SSL") == "true",
+			PublicURL: env("MINIO_PUBLIC_URL", ""),
+			Region:    env("MINIO_REGION", ""),
 		}, billSvc.QuotaBytes, mainStore)
 		if err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
 		if err := m.EnsureBucket(ctx); err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
 		managed = m
+		checks = append(checks, observe.Check{Name: "object_storage", Run: m.Ping})
 		providers = append(providers, m)
-		log.Info("provider managed sẵn sàng", "endpoint", ep)
+		log.Info("provider managed sẵn sàng", "endpoint", ep, "publicOrigin", m.PublicOrigin())
 	} else {
 		log.Warn("thiếu MINIO_ENDPOINT — lưu trữ do máy chủ quản lý bị tắt")
 	}
@@ -299,11 +371,11 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 			// Dừng hẳn chứ không tắt tính năng: chạy tiếp nghĩa là refresh token
 			// nằm dạng thô trong cơ sở dữ liệu, và token đó cho quyền đọc ghi
 			// Drive của người dùng gần như vô thời hạn.
-			return nil, cleanup, errors.New(
+			return a, errors.New(
 				"GOOGLE_DRIVE_CLIENT_ID được đặt nhưng thiếu STORAGE_SECRET_KEY — " +
 					"từ chối chạy vì refresh token sẽ không được mã hoá")
 		case storeRepo == nil:
-			return nil, cleanup, errors.New(
+			return a, errors.New(
 				"GOOGLE_DRIVE_CLIENT_ID được đặt nhưng thiếu DATABASE_URL — " +
 					"không có chỗ lưu refresh token bền vững")
 		}
@@ -344,10 +416,9 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	}
 
 	if _, err := sd.Registry.Get(storage.ProviderManaged); err == nil {
-		go sweepObjects(ctx, mainStore, sd.Registry, log)
+		workers = append(workers, func(ctx context.Context) { sweepObjects(ctx, mainStore, sd.Registry, log) })
 	}
 
-	var workers []func(context.Context)
 	if pool != nil {
 		workers = append(workers, func(ctx context.Context) {
 			events.Listen(ctx, pool.Config().ConnConfig, hub, log)
@@ -380,19 +451,15 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 
 	// --- album cho khách ---
 	if base := env("PUBLIC_BASE_URL", ""); base != "" && managed != nil {
-		scheme := "http://"
-		if os.Getenv("MINIO_USE_SSL") == "true" {
-			scheme = "https://"
-		}
 		d := gallery.Deps{
 			Repo:          gallery.NewPGRepo(pool),
 			PublicBaseURL: base,
-			ImageOrigins:  []string{scheme + os.Getenv("MINIO_ENDPOINT")},
+			ImageOrigins:  []string{managed.PublicOrigin()},
 			Now:           time.Now,
 			ClientIP:      fromHeader,
 		}
 		if err := srv.SetGallery(d, managed); err != nil {
-			return nil, cleanup, err
+			return a, err
 		}
 	} else if base == "" {
 		log.Warn("thiếu PUBLIC_BASE_URL — chia sẻ album cho khách bị tắt")
@@ -411,14 +478,27 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 				run(wctx)
 			}()
 		}
-		cleanups = append(cleanups, func() { cancel(); wg.Wait() })
+		cleanups = append(cleanups, func() {
+			cancel()
+			done := make(chan struct{})
+			go func() { wg.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(workerDrain):
+				// Việc dở sẽ được giành lại sau khi hết hạn giữ, nên bỏ đi là an toàn.
+				log.Warn("worker không dừng kịp, bỏ qua")
+			}
+		})
 	}
 
 	origins := splitEnv("CORS_ORIGINS")
 	if slices.Contains(origins, "*") {
 		log.Warn("CORS_ORIGINS không hỗ trợ \"*\" — hãy liệt kê từng origin")
 	}
-	return api.CORS(origins, srv.Routes()), cleanup, nil
+	a.ready = observe.NewReadiness(log, checks...)
+	srv.SetReady(a.ready)
+	a.handler = api.CORS(origins, srv.Routes())
+	return a, nil
 }
 
 // clientIP đọc địa chỉ người xem từ header do reverse proxy ghi.
