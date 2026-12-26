@@ -12,6 +12,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/billing"
+	"github.com/hauph/camera/backend/internal/billing/billingtest"
 	"github.com/hauph/camera/backend/internal/secrets"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/storage/gdrive"
@@ -312,6 +313,13 @@ func TestSelectionDefaultsToDevice(t *testing.T) {
 
 // --- billing ---
 
+func TestBillingConformance(t *testing.T) {
+	billingtest.Run(t, func(t *testing.T) (billing.Repo, func() string) {
+		s := newStore(t).(*pgStore)
+		return pg.NewBillingRepo(s.pool, time.Now), func() string { return s.TestUserID(t) }
+	})
+}
+
 // TestTransactionOwnerIsImmutable: ràng buộc phải nằm ở CƠ SỞ DỮ LIỆU, không chỉ
 // ở tầng ứng dụng. Nếu ON CONFLICT cập nhật cả user_id, kẻ tấn công gửi lại hoá
 // đơn của người khác sẽ cướp được quyền lợi ngay ở tầng SQL, bỏ qua mọi kiểm tra
@@ -330,7 +338,7 @@ func TestTransactionOwnerIsImmutable(t *testing.T) {
 		Platform: billing.PlatformApple, TransactionID: "tx-1", UserID: buyer.ID,
 		ProductID: "storage_1tb_monthly", StorageBytes: 1024 * (1 << 30), ExpiresAt: exp,
 	}
-	if err := repo.Upsert(ctx, base); err != nil {
+	if _, err := repo.Upsert(ctx, base); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
 
@@ -338,7 +346,7 @@ func TestTransactionOwnerIsImmutable(t *testing.T) {
 	// vượt qua tầng Go.
 	hijack := base
 	hijack.UserID = other.ID
-	if err := repo.Upsert(ctx, hijack); err != nil {
+	if _, err := repo.Upsert(ctx, hijack); err != nil {
 		t.Fatalf("Upsert lần 2: %v", err)
 	}
 

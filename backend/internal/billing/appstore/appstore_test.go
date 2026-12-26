@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -65,6 +66,7 @@ func makeCA(t *testing.T, cn string, parent *x509.Certificate, parentKey *ecdsa.
 		NotBefore:             notBefore,
 		NotAfter:              notAfter,
 		IsCA:                  true,
+		ExtraExtensions:       marker(oidAppStoreIntermediate),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 	}
@@ -92,12 +94,13 @@ func makeLeaf(t *testing.T, cn string, parent *x509.Certificate, parentKey *ecds
 		t.Fatalf("sinh khoá: %v", err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: serial(t),
-		Subject:      pkix.Name{CommonName: cn},
-		NotBefore:    notBefore,
-		NotAfter:     notAfter,
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+		SerialNumber:    serial(t),
+		Subject:         pkix.Name{CommonName: cn},
+		NotBefore:       notBefore,
+		NotAfter:        notAfter,
+		KeyUsage:        x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+		ExtraExtensions: marker(oidAppStoreLeaf),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
 	if err != nil {
@@ -108,6 +111,10 @@ func makeLeaf(t *testing.T, cn string, parent *x509.Certificate, parentKey *ecds
 		t.Fatalf("đọc chứng thư lá: %v", err)
 	}
 	return key, cert
+}
+
+func marker(oid asn1.ObjectIdentifier) []pkix.Extension {
+	return []pkix.Extension{{Id: oid, Value: asn1.NullBytes}}
 }
 
 func serial(t *testing.T) *big.Int {
@@ -147,6 +154,7 @@ func txPayload() map[string]any {
 		"transactionId":         "2000000987654321",
 		"expiresDate":           now.Add(30 * 24 * time.Hour).UnixMilli(),
 		"purchaseDate":          now.UnixMilli(),
+		"signedDate":            now.UnixMilli(),
 		"type":                  "Auto-Renewable Subscription",
 		"environment":           "Production",
 	}
@@ -465,5 +473,105 @@ func TestConfigValidation(t *testing.T) {
 		AppleRootCertsPEM: []byte("không phải PEM"), BundleID: testBundleID,
 	}); err == nil {
 		t.Error("PEM hỏng mà không báo lỗi")
+	}
+}
+
+// TestRejectsAppleCertNotForAppStore: chuỗi bắt nguồn từ ĐÚNG gốc Apple nhưng là chứng
+// thư cấp cho nhà phát triển. Họ giữ khoá riêng nên ký được bất cứ thứ gì.
+func TestRejectsAppleCertNotForAppStore(t *testing.T) {
+	from, to := time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour)
+	rootKey, root := makeCA(t, "Test Apple Root CA", nil, nil, from, to)
+	interKey, inter := makeCA(t, "Test Developer Relations", root, rootKey, from, to)
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: serial(t), Subject: pkix.Name{CommonName: "Payment Processing"},
+		NotBefore: from, NotAfter: to, KeyUsage: x509.KeyUsageDigitalSignature,
+	}, inter, &key.PublicKey, interKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &chain{
+		rootPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw}),
+		certs:   []*x509.Certificate{leaf, inter, root}, leafKey: key,
+	}
+	if _, err := newVerifier(t, c).VerifyTransaction(c.sign(t, txPayload())); err == nil {
+		t.Fatal("chấp nhận hoá đơn ký bằng chứng thư nhà phát triển")
+	}
+}
+
+func TestSandboxOnlyForListedAccounts(t *testing.T) {
+	c := newChain(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+	const reviewer = "0190aaaa-0000-7000-8000-000000000001"
+	v, err := New(Config{
+		AppleRootCertsPEM: c.rootPEM, BundleID: testBundleID, Environment: "Production",
+		SandboxAccounts: []string{reviewer},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	try := func(change map[string]any) error {
+		p := txPayload()
+		p["environment"] = "Sandbox"
+		for k, val := range change {
+			p[k] = val
+		}
+		_, err := v.VerifyTransaction(c.sign(t, p))
+		return err
+	}
+	if err := try(map[string]any{"appAccountToken": strings.ToUpper(reviewer)}); err != nil {
+		t.Errorf("tài khoản thử bị từ chối: %v", err)
+	}
+	for name, change := range map[string]map[string]any{
+		"không có mã tài khoản": {},
+		"tài khoản khác":        {"appAccountToken": "0190aaaa-0000-7000-8000-000000000002"},
+		"chia sẻ gia đình":      {"appAccountToken": reviewer, "inAppOwnershipType": "FAMILY_SHARED"},
+		"môi trường Xcode":      {"appAccountToken": reviewer, "environment": "Xcode"},
+	} {
+		if try(change) == nil {
+			t.Errorf("%s: nhận giao dịch miễn phí trên production", name)
+		}
+	}
+}
+
+func TestNotificationCarriesGraceAndBuyer(t *testing.T) {
+	c := newChain(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+	v := newVerifier(t, c)
+	grace := time.Now().Add(16 * 24 * time.Hour).Truncate(time.Millisecond)
+	tx := txPayload()
+	tx["appAccountToken"], tx["inAppOwnershipType"] = "nguoi-mua", "PURCHASED"
+	notify := func(renewal string) (string, error) {
+		p, _, err := v.VerifyNotification(c.sign(t, map[string]any{
+			"notificationType": "DID_FAIL_TO_RENEW", "subtype": "GRACE_PERIOD",
+			"data": map[string]any{
+				"signedTransactionInfo": c.sign(t, tx), "signedRenewalInfo": renewal,
+			},
+		}))
+		if err == nil && (p.AccountToken != "nguoi-mua" || p.FamilyShared || p.PurchasedAt.IsZero() || p.SignedAt.IsZero()) {
+			t.Errorf("thiếu dữ liệu: %+v", p)
+		}
+		if p.GraceExpiresAt.Equal(grace) {
+			return "có ân hạn", err
+		}
+		return "", err
+	}
+	info := map[string]any{"originalTransactionId": "2000000123456789", "gracePeriodExpiresDate": grace.UnixMilli()}
+	if got, err := notify(c.sign(t, info)); err != nil || got == "" {
+		t.Errorf("ân hạn không được đọc: %v", err)
+	}
+	attacker := newChain(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+	if _, err := notify(attacker.sign(t, info)); err == nil {
+		t.Error("nhận thông tin gia hạn do người khác ký")
+	}
+	info["originalTransactionId"] = "thue-bao-khac"
+	if got, err := notify(c.sign(t, info)); err != nil || got != "" {
+		t.Errorf("ân hạn của thuê bao khác: %q %v", got, err)
 	}
 }

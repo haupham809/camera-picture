@@ -383,7 +383,8 @@ bản sao cùng lúc vẫn an toàn.
 | `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `CLIENT_IP_HEADER` | Gọi API từ trình duyệt; link album cho khách |
 | `GOOGLE_DRIVE_FOLDER` | Tên thư mục gốc trên Drive. Mặc định `hfoto` |
 | `LEGAL_COMPANY_NAME`, `LEGAL_COMPANY_ADDRESS`, `LEGAL_SUPPORT_EMAIL`, `LEGAL_DATA_LOCATION` | Trang `/legal/*`. Thiếu thì trang hiện rõ chỗ trống |
-| `APPLE_ROOT_CERT_FILE`, `APPLE_BUNDLE_ID`, `APPLE_ENVIRONMENT` | Xác minh hoá đơn App Store. Thiếu thì **mọi hoá đơn bị từ chối** |
+| `APPLE_ROOT_CERT_FILE`, `APPLE_BUNDLE_ID`, `APPLE_ENVIRONMENT` | Xác minh hoá đơn App Store. Thiếu thì **mọi hoá đơn bị từ chối** và app không bán gói |
+| `APPLE_SANDBOX_USER_IDS` | Tài khoản thử được mua bằng Sandbox trên server Production (App Review, TestFlight) |
 
 Thiếu nhóm nào thì endpoint tương ứng trả **501** kèm mã `not_configured`, chứ
 không sập lúc khởi động — client ẩn nút thay vì báo lỗi.
@@ -398,7 +399,9 @@ và chuỗi chứng thư trước khi cấp quyền lợi.
 Điểm cần hiểu: **chuỗi chứng thư nằm ngay trong header `x5c` của chính JWS cần
 kiểm.** Kẻ tấn công tự dựng chuỗi của hắn và ký một JWS trông hoàn toàn hợp lệ —
 mọi phép kiểm chữ ký đơn thuần đều nói "đúng". Thứ duy nhất phân biệt được là
-chuỗi đó có bắt nguồn từ **chứng thư gốc của Apple mà ta tự cấu hình** hay không.
+chuỗi đó có bắt nguồn từ **chứng thư gốc của Apple mà ta tự cấu hình** hay không, và có
+mang dấu riêng của App Store hay không: cùng gốc đó Apple còn cấp chứng thư cho nhà phát
+triển, và họ giữ khoá riêng.
 
 Tải Apple Root CA - G3 từ [apple.com/certificateauthority](https://www.apple.com/certificateauthority/)
 và trỏ `APPLE_ROOT_CERT_FILE` vào đó. Không tải lúc chạy: ai kiểm soát được đường
@@ -406,6 +409,21 @@ mạng sẽ thay được gốc tin cậy, và khi ấy toàn bộ lớp xác mi
 
 Webhook `POST /v1/billing/apple/notifications` **cố ý không yêu cầu xác thực** —
 Apple không có token của ta. Bảo vệ ở đây là chính chữ ký JWS.
+
+### Gói thay đổi thế nào
+
+| Chuyện xảy ra | Kết quả |
+|---|---|
+| Hoá đơn của tài khoản khác | 409. App gắn id người dùng vào giao dịch lúc mua (`appAccountToken`) |
+| Mua ngoài app, chưa gắn tài khoản | Tài khoản đầu tiên gửi hoá đơn nhận gói |
+| Nâng hoặc hạ gói | Gói mới thay gói cũ. Trong một nhóm thuê bao chỉ tính MỘT gói, không cộng |
+| Thông báo tới trễ, lặp, đảo thứ tự | Kỳ mới hơn thắng; cùng kỳ thì bản ký sau thắng |
+| Không trừ được tiền gia hạn | Dùng tiếp tới hết ân hạn của Apple; không bật ân hạn thì dừng ở ngày hết hạn |
+| Hoàn tiền, rời nhóm gia đình | Mất gói ngay. Gửi lại hoá đơn cũ không khôi phục được |
+| Gói kết thúc khi đang dùng quá mức miễn phí | **Không xoá gì.** Xem và tải về bình thường, chỉ không nhận ảnh mới |
+
+Luật nằm ở `billing.Merge` và `billing.Service.Active`. Phần iOS và cách thử:
+[mobile/ios/Store](mobile/ios/Store/README.md).
 
 ## Chạy ứng dụng
 
@@ -547,7 +565,7 @@ cd preview && npx tsx capture-test.ts
 | Dự án Xcode | ✅ Build và mở được trên simulator iOS 27.3 (Xcode 27.3), hiện màn hình đăng nhập; **chưa chạy trên máy thật** |
 | Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
 | Đăng nhập Apple/Google | ⚠️ Có trong app iOS nhưng **chưa thử với Apple/Google thật**; tắt mặc định, xem `mobile/ios/SignIn/README.md` |
-| IAP | ⚠️ Server xong; app cần thư viện native |
+| Mua gói dung lượng (iOS) | ⚠️ Test bằng StoreKitTest trên simulator; **chưa mua thử qua Sandbox của Apple** |
 | Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |
 | Giữ đăng nhập | ⚠️ iOS: đã viết bằng Keychain, **chưa chạy trên máy thật**. Android: tắt app là phải đăng nhập lại |
 | Google Drive | ⚠️ Xem, xuất, chọn ảnh và album đều chạy, nhưng mới test với Google giả; phần tải ảnh native **chưa chạy trên máy thật** |

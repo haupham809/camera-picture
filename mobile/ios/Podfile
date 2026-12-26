@@ -24,6 +24,7 @@ target 'CameraPicture' do
   pod 'ImageExport', :path => './ImageExport'
   pod 'SecureStore', :path => './SecureStore'
   pod 'SignIn', :path => './SignIn'
+  pod 'Store', :path => './Store'
 
   use_react_native!(
     :path => config[:reactNativePath],

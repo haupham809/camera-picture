@@ -7,7 +7,7 @@
 | Đợt | 1 |
 | Migration được cấp | — |
 | Vùng file chính | mobile/ios/CameraPicture, CaptureSourceModule.swift, mobile/index.js, backend/internal/legal (mới) |
-| Pull request | — |
+| Pull request | #26 |
 
 ## Vì sao
 

@@ -42,6 +42,8 @@ func TestCheckProduction(t *testing.T) {
 		{"album http", "PUBLIC_BASE_URL", "http://api.example.com", "PUBLIC_BASE_URL"},
 		{"thiếu PUBLIC_BASE_URL", "PUBLIC_BASE_URL", "", "PUBLIC_BASE_URL"},
 		{"thiếu header địa chỉ", "CLIENT_IP_HEADER", "", "CLIENT_IP_HEADER"},
+		{"hoá đơn Xcode tự ký", "APPLE_ENVIRONMENT", "Xcode", "APPLE_ENVIRONMENT"},
+		{"hoá đơn Xcode chữ thường", "APPLE_ENVIRONMENT", "xcode", "APPLE_ENVIRONMENT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := maps.Clone(goodProduction())

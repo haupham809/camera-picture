@@ -2381,6 +2381,8 @@ PODS:
   - SignIn (0.1.0):
     - React-Core
   - SocketRocket (0.7.1)
+  - Store (0.1.0):
+    - React-Core
   - Yoga (0.0.0)
 
 DEPENDENCIES:
@@ -2463,6 +2465,7 @@ DEPENDENCIES:
   - SecureStore (from `./SecureStore`)
   - SignIn (from `./SignIn`)
   - SocketRocket (~> 0.7.1)
+  - Store (from `./Store`)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
 
 SPEC REPOS:
@@ -2625,6 +2628,8 @@ EXTERNAL SOURCES:
     :path: "./SecureStore"
   SignIn:
     :path: "./SignIn"
+  Store:
+    :path: "./Store"
   Yoga:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
@@ -2707,8 +2712,9 @@ SPEC CHECKSUMS:
   SecureStore: 2359285a7083bfafbf772cef4a6e9c38158e0d09
   SignIn: e011c284bb6ffe083a4a13a2ae33e23fdbd3c87f
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748
+  Store: df6196718b477d2eeab8e26c75e3d39fd0867324
   Yoga: 922d794dce2af9c437f864bf4093abfa7a131adb
 
-PODFILE CHECKSUM: 59305c82d65b5839d984820c3846fc5412aef254
+PODFILE CHECKSUM: 13ed9f415fd68d2881871bd341f050c7b1e3104c
 
 COCOAPODS: 1.15.2

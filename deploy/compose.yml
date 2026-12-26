@@ -76,6 +76,7 @@ services:
       APPLE_ROOT_CERT_FILE: ${APPLE_ROOT_CERT_FILE:-}
       APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-}
       APPLE_ENVIRONMENT: ${APPLE_ENVIRONMENT:-Production}
+      APPLE_SANDBOX_USER_IDS: ${APPLE_SANDBOX_USER_IDS:-}
     volumes:
       # Chỗ đặt chứng thư gốc của Apple; xem deploy/.env.example.
       - ./certs:/certs:ro

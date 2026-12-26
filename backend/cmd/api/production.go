@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/hauph/camera/backend/internal/billing/appstore"
 )
 
 const (
@@ -80,6 +82,9 @@ func checkProduction(getenv func(string) string) error {
 	}
 	if get("CLIENT_IP_HEADER") == "" {
 		bad("thiếu CLIENT_IP_HEADER: mọi người dùng bị tính chung địa chỉ của proxy, một người gõ sai mật khẩu sẽ khoá tất cả")
+	}
+	if strings.EqualFold(get("APPLE_ENVIRONMENT"), appstore.EnvironmentXcode) {
+		bad("APPLE_ENVIRONMENT không được là Xcode: hoá đơn do máy phát triển tự ký sẽ được chấp nhận")
 	}
 	return errors.Join(errs...)
 }
