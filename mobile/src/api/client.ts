@@ -7,6 +7,7 @@
  */
 
 import type { DeliveryProfile } from '../export/jpegMeta';
+import { contactSheetPath, type ContactSheetOptions } from './contactSheet';
 import {
   isMfaChallenge,
   type AuthErrorCode,
@@ -129,6 +130,9 @@ export interface EditRecord {
   rating: number;
   flagged: boolean;
   rejected: boolean;
+  /** Thẻ tự do của ảnh, đã chuẩn hoá (chữ thường, không trùng, đã sắp xếp).
+   *  Vắng mặt nghĩa là ảnh chưa có thẻ. */
+  tags?: string[];
   revision: number;
   updatedAt: string;
   updatedByDevice?: string;
@@ -144,6 +148,7 @@ export interface EditHistoryEntry {
   rating: number;
   flagged: boolean;
   rejected: boolean;
+  tags?: string[];
   updatedByDevice?: string;
   recordedAt: string;
 }
@@ -153,6 +158,25 @@ export interface BatchImagesResponse {
   created: number;
   updated: number;
   revision: number;
+}
+
+/** Đổi tên hàng loạt theo mẫu. `start` vắng mặt nghĩa là 1. */
+export interface RenameImagesRequest {
+  pattern: string;
+  start?: number;
+  /** Vắng mặt hoặc rỗng nghĩa là mọi ảnh chưa xoá của buổi chụp. */
+  imageIds?: string[];
+}
+
+export interface RenamedImage {
+  id: string;
+  oldFilename: string;
+  newFilename: string;
+}
+
+export interface RenameImagesResponse {
+  renamed: RenamedImage[];
+  count: number;
 }
 
 export interface ChangesResponse {
@@ -170,6 +194,8 @@ export interface PutEditRequest {
   rating: number;
   flagged: boolean;
   rejected: boolean;
+  /** Ghi đè NGUYÊN trạng thái: bỏ trống hoặc [] là xoá hết thẻ. */
+  tags?: string[];
   deviceId?: string;
 }
 
@@ -211,6 +237,43 @@ export interface PresetRecord {
 }
 
 // ---------------------------------------------------------------------------
+// Nhật ký hoạt động — phản chiếu backend/internal/audit
+// ---------------------------------------------------------------------------
+
+/** Mã ổn định do server cấp; đừng so khớp chữ hiển thị. */
+export type AuditAction =
+  | 'auth.signup'
+  | 'auth.signin'
+  | 'auth.signin_totp'
+  | 'auth.signin_oidc'
+  | 'auth.signout_everywhere'
+  | 'auth.totp_enable'
+  | 'auth.totp_disable'
+  | 'auth.totp_backup_codes'
+  | 'session.delete'
+  | 'image.delete'
+  | 'preset.create'
+  | 'preset.delete'
+  | 'storage.select';
+
+/** Một hoạt động tài khoản. Metadata chỉ gồm các khoá an toàn (provider/factor/kind). */
+export interface AuditEvent {
+  id: string;
+  userId: string;
+  action: AuditAction | string;
+  targetKind?: string;
+  targetId?: string;
+  metadata?: Record<string, string>;
+  createdAt: string;
+}
+
+export interface AuditPage {
+  events: AuditEvent[];
+  /** Con trỏ mờ cho trang sau; vắng/rỗng khi đã hết. */
+  nextBefore?: string;
+}
+
+// ---------------------------------------------------------------------------
 // Lỗi
 // ---------------------------------------------------------------------------
 
@@ -220,6 +283,7 @@ export type ApiErrorCode =
   | 'not_configured'
   | 'quota_exceeded'
   | 'not_linked'
+  | 'empty_session'
   | 'network';
 
 /**
@@ -522,6 +586,14 @@ export class ApiClient {
     return this.request<DeliveryProfile>('PUT', '/v1/me/delivery-profile', profile);
   }
 
+  /** Nhật ký hoạt động của tài khoản, mới nhất trước. `before` là `nextBefore` trang trước. */
+  async listAudit(opts: { limit?: number; before?: string } = {}): Promise<AuditPage> {
+    const q = [`limit=${opts.limit ?? 50}`];
+    if (opts.before) q.push(`before=${encodeURIComponent(opts.before)}`);
+    const page = await this.request<AuditPage>('GET', `/v1/audit?${q.join('&')}`);
+    return { events: page.events ?? [], nextBefore: page.nextBefore ?? '' };
+  }
+
   // --- buổi chụp và đồng bộ ---
 
   /** Một trang buổi chụp, mới nhất trước. `before` là `nextBefore` của trang trước. */
@@ -576,6 +648,21 @@ export class ApiClient {
     );
   }
 
+  /**
+   * Đổi tên hàng loạt ảnh theo mẫu (xem docs/batch-rename.md).
+   *
+   * Nguyên tử: hoặc mọi ảnh đổi tên, hoặc không ảnh nào. Tên mới tới mọi thiết
+   * bị qua /changes như mọi thay đổi khác.
+   */
+  async renameImages(sessionId: string, req: RenameImagesRequest): Promise<RenameImagesResponse> {
+    const res = await this.request<RenameImagesResponse>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/rename-images`,
+      req,
+    );
+    return { renamed: res.renamed ?? [], count: res.count ?? 0 };
+  }
+
   changes(sessionId: string, since: number, limit = 200): Promise<ChangesResponse> {
     const q = `?since=${since}&limit=${limit}`;
     return this.request<ChangesResponse>(
@@ -594,6 +681,24 @@ export class ApiClient {
     const token = this.tokens.get();
     return {
       url: `${this.baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/xmp?adjustments=${adjustments}`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
+  /**
+   * Địa chỉ bảng ghép ảnh JPEG của buổi chụp, để phía native tự tải thành file.
+   *
+   * Cùng lý do với gói XMP: `request` chỉ đọc JSON, còn ảnh bảng ghép (vài trăm KB
+   * tới vài MB) đi thẳng từ máy chủ vào file qua `download` của module native —
+   * pixel không bao giờ nằm trong state React.
+   */
+  contactSheetSource(
+    sessionId: string,
+    opts: ContactSheetOptions = {},
+  ): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}${contactSheetPath(sessionId, opts)}`,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     };
   }

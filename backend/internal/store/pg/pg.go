@@ -20,6 +20,7 @@ import (
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/store"
+	"github.com/hauph/camera/backend/internal/tags"
 )
 
 const defaultLimit = 500
@@ -541,7 +542,8 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			       i.deleted_at IS NOT NULL AS deleted, i.updated_at,
 			       NULL::uuid AS preset_id, NULL::jsonb AS overrides,
 			       NULL::smallint AS rating, NULL::boolean AS flagged,
-			       NULL::boolean AS rejected, NULL::text AS device
+			       NULL::boolean AS rejected, NULL::text AS device,
+			       '{}'::text[] AS tags
 			FROM images i
 			WHERE i.session_id = $1 AND i.revision > $2
 
@@ -551,7 +553,7 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			       NULL::uuid, NULL, NULL::jsonb,
 			       false, e.updated_at,
 			       e.preset_id, e.overrides, e.rating, e.flagged, e.rejected,
-			       e.updated_by_device
+			       e.updated_by_device, COALESCE(e.tags, '{}')
 			FROM image_edits e
 			JOIN images i2 ON i2.id = e.image_id
 			WHERE i2.session_id = $1 AND e.revision > $2
@@ -597,10 +599,11 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			rating                     *int16
 			flagged, rejected          *bool
 			device                     *string
+			editTags                   []string
 		)
 		if err := rows.Scan(&rev, &kind, &imageID, &clientID, &filename, &format,
 			&byteSize, &capturedAt, &isRaw, &cameraID, &exif, &look, &deleted, &updatedAt,
-			&presetID, &overrides, &rating, &flagged, &rejected, &device); err != nil {
+			&presetID, &overrides, &rating, &flagged, &rejected, &device, &editTags); err != nil {
 			return protocol.ChangesResponse{}, fmt.Errorf("đọc dòng thay đổi: %w", err)
 		}
 
@@ -651,6 +654,9 @@ func (s *Store) Changes(ctx context.Context, sessionID string, since int64, limi
 			}
 			if device != nil {
 				rec.UpdatedByDevice = *device
+			}
+			if len(editTags) > 0 {
+				rec.Tags = editTags
 			}
 			resp.Edits = append(resp.Edits, rec)
 		}
@@ -747,12 +753,19 @@ func (s *Store) PutEdit(ctx context.Context, imageID string, in protocol.PutEdit
 		// giữa đọc và ghi.
 		var prev protocol.EditRecord
 		err = tx.QueryRow(ctx, `
-			SELECT COALESCE(preset_id::text, ''), overrides, rating, flagged, rejected
+			SELECT COALESCE(preset_id::text, ''), overrides, rating, flagged, rejected,
+			       COALESCE(tags, '{}')
 			FROM image_edits WHERE image_id = $1`, imageID).
-			Scan(&prev.PresetID, &prev.Overrides, &prev.Rating, &prev.Flagged, &prev.Rejected)
+			Scan(&prev.PresetID, &prev.Overrides, &prev.Rating, &prev.Flagged, &prev.Rejected, &prev.Tags)
 		hasPrev := err == nil
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("đọc chỉnh sửa hiện tại: %w", err)
+		}
+
+		// Cột text[] NOT NULL: nil của Go phải thành mảng rỗng, không phải NULL.
+		editTags := in.Tags
+		if len(editTags) == 0 {
+			editTags = []string{}
 		}
 
 		// Giải quyết xung đột: last-write-wins. Chấp nhận được vì trên thực tế một
@@ -760,19 +773,20 @@ func (s *Store) PutEdit(ctx context.Context, imageID string, in protocol.PutEdit
 		// updated_by_device là manh mối để chẩn đoán nếu có khiếu nại mất chỉnh sửa.
 		_, err = tx.Exec(ctx, `
 			INSERT INTO image_edits (image_id, preset_id, overrides, rating, flagged,
-				rejected, revision, updated_at, updated_by_device)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+				rejected, tags, revision, updated_at, updated_by_device)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 			ON CONFLICT (image_id) DO UPDATE SET
 				preset_id = EXCLUDED.preset_id,
 				overrides = EXCLUDED.overrides,
 				rating = EXCLUDED.rating,
 				flagged = EXCLUDED.flagged,
 				rejected = EXCLUDED.rejected,
+				tags = EXCLUDED.tags,
 				revision = EXCLUDED.revision,
 				updated_at = EXCLUDED.updated_at,
 				updated_by_device = EXCLUDED.updated_by_device`,
 			imageID, nullIfEmptyUUID(in.PresetID), overrides, in.Rating,
-			in.Flagged, in.Rejected, last, now, nullIfEmpty(in.DeviceID))
+			in.Flagged, in.Rejected, editTags, last, now, nullIfEmpty(in.DeviceID))
 		if err != nil {
 			// presetId rác (không phải UUID) hoặc trỏ tới preset không tồn tại là
 			// LỖI CỦA CLIENT, không phải sự cố máy chủ. Không phân loại ở đây thì
@@ -784,9 +798,13 @@ func (s *Store) PutEdit(ctx context.Context, imageID string, in protocol.PutEdit
 			return fmt.Errorf("ghi chỉnh sửa: %w", err)
 		}
 
+		var recTags []string
+		if len(in.Tags) > 0 {
+			recTags = append([]string(nil), in.Tags...)
+		}
 		rec = protocol.EditRecord{
 			ImageID: imageID, PresetID: in.PresetID, Overrides: in.Overrides,
-			Rating: in.Rating, Flagged: in.Flagged, Rejected: in.Rejected,
+			Rating: in.Rating, Flagged: in.Flagged, Rejected: in.Rejected, Tags: recTags,
 			Revision: last, UpdatedAt: now, UpdatedByDevice: in.DeviceID,
 		}
 		// Trạng thái y hệt bản đang có (retry mù, khôi phục đúng bản hiện tại) không
@@ -810,12 +828,16 @@ func appendEditHistory(ctx context.Context, tx pgx.Tx, rec protocol.EditRecord) 
 	if overrides == nil {
 		overrides = map[string]any{}
 	}
+	recTags := rec.Tags
+	if len(recTags) == 0 {
+		recTags = []string{}
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO image_edit_history (id, image_id, revision, preset_id, overrides,
-			rating, flagged, rejected, updated_by_device, recorded_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			rating, flagged, rejected, tags, updated_by_device, recorded_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		ids.New(), rec.ImageID, rec.Revision, nullIfEmptyUUID(rec.PresetID), overrides,
-		rec.Rating, rec.Flagged, rec.Rejected, nullIfEmpty(rec.UpdatedByDevice), rec.UpdatedAt); err != nil {
+		rec.Rating, rec.Flagged, rec.Rejected, recTags, nullIfEmpty(rec.UpdatedByDevice), rec.UpdatedAt); err != nil {
 		return fmt.Errorf("ghi lịch sử chỉnh sửa: %w", err)
 	}
 	// Giữ N bản mới nhất theo revision. ORDER BY thứ tự toàn phần (revision là duy
@@ -836,6 +858,7 @@ func appendEditHistory(ctx context.Context, tx pgx.Tx, rec protocol.EditRecord) 
 func sameEditState(a, b protocol.EditRecord) bool {
 	return a.PresetID == b.PresetID && a.Rating == b.Rating &&
 		a.Flagged == b.Flagged && a.Rejected == b.Rejected &&
+		tags.Equal(a.Tags, b.Tags) &&
 		sameEXIF(a.Overrides, b.Overrides)
 }
 
@@ -844,7 +867,8 @@ func (s *Store) EditHistory(ctx context.Context, imageID string, limit int) ([]p
 	// (slice rỗng) với "không có ảnh này" (ErrNotFound). LIMIT áp lên tập đã lọc theo ảnh.
 	rows, err := s.pool.Query(ctx, `
 		SELECT h.id, h.image_id, h.revision, COALESCE(h.preset_id::text, ''), h.overrides,
-		       h.rating, h.flagged, h.rejected, COALESCE(h.updated_by_device, ''), h.recorded_at
+		       h.rating, h.flagged, h.rejected, COALESCE(h.tags, '{}'),
+		       COALESCE(h.updated_by_device, ''), h.recorded_at
 		FROM images i
 		JOIN image_edit_history h ON h.image_id = i.id
 		WHERE i.id = $1
@@ -862,8 +886,11 @@ func (s *Store) EditHistory(ctx context.Context, imageID string, limit int) ([]p
 	for rows.Next() {
 		var e protocol.EditHistoryEntry
 		if err := rows.Scan(&e.ID, &e.ImageID, &e.Revision, &e.PresetID, &e.Overrides,
-			&e.Rating, &e.Flagged, &e.Rejected, &e.UpdatedByDevice, &e.RecordedAt); err != nil {
+			&e.Rating, &e.Flagged, &e.Rejected, &e.Tags, &e.UpdatedByDevice, &e.RecordedAt); err != nil {
 			return nil, fmt.Errorf("đọc dòng lịch sử chỉnh sửa: %w", err)
+		}
+		if len(e.Tags) == 0 {
+			e.Tags = nil
 		}
 		out = append(out, e)
 	}
@@ -891,16 +918,20 @@ func (s *Store) GetEditHistoryEntry(ctx context.Context, imageID, entryID string
 	var e protocol.EditHistoryEntry
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, image_id, revision, COALESCE(preset_id::text, ''), overrides,
-		       rating, flagged, rejected, COALESCE(updated_by_device, ''), recorded_at
+		       rating, flagged, rejected, COALESCE(tags, '{}'),
+		       COALESCE(updated_by_device, ''), recorded_at
 		FROM image_edit_history
 		WHERE id = $1 AND image_id = $2`, entryID, imageID).
 		Scan(&e.ID, &e.ImageID, &e.Revision, &e.PresetID, &e.Overrides,
-			&e.Rating, &e.Flagged, &e.Rejected, &e.UpdatedByDevice, &e.RecordedAt)
+			&e.Rating, &e.Flagged, &e.Rejected, &e.Tags, &e.UpdatedByDevice, &e.RecordedAt)
 	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
 		return protocol.EditHistoryEntry{}, store.ErrNotFound
 	}
 	if err != nil {
 		return protocol.EditHistoryEntry{}, fmt.Errorf("đọc phiên bản chỉnh sửa: %w", err)
+	}
+	if len(e.Tags) == 0 {
+		e.Tags = nil
 	}
 	return e, nil
 }
@@ -946,17 +977,21 @@ func (s *Store) GetEdit(ctx context.Context, imageID string) (protocol.EditRecor
 	// LEFT JOIN để phân biệt "ảnh chưa chỉnh" với "không có ảnh này".
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(e.preset_id::text, ''), e.overrides, COALESCE(e.rating, 0),
-		       COALESCE(e.flagged, false), COALESCE(e.rejected, false), COALESCE(e.revision, 0),
+		       COALESCE(e.flagged, false), COALESCE(e.rejected, false),
+		       COALESCE(e.tags, '{}'), COALESCE(e.revision, 0),
 		       e.updated_at, COALESCE(e.updated_by_device, '')
 		FROM images i LEFT JOIN image_edits e ON e.image_id = i.id
 		WHERE i.id = $1`, imageID).
 		Scan(&rec.PresetID, &rec.Overrides, &rec.Rating, &rec.Flagged, &rec.Rejected,
-			&rec.Revision, &updatedAt, &rec.UpdatedByDevice)
+			&rec.Tags, &rec.Revision, &updatedAt, &rec.UpdatedByDevice)
 	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
 		return protocol.EditRecord{}, store.ErrNotFound
 	}
 	if err != nil {
 		return protocol.EditRecord{}, fmt.Errorf("đọc chỉnh sửa: %w", err)
+	}
+	if len(rec.Tags) == 0 {
+		rec.Tags = nil
 	}
 	if updatedAt != nil {
 		rec.UpdatedAt = *updatedAt

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
@@ -111,6 +112,7 @@ func (s *Server) signUp(w http.ResponseWriter, r *http.Request) {
 		s.failAuth(w, err)
 		return
 	}
+	s.record(r.Context(), user.ID, audit.ActionSignUp, "user", user.ID, nil)
 	respond(w, http.StatusCreated, authResponse{Token: token, User: toPayload(user)})
 }
 
@@ -132,6 +134,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.record(r.Context(), res.User.ID, audit.ActionSignIn, "user", res.User.ID, nil)
 	respond(w, http.StatusOK, authResponse{Token: res.Token, User: toPayload(res.User)})
 }
 
@@ -151,6 +154,8 @@ func (s *Server) signInOIDC(w http.ResponseWriter, r *http.Request) {
 		s.failAuth(w, err)
 		return
 	}
+	s.record(r.Context(), user.ID, audit.ActionSignInOIDC, "user", user.ID,
+		map[string]string{"provider": string(p)})
 	respond(w, http.StatusOK, authResponse{Token: token, User: toPayload(user)})
 }
 
@@ -227,6 +232,7 @@ func (s *Server) signOutEverywhere(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, protocol.ErrCodeInternal, "lỗi máy chủ")
 		return
 	}
+	s.record(r.Context(), user.ID, audit.ActionSignOutEverywhere, "user", user.ID, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

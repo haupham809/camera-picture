@@ -6,12 +6,14 @@ import {
   type EditRecord,
   type ImageRecord,
   type LookRecord,
+  type RenameImagesRequest,
+  type RenameImagesResponse,
 } from '../api/client';
 import { Observable } from './observable';
 
 /** Phần chỉnh sửa mà người dùng vừa đổi. Trường vắng mặt nghĩa là GIỮ NGUYÊN. */
 export type EditPatch = Partial<
-  Pick<EditRecord, 'rating' | 'flagged' | 'rejected' | 'presetId' | 'overrides'>
+  Pick<EditRecord, 'rating' | 'flagged' | 'rejected' | 'presetId' | 'overrides' | 'tags'>
 >;
 
 export interface SessionSyncState {
@@ -112,6 +114,30 @@ export class SessionSync extends Observable<SessionSyncState> {
     });
     this.lookTail = mine.catch(() => {});
     return mine;
+  }
+
+  /**
+   * Đổi tên hàng loạt ảnh theo mẫu. NÉM lỗi (validation/conflict/mạng); khi đó
+   * không tên nào đổi.
+   *
+   * Cập nhật lạc quan tên mới trong danh sách ngay để giao diện không chờ mạng,
+   * rồi kéo /changes để nhận bản ghi đầy đủ kèm revision mới. Server cấp
+   * revision riêng cho từng ảnh nên các thiết bị khác cũng nhận được tên mới qua
+   * đúng đường đồng bộ bình thường.
+   */
+  async renameImages(req: RenameImagesRequest): Promise<RenameImagesResponse> {
+    const res = await this.client.renameImages(this.sessionId, req);
+    let changed = false;
+    for (const r of res.renamed) {
+      const cur = this.images.get(r.id);
+      if (cur && cur.filename !== r.newFilename) {
+        this.images.set(r.id, { ...cur, filename: r.newFilename });
+        changed = true;
+      }
+    }
+    if (changed) this.publish({ images: sortNewestFirst(this.images) });
+    await this.sync();
+    return res;
   }
 
   /**
@@ -288,6 +314,8 @@ export class SessionSync extends Observable<SessionSyncState> {
       rejected: next.rejected,
       presetId: next.presetId ?? '',
       overrides: next.overrides,
+      // PUT ghi đè nguyên bản ghi: thiếu tags ở đây là chấm sao/gắn cờ xoá sạch thẻ.
+      tags: next.tags ?? [],
     });
   }
 
@@ -330,6 +358,7 @@ function applyPatch(
     rejected: merged.rejected ?? false,
     presetId: merged.presetId,
     overrides: merged.overrides,
+    tags: merged.tags ?? [],
     revision: base?.revision ?? 0,
     updatedAt: base?.updatedAt ?? '',
   };

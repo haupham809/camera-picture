@@ -19,6 +19,7 @@ import { canRedo, canUndo } from '../features/adjust/history';
 import { CompareView } from '../features/compare/CompareView';
 import type { CullAction } from '../features/cull/selection';
 import { EditHistorySheet, type PhotoHistory } from '../features/history/EditHistorySheet';
+import { TagEditor } from '../features/tags/TagEditor';
 import { ChipGroup, IconButton } from '../features/widgets';
 import { NEUTRAL, type Adjustments } from '../color/adjust';
 import type { PhotoLook } from '../state/look';
@@ -69,6 +70,7 @@ export function PhotoScreen({
   error,
   onDismissError,
   onCull,
+  onTagsChange,
   position,
   onPrevious,
   onNext,
@@ -101,6 +103,8 @@ export function PhotoScreen({
   error?: string | null;
   onDismissError?: () => void;
   onCull?: (action: CullAction) => void;
+  /** Đổi thẻ của ảnh đang mở. Vắng thì ẩn hàng thẻ. */
+  onTagsChange?: (tags: string[]) => void;
   position?: { index: number; total: number };
   /** Bỏ trống ở đầu / cuối danh sách. */
   onPrevious?: () => void;
@@ -490,6 +494,10 @@ export function PhotoScreen({
               { value: 'hold', label: 'Giữ để xem gốc' },
             ]}
           />
+        ) : null}
+
+        {onTagsChange ? (
+          <TagEditor key={shot.id} tags={shot.tags ?? []} onChange={onTagsChange} />
         ) : null}
 
         <View style={s.cullRow}>

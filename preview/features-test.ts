@@ -416,7 +416,7 @@ console.log('\nKhách chốt ảnh');
   eq('lưới lọc đúng danh sách khách chốt', applyFilter(all, f).map(x => x.id), ['a', 'b']);
   check('đang lọc theo danh sách thì phải báo trên lưới', isFiltering(f));
   eq('đổi sao không làm rơi danh sách', applyFilter(all, updateFilter(f, { minRating: 5 })).map(x => x.id), ['a']);
-  eq('số trên nút lọc chỉ tính trong danh sách', countByShow(all, 0, only).all, 2);
+  eq('số trên nút lọc chỉ tính trong danh sách', countByShow(all, 0, { only }).all, 2);
 
   // Hộp thư: bản chốt mới phải báo đúng một lần.
   const sub = (id: string) => ({ id, name: 'Lan', submittedAt: '2026-08-23T00:00:00Z', count: 2 });

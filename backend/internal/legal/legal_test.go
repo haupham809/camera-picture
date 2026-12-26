@@ -87,6 +87,7 @@ var disclosed = map[string]string{
 	"image_assets":              "ảnh xem trước JPEG và bản xuất",
 	"image_edits":               "số sao, cờ",
 	"image_edit_history":        "tối đa 50 phiên bản",
+	"audit_events":              "Nhật ký hoạt động:",
 	"presets":                   "file .cube bạn tải lên",
 	"ai_results":                "số đo độ nét",
 	"jobs":                      "Việc xuất ảnh:",

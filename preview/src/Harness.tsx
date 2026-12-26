@@ -233,6 +233,7 @@ export function Harness() {
               })
             }
             position={{ index: 1, total: shots.length }}
+            onTagsChange={tags => setShot(x => ({ ...x, tags }))}
             onNext={() => {}}
             onExport={() => {}}
             onCopyLook={() => {}}
@@ -317,6 +318,29 @@ export function Harness() {
             }}
             demo={{ on: false, set: async () => {} }}
             about={{ version: '1.0 (1)', open: async () => {} }}
+            audit={{
+              events: [
+                {
+                  id: 'a3', userId: 'u', action: 'auth.totp_enable', targetKind: 'user', targetId: 'u',
+                  createdAt: '2026-12-25T09:05:00Z',
+                },
+                {
+                  id: 'a2', userId: 'u', action: 'preset.create', targetKind: 'preset', targetId: 'p1',
+                  metadata: { kind: 'basic' }, createdAt: '2026-12-25T09:02:00Z',
+                },
+                {
+                  id: 'a1', userId: 'u', action: 'auth.signin_oidc', targetKind: 'user', targetId: 'u',
+                  metadata: { provider: 'google' }, createdAt: '2026-12-25T09:00:00Z',
+                },
+              ],
+              loading: false,
+              loadingMore: false,
+              loaded: true,
+              hasMore: true,
+              available: true,
+              onRetry: () => {},
+              onLoadMore: () => {},
+            }}
             onBack={() => {}}
           />
         );

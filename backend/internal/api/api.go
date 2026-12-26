@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/delivery"
@@ -24,6 +25,7 @@ import (
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
+	"github.com/hauph/camera/backend/internal/tags"
 )
 
 // maxBodyBytes chặn body quá lớn.
@@ -41,6 +43,8 @@ type Server struct {
 	presets preset.Repo
 	// profiles là hồ sơ giao ảnh được nhúng vào bản xuất; nil thì route trả 501.
 	profiles delivery.Repo
+	// audit ghi lại hoạt động tài khoản; nil thì thao tác vẫn chạy, chỉ cảnh báo.
+	audit *audit.Service
 	// clientIP lấy địa chỉ người gọi để giới hạn lượt đăng nhập.
 	clientIP func(*http.Request) string
 
@@ -48,6 +52,8 @@ type Server struct {
 	export  *export.Handler
 	culling *culling.Handler
 	gallery *gallery.Handler
+	// contactSheet nil thì route bảng ghép ảnh trả 501 not_configured. Xem SetContactSheet.
+	contactSheet *contactSheetServer
 
 	// legal là trang điều khoản và quyền riêng tư; nil thì không có route nào.
 	legal *legal.Handler
@@ -119,6 +125,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/totp/disable", s.requireAuth(s.totpDisable))
 	mux.HandleFunc("POST /v1/auth/totp/backup-codes", s.requireAuth(s.totpBackupCodes))
 	mux.HandleFunc("GET /v1/me", s.requireAuth(s.me))
+	mux.HandleFunc("GET /v1/audit", s.requireAuth(s.listAudit))
 	mux.HandleFunc("GET /v1/me/delivery-profile", s.requireAuth(s.getDeliveryProfile))
 	mux.HandleFunc("PUT /v1/me/delivery-profile", s.requireAuth(s.putDeliveryProfile))
 
@@ -131,9 +138,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /v1/sessions/{sessionID}/look", s.requireAuth(s.clearSessionLook))
 	mux.HandleFunc("DELETE /v1/sessions/{sessionID}", s.requireAuth(s.deleteSession))
 	mux.HandleFunc("POST /v1/sessions/{sessionID}/images/batch", s.requireAuth(s.batchImages))
+	mux.HandleFunc("POST /v1/sessions/{sessionID}/rename-images", s.requireAuth(s.renameImages))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/events", s.requireAuth(s.sessionEvents))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/xmp", s.requireAuth(s.sessionXMP))
+	mux.HandleFunc("GET /v1/sessions/{sessionID}/contact-sheet", s.requireAuth(s.sessionContactSheet))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
 	mux.HandleFunc("GET /v1/images/{imageID}/edits", s.requireAuth(s.editHistory))
 	mux.HandleFunc("POST /v1/images/{imageID}/edits/{entryID}/restore", s.requireAuth(s.restoreEdit))
@@ -258,12 +267,16 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+	sessionID := r.PathValue("sessionID")
+	if !s.ownsSession(w, r, sessionID) {
 		return
 	}
-	if err := s.store.DeleteSession(r.Context(), r.PathValue("sessionID")); err != nil {
+	if err := s.store.DeleteSession(r.Context(), sessionID); err != nil {
 		s.failStore(w, err, "DeleteSession")
 		return
+	}
+	if user, ok := userFrom(r.Context()); ok {
+		s.record(r.Context(), user.ID, audit.ActionSessionDelete, "session", sessionID, nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -431,6 +444,14 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "rating phải trong khoảng 0..5")
 		return
 	}
+	// Chuẩn hoá ở đúng một chỗ: store chỉ lưu dữ liệu đã chuẩn, nên hai bản store
+	// cư xử giống nhau và luật chỉ nằm ở internal/tags (+ bản TS đối chiếu).
+	normalizedTags, err := tags.Normalize(req.Tags)
+	if err != nil {
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
+		return
+	}
+	req.Tags = normalizedTags
 	if !s.checkPresetID(w, r, req.PresetID) {
 		return
 	}
@@ -490,6 +511,7 @@ func (s *Server) restoreEdit(w http.ResponseWriter, r *http.Request) {
 		Rating:    entry.Rating,
 		Flagged:   entry.Flagged,
 		Rejected:  entry.Rejected,
+		Tags:      entry.Tags,
 	})
 	if err != nil {
 		s.failStore(w, err, "PutEdit")
@@ -499,13 +521,17 @@ func (s *Server) restoreEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsImage(w, r, r.PathValue("imageID")) {
+	imageID := r.PathValue("imageID")
+	if !s.ownsImage(w, r, imageID) {
 		return
 	}
 
-	if err := s.store.SoftDeleteImage(r.Context(), r.PathValue("imageID")); err != nil {
+	if err := s.store.SoftDeleteImage(r.Context(), imageID); err != nil {
 		s.failStore(w, err, "SoftDeleteImage")
 		return
+	}
+	if user, ok := userFrom(r.Context()); ok {
+		s.record(r.Context(), user.ID, audit.ActionImageDelete, "image", imageID, nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
