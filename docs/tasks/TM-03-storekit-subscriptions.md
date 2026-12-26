@@ -7,7 +7,7 @@
 | Đợt | 1 |
 | Migration được cấp | `0032_billing_plans.sql` (chỉ khi cần) |
 | Vùng file chính | mobile/ios/Store (mới), mobile/src/state/purchases.ts, StorageScreen, backend/internal/billing |
-| Pull request | — |
+| Pull request | #24 |
 
 ## Vì sao
 
