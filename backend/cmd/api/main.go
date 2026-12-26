@@ -34,6 +34,7 @@ import (
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/legal"
 	"github.com/hauph/camera/backend/internal/migrate"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/secrets"
@@ -319,6 +320,11 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 	srv.SetPresets(presetRepo)
 	srv.SetDeliveryProfiles(deliveryRepo)
 	srv.SetEvents(hub)
+	legalPages, err := legalFromEnv(log)
+	if err != nil {
+		return nil, cleanup, err
+	}
+	srv.SetLegal(legalPages)
 	// ctx bị huỷ ngay trước srv.Shutdown, vốn đợi mọi kết nối đang mở tự kết thúc.
 	context.AfterFunc(ctx, hub.Close)
 
@@ -408,6 +414,19 @@ func wire(ctx context.Context, log *slog.Logger) (http.Handler, func(), error) {
 		log.Warn("CORS_ORIGINS không hỗ trợ \"*\" — hãy liệt kê từng origin")
 	}
 	return api.CORS(origins, srv.Routes()), cleanup, nil
+}
+
+func legalFromEnv(log *slog.Logger) (*legal.Handler, error) {
+	cfg := legal.Config{
+		CompanyName:    env("LEGAL_COMPANY_NAME", ""),
+		CompanyAddress: env("LEGAL_COMPANY_ADDRESS", ""),
+		SupportEmail:   env("LEGAL_SUPPORT_EMAIL", ""),
+		DataLocation:   env("LEGAL_DATA_LOCATION", ""),
+	}
+	if missing := cfg.Missing(); len(missing) > 0 {
+		log.Warn("trang pháp lý còn chỗ trống, chưa đưa cho người dùng được", "missing", strings.Join(missing, ", "))
+	}
+	return legal.New(cfg)
 }
 
 // clientIP đọc địa chỉ người xem từ header do reverse proxy ghi.
