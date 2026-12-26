@@ -80,7 +80,8 @@ của Google/Apple, kiểm chữ ký, `iss`, `aud`, `exp`, và `nonce`. Không b
 danh tính do client tự khai — một client bị sửa đổi có thể khai là bất kỳ ai.
 
 **Nonce là bắt buộc, không phải tuỳ chọn.** Không có nonce thì một ID token hợp lệ
-bị chặn được có thể phát lại để đăng nhập.
+bị chặn được có thể phát lại để đăng nhập. Token chỉ chứa SHA-256 của nonce, còn
+client nộp bản gốc: người chặn được token không suy ra được bản gốc.
 
 **Một người, nhiều danh tính.** Cùng một email có thể đến từ Apple, Google và
 mật khẩu. Mô hình là `users` (một người) và `identities` (nhiều cách đăng nhập),

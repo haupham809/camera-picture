@@ -1,6 +1,11 @@
-import type { AuthProviders, OidcAdapter } from '../account/types';
+import type { AuthProviders, OidcAdapter, OIDCSignInRequest } from '../account/types';
 
 export interface ProviderState {
+  /**
+   * Có hiện nút hay không. Thiếu cấu hình thì người dùng không làm gì được với một nút
+   * mờ, nên ẩn hẳn; chỉ chưa hỏi được máy chủ mới giữ nút mờ kèm lý do.
+   */
+  visible: boolean;
   enabled: boolean;
   /** Vì sao chưa dùng được. Rỗng khi `enabled`, hoặc khi còn đang hỏi máy chủ. */
   reason: string;
@@ -9,7 +14,7 @@ export interface ProviderState {
 /**
  * Nút Apple/Google có bấm được không, và nếu không thì vì sao.
  *
- * Cần CẢ HAI: máy chủ đã cấu hình và bản dựng có SDK. Thiếu một bên mà vẫn để
+ * Cần CẢ HAI: máy chủ đã cấu hình và bản dựng cũng vậy. Thiếu một bên mà vẫn để
  * nút sáng thì người dùng đi hết hộp thoại của Apple rồi mới nhận lỗi.
  */
 export function providerState(
@@ -19,11 +24,28 @@ export function providerState(
   adapter: OidcAdapter | null,
 ): ProviderState {
   if (!adapter?.isAvailable(provider)) {
-    return { enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
+    return { visible: false, enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
   }
   if (!server) {
-    return { enabled: false, reason: loading ? '' : 'Chưa hỏi được máy chủ. Kiểm tra mạng.' };
+    return { visible: true, enabled: false, reason: loading ? '' : 'Chưa hỏi được máy chủ. Kiểm tra mạng.' };
   }
-  if (!server[provider]) return { enabled: false, reason: 'Máy chủ này chưa bật.' };
-  return { enabled: true, reason: '' };
+  if (!server[provider]) return { visible: false, enabled: false, reason: 'Máy chủ này chưa bật.' };
+  return { visible: true, enabled: true, reason: '' };
+}
+
+/**
+ * Mở hộp thoại rồi gửi kết quả lên server. Trả `null` khi người dùng tự đóng.
+ *
+ * Chỉ báo `delivered` sau khi `send` xong: báo sớm hơn mà mất mạng là mất tên Apple.
+ */
+export async function submitOidc<T>(
+  adapter: OidcAdapter | null,
+  provider: 'apple' | 'google',
+  send: (request: OIDCSignInRequest) => Promise<T>,
+): Promise<T | null> {
+  const request = await adapter?.signIn(provider);
+  if (!request) return null;
+  const result = await send(request);
+  adapter?.delivered?.(request);
+  return result;
 }
