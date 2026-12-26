@@ -1,4 +1,4 @@
-import type { ShareSummary, WatermarkLogoOptions, WatermarkLogoPosition } from '../api';
+import type { ShareSummary, Submission, SubmissionSummary, WatermarkLogoOptions, WatermarkLogoPosition } from '../api';
 
 export type ShareState = 'active' | 'expired' | 'revoked';
 
@@ -32,6 +32,7 @@ export function shareTraits(share: ShareSummary): string {
     share.graded ? 'Màu đã chỉnh' : '',
     share.watermark ? `Đóng dấu "${share.watermark}"` : '',
     share.allowDownload ? 'Cho tải ảnh' : '',
+    share.selection ? (share.selection.limit ? `Chốt tối đa ${share.selection.limit} ảnh` : 'Cho chốt ảnh') : '',
   ].filter(Boolean).join(' · ');
 }
 
@@ -100,6 +101,59 @@ export function logoPlacementHint(position: WatermarkLogoPosition): string {
   return position === 'bottom-right'
     ? 'Chữ đóng dấu cũng ở góc dưới phải nên hai thứ sẽ chồng lên nhau.'
     : 'Chữ đóng dấu vẫn ở góc dưới phải, tách khỏi logo.';
+}
+
+/** Khớp `maxSubmissionPhotos` của backend/internal/gallery. */
+export const MAX_SELECTION = 5000;
+
+/** Ô số ảnh khi tạo link: bỏ trống là không giới hạn. */
+export function parseSelectionLimit(text: string): { limit?: number; problem: string | null } {
+  const t = text.trim();
+  if (t === '') return { problem: null };
+  const n = /^\d+$/.test(t) ? Number(t) : NaN;
+  if (!(n >= 1 && n <= MAX_SELECTION)) {
+    return { problem: `Số ảnh phải từ 1 đến ${MAX_SELECTION}. Bỏ trống nếu không giới hạn.` };
+  }
+  return { limit: n, problem: null };
+}
+
+/**
+ * Đối chiếu bản chốt với buổi chụp lúc này. Bản chốt là bản chụp, còn ảnh thì có thể đã
+ * bị loại hay xoá sau đó; con số trên nút phải là số ảnh thật sự dùng được.
+ */
+export function submissionPhotos(
+  photos: Submission['photos'],
+  shotOf: (id: string) => { rejected?: boolean } | undefined,
+): { present: string[]; usable: string[]; rejected: number; missing: string[] } {
+  const present: string[] = [];
+  const usable: string[] = [];
+  const missing: string[] = [];
+  for (const p of photos) {
+    const shot = shotOf(p.imageId);
+    if (!shot) missing.push(p.filename);
+    else {
+      present.push(p.imageId);
+      if (!shot.rejected) usable.push(p.imageId);
+    }
+  }
+  return { present, usable, rejected: present.length - usable.length, missing };
+}
+
+/** Nói vì sao số ảnh dùng được ít hơn số khách chốt. */
+export function submissionGap(p: { rejected: number; missing: readonly string[] }): string | null {
+  const parts = [
+    p.rejected > 0 ? `${p.rejected} ảnh bạn đã loại sau khi chia sẻ nên không gắn cờ và không xuất` : '',
+    p.missing.length > 0 ? `${p.missing.length} ảnh không còn trong buổi chụp (${listed(p.missing)})` : '',
+  ].filter(Boolean);
+  return parts.length ? `Trong danh sách có ${parts.join('; ')}.` : null;
+}
+
+function listed(names: readonly string[]): string {
+  return names.length > 5 ? `${names.slice(0, 5).join(', ')}, …` : names.join(', ');
+}
+
+export function submissionHeadline(s: Pick<SubmissionSummary, 'name' | 'count'>, limit?: number): string {
+  return `${s.name || 'Khách'} đã chốt ${limit ? `${s.count}/${limit}` : s.count} ảnh`;
 }
 
 /** Khớp `minPasswordRunes` của backend/internal/gallery. */

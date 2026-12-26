@@ -15,7 +15,9 @@ import { applyCull, planCull, toPatch, toRequest, type CullAction, type Selectio
 import { ImportScreen } from './screens/ImportScreen';
 import { ExportScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
 import { IDLE_BATCH } from './state/batchEditor';
+import { submissionHeadline } from './features/share/status';
 import { settleEdits } from './state/exportTracker';
+import { IDLE_INBOX } from './state/shareInbox';
 import { SignInScreen } from './screens/SignInScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { TetherScreen } from './screens/TetherScreen';
@@ -228,8 +230,9 @@ function Shell({
   const presets = usePresets(active);
   const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId);
-  const tools = useSessionTools(active, sync.session);
+  const tools = useSessionTools(active, sync.session, sync);
   const batch = useObservable(tools.batch, IDLE_BATCH);
+  const inbox = useObservable(tools.inbox, IDLE_INBOX);
   const previewUrls = useMemo(
     () => (active ? new PreviewUrls(active, Date.now, previewFiles) : null),
     [active],
@@ -571,6 +574,25 @@ function Shell({
           />
         )}
 
+        {/* Không hiện ở chế độ khách xem: máy đang nằm trong tay khách. */}
+        {inbox.arrived && sessionId && route.name !== 'share' && route.name !== 'client' && (
+          <View style={s.banner}>
+            <Notice tone="info">
+              {`${submissionHeadline(inbox.arrived.submission, inbox.arrived.limit)}.`}
+            </Notice>
+            <View style={s.bannerActions}>
+              <Button
+                label="Xem danh sách"
+                variant="secondary"
+                onPress={() => {
+                  if ('sessionId' in route) setRoute({ name: 'share', sessionId: route.sessionId, title: route.title });
+                }}
+              />
+              <Button label="Để sau" variant="ghost" onPress={() => tools.inbox?.dismiss()} />
+            </View>
+          </View>
+        )}
+
         {route.name === 'tether' && (
           <>
             {sync.error ? (
@@ -611,6 +633,7 @@ function Shell({
                 onSuggest: () => setRoute({ ...route, name: 'suggest' }),
                 onImport: () => setRoute({ ...route, name: 'import' }),
                 onShare: () => setRoute({ ...route, name: 'share' }),
+                submitted: inbox.shares?.filter(x => x.submission).length,
                 off: tools.off,
                 sidecars: !!deviceExporter,
               }}
@@ -729,16 +752,23 @@ function Shell({
           />
         )}
 
-        {route.name === 'share' && tools.api && (
+        {route.name === 'share' && tools.api && tools.inbox && (
           <ShareScreen
             title={route.title}
             shots={shots}
             api={tools.api}
+            inbox={tools.inbox}
             sessionId={route.sessionId}
             copyText={copyText}
             onBeforeCreate={prepareShare}
             onServer={onServer}
             onFlagPicks={ids => cullMany(ids, { type: 'flag', value: true })}
+            onShowInGrid={(ids, label) => {
+              setFilter({ ...DEFAULT_FILTER, only: { label, ids: new Set(ids) } });
+              setSelection(null);
+              back();
+            }}
+            onExport={tools.off.export ? undefined : ids => setRoute({ ...route, name: 'export', ids })}
             footer={batchNotice}
             onBack={back}
           />
@@ -895,4 +925,5 @@ const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, justifyContent: 'center', padding: spacing.xl, gap: spacing.md },
   banner: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  bannerActions: { flexDirection: 'row', gap: spacing.sm, paddingTop: spacing.sm },
 });

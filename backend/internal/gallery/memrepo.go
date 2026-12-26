@@ -30,6 +30,16 @@ type memShare struct {
 	comments []Comment
 	viewers  map[string]time.Time
 	hits     map[string]*memHits
+	subs     []Submission // cũ nhất trước
+}
+
+// openSub trả bản chốt còn hiệu lực. Gọi khi đang giữ khoá.
+func (s *memShare) openSub() *Submission {
+	// Chỉ bản cuối có thể còn hiệu lực: chốt lại đòi bản trước đã được mở lại.
+	if n := len(s.subs); n > 0 && s.subs[n-1].ReopenedAt == nil {
+		return &s.subs[n-1]
+	}
+	return nil
 }
 
 type memHits struct {
@@ -132,6 +142,11 @@ func (m *MemRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string
 		}
 		fb := s.feedback(recs)
 		sum.Favourites, sum.Comments = len(fb.Favourites), len(fb.Comments)
+		if sub := s.openSub(); sub != nil {
+			cp := *sub
+			cp.Photos = nil
+			sum.Submission = &cp
+		}
 		out = append(out, sum)
 	}
 	slices.SortFunc(out, func(a, b ShareSummary) int {
@@ -281,6 +296,17 @@ func (m *MemRepo) visiblePhotos(ctx context.Context, s Share, viewer []byte) ([]
 	if ms == nil {
 		return nil, ErrNotFound
 	}
+	return ms.visible(recs, s, viewer), nil
+}
+
+// visible liệt kê ảnh khách được thấy. Gọi khi đang giữ khoá.
+func (ms *memShare) visible(recs map[string]*memPhoto, s Share, viewer []byte) []Photo {
+	submitted := map[string]bool{}
+	if sub := ms.openSub(); sub != nil {
+		for _, p := range sub.Photos {
+			submitted[p.ImageID] = true
+		}
+	}
 	comments := map[string]int{}
 	for _, c := range ms.comments {
 		comments[c.ImageID]++
@@ -293,12 +319,13 @@ func (m *MemRepo) visiblePhotos(ctx context.Context, s Share, viewer []byte) ([]
 		p := r.photo()
 		p.Favourite = ms.favs[favKey{id, string(viewer)}]
 		p.Comments = comments[id]
+		p.Submitted = submitted[id]
 		out = append(out, p)
 	}
 	slices.SortFunc(out, func(a, b Photo) int {
 		return cmp.Or(a.CapturedAt.Compare(b.CapturedAt), cmp.Compare(a.ID, b.ID))
 	})
-	return out, nil
+	return out
 }
 
 func (m *MemRepo) Photos(ctx context.Context, s Share, viewer []byte, q PhotoQuery) ([]Photo, error) {
@@ -311,7 +338,7 @@ func (m *MemRepo) Photos(ctx context.Context, s Share, viewer []byte, q PhotoQue
 		if q.After != nil && cmp.Or(p.CapturedAt.Compare(q.After.CapturedAt), cmp.Compare(p.ID, q.After.ID)) <= 0 {
 			continue
 		}
-		if q.FavouritesOnly && !p.Favourite {
+		if (q.FavouritesOnly && !p.Favourite) || (q.SubmittedOnly && !p.Submitted) {
 			continue
 		}
 		if len(out) == q.Limit {
@@ -353,6 +380,9 @@ func (m *MemRepo) SetFavourite(_ context.Context, shareID, imageID string, viewe
 	if s == nil {
 		return ErrNotFound
 	}
+	if s.openSub() != nil {
+		return ErrSelectionLocked
+	}
 	k := favKey{imageID, string(viewer)}
 	if !on {
 		delete(s.favs, k)
@@ -363,6 +393,89 @@ func (m *MemRepo) SetFavourite(_ context.Context, shareID, imageID string, viewe
 	}
 	s.favs[k] = true
 	return nil
+}
+
+func (m *MemRepo) Submit(ctx context.Context, sh Share, sub Submission, expect int) error {
+	recs, err := m.records(ctx, sh.SessionID)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[sh.ID]
+	if s == nil {
+		return ErrNotFound
+	}
+	if s.openSub() != nil {
+		return ErrSelectionLocked
+	}
+	sub.Photos = nil
+	for _, p := range s.visible(recs, s.Share, sub.Viewer) {
+		if p.Favourite {
+			sub.Photos = append(sub.Photos, SubmittedPhoto{ImageID: p.ID, Filename: p.Filename})
+		}
+	}
+	sub.Count = len(sub.Photos)
+	if err := checkSelection(s.Share, sub.Count, expect); err != nil {
+		return err
+	}
+	s.subs = append(s.subs, sub)
+	return nil
+}
+
+func (m *MemRepo) OpenSubmission(ctx context.Context, sh Share) (Submission, int, error) {
+	recs, err := m.records(ctx, sh.SessionID)
+	if err != nil {
+		return Submission{}, 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[sh.ID]
+	if s == nil || s.openSub() == nil {
+		return Submission{}, 0, ErrNotFound
+	}
+	shown := 0
+	for _, p := range s.visible(recs, s.Share, nil) {
+		if p.Submitted {
+			shown++
+		}
+	}
+	out := *s.openSub()
+	out.Photos = nil
+	return out, shown, nil
+}
+
+func (m *MemRepo) Submissions(_ context.Context, ownerID, shareID string) ([]Submission, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[shareID]
+	if s == nil || s.OwnerID != ownerID {
+		return nil, ErrNotFound
+	}
+	out := slices.Clone(s.subs)
+	slices.Reverse(out)
+	for i := range out {
+		out[i].Photos = slices.Clone(out[i].Photos)
+	}
+	return out, nil
+}
+
+func (m *MemRepo) ReopenSubmission(_ context.Context, ownerID, shareID, submissionID string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[shareID]
+	if s == nil || s.OwnerID != ownerID {
+		return ErrNotFound
+	}
+	for i := range s.subs {
+		if s.subs[i].ID == submissionID {
+			if s.subs[i].ReopenedAt == nil {
+				s.subs[i].ReopenedAt = &at
+			}
+			return nil
+		}
+	}
+	return ErrNotFound
 }
 
 func (m *MemRepo) AddComment(_ context.Context, shareID string, c Comment, max int) error {
