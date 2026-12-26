@@ -7,7 +7,7 @@
 | Đợt | 1 |
 | Migration được cấp | — |
 | Vùng file chính | mobile/ios/SignIn (mới), mobile/src/account, SignInScreen |
-| Pull request | — |
+| Pull request | [#23](https://github.com/haupham809/camera-picture/pull/23) |
 
 ## Vì sao
 
