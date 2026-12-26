@@ -333,6 +333,7 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 	}{
 		{"POST", "/v1/sessions", map[string]any{"name": "x"}},
 		{"POST", "/v1/sessions/bat-ky/images/batch", protocol.BatchImagesRequest{}},
+		{"POST", "/v1/sessions/bat-ky/rename-images", map[string]any{"pattern": "{so}"}},
 		{"GET", "/v1/sessions/bat-ky/changes?since=0", nil},
 		{"GET", "/v1/sessions/bat-ky/events", nil},
 		{"GET", "/v1/sessions/bat-ky/xmp", nil},
