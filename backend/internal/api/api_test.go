@@ -337,6 +337,7 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"GET", "/v1/sessions/bat-ky/changes?since=0", nil},
 		{"GET", "/v1/sessions/bat-ky/events", nil},
 		{"GET", "/v1/sessions/bat-ky/xmp", nil},
+		{"GET", "/v1/sessions/bat-ky/contact-sheet", nil},
 		{"PUT", "/v1/images/bat-ky/edit", protocol.PutEditRequest{}},
 		{"GET", "/v1/images/bat-ky/edits", nil},
 		{"POST", "/v1/images/bat-ky/edits/bat-ky/restore", nil},
@@ -423,6 +424,7 @@ func TestCannotAccessOtherUsersData(t *testing.T) {
 		{"xoá ảnh người khác", "DELETE", "/v1/images/" + imgID, nil},
 		{"đổi tên buổi chụp người khác", "PATCH", "/v1/sessions/" + sid, map[string]any{"name": "x"}},
 		{"xoá buổi chụp người khác", "DELETE", "/v1/sessions/" + sid, nil},
+		{"tải bảng ghép ảnh người khác", "GET", "/v1/sessions/" + sid + "/contact-sheet", nil},
 	}
 
 	for _, a := range attempts {

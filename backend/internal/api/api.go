@@ -51,6 +51,8 @@ type Server struct {
 	export  *export.Handler
 	culling *culling.Handler
 	gallery *gallery.Handler
+	// contactSheet nil thì route bảng ghép ảnh trả 501 not_configured. Xem SetContactSheet.
+	contactSheet *contactSheetServer
 
 	events       *events.Hub
 	eventTimings eventTimings
@@ -121,6 +123,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/events", s.requireAuth(s.sessionEvents))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/xmp", s.requireAuth(s.sessionXMP))
+	mux.HandleFunc("GET /v1/sessions/{sessionID}/contact-sheet", s.requireAuth(s.sessionContactSheet))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
 	mux.HandleFunc("GET /v1/images/{imageID}/edits", s.requireAuth(s.editHistory))
 	mux.HandleFunc("POST /v1/images/{imageID}/edits/{entryID}/restore", s.requireAuth(s.restoreEdit))

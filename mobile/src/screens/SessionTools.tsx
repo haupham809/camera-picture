@@ -5,7 +5,9 @@ import type {
 } from '../features/api';
 import type { CullAction } from '../features/cull/selection';
 import { SuggestionPanel } from '../features/cull/SuggestionPanel';
-import { ExportPanel, type DeviceActions, type SidecarActions } from '../features/export/ExportPanel';
+import {
+  ExportPanel, type ContactSheetActions, type DeviceActions, type SidecarActions,
+} from '../features/export/ExportPanel';
 import type { TrackedJob } from '../features/export/jobs';
 import { SharePanel } from '../features/share/SharePanel';
 import type { CullingWatcher } from '../state/cullingReport';
@@ -208,6 +210,7 @@ export function ExportScreen({
   onSaveResult,
   device,
   sidecars,
+  contactSheet,
   serverOff,
   openError,
 }: Common & {
@@ -223,6 +226,8 @@ export function ExportScreen({
   /** Chỉ dùng khi `single`. */
   device?: DeviceActions;
   sidecars?: SidecarActions;
+  /** Tổng số ảnh của buổi chụp do màn hình này biết, để tính số trang bảng ghép. */
+  contactSheet?: Omit<ContactSheetActions, 'total'>;
   serverOff?: boolean;
   openError?: string | null;
 }) {
@@ -245,6 +250,7 @@ export function ExportScreen({
         onSaveResult={onSaveResult}
         device={single ? device : undefined}
         sidecars={sidecars}
+        contactSheet={contactSheet ? { ...contactSheet, total: shots.length } : undefined}
         serverOff={serverOff}
         nameOf={id => byId.get(id)?.filename}
       />

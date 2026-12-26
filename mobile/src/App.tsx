@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClient, memoryTokenStore, toApiError, type LookRecord, type TokenStore } from './api/client';
+import type { ContactSheetOptions } from './api/contactSheet';
 import { isMfaChallenge, type OidcAdapter, type PurchaseAdapter, type User } from './account/types';
 import { createCaptureSource, type CaptureSource } from './capture';
 import { PreviewUrlsContext } from './color/previewSource';
@@ -469,6 +470,13 @@ function Shell({
     await deviceExporter.saveSidecars(sessionId, title, adjustments);
   };
 
+  const saveContactSheet = async (title: string, opts: ContactSheetOptions) => {
+    if (!deviceExporter || !sync.session || !sessionId) return;
+    const pending = await sync.session.flush();
+    if (pending) throw pending;
+    await deviceExporter.saveContactSheet(sessionId, title, opts);
+  };
+
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
   const renderOf = (x: ShotView): DeviceRender => {
     const { presetId, amount, crop, ...rest } = lookOf(x);
@@ -809,6 +817,9 @@ function Shell({
                     save: adjustments => saveSidecars(route.title, adjustments),
                   }
                 : undefined
+            }
+            contactSheet={
+              deviceExporter ? { save: opts => saveContactSheet(route.title, opts) } : undefined
             }
             openError={openError}
             onBack={() => {
