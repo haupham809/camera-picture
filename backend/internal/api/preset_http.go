@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
@@ -108,6 +109,11 @@ func (s *Server) createPreset(w http.ResponseWriter, r *http.Request, svc *prese
 		s.failPreset(w, err, "CreatePreset")
 		return
 	}
+	kind := "lut"
+	if req.Basic != nil {
+		kind = "basic"
+	}
+	s.record(r.Context(), userID, audit.ActionPresetCreate, "preset", p.ID, map[string]string{"kind": kind})
 	respond(w, http.StatusCreated, toPresetPayload(p))
 }
 
@@ -127,10 +133,12 @@ func (s *Server) renamePreset(w http.ResponseWriter, r *http.Request, svc *prese
 }
 
 func (s *Server) deletePreset(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
-	if err := svc.Delete(r.Context(), userID, r.PathValue("presetID")); err != nil {
+	presetID := r.PathValue("presetID")
+	if err := svc.Delete(r.Context(), userID, presetID); err != nil {
 		s.failPreset(w, err, "DeletePreset")
 		return
 	}
+	s.record(r.Context(), userID, audit.ActionPresetDelete, "preset", presetID, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

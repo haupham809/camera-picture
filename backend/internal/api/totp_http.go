@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
@@ -108,6 +109,7 @@ func (s *Server) totpConfirm(w http.ResponseWriter, r *http.Request) {
 		s.failAuth(w, err)
 		return
 	}
+	s.record(r.Context(), user.ID, audit.ActionTOTPEnable, "user", user.ID, nil)
 	respond(w, http.StatusOK, totpConfirmResponse{BackupCodes: codes})
 }
 
@@ -128,6 +130,7 @@ func (s *Server) totpDisable(w http.ResponseWriter, r *http.Request) {
 		s.failAuth(w, err)
 		return
 	}
+	s.record(r.Context(), user.ID, audit.ActionTOTPDisable, "user", user.ID, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -146,6 +149,7 @@ func (s *Server) totpBackupCodes(w http.ResponseWriter, r *http.Request) {
 		s.failAuth(w, err)
 		return
 	}
+	s.record(r.Context(), user.ID, audit.ActionTOTPBackupCodes, "user", user.ID, nil)
 	respond(w, http.StatusOK, totpConfirmResponse{BackupCodes: codes})
 }
 
@@ -159,5 +163,12 @@ func (s *Server) signInTOTP(w http.ResponseWriter, r *http.Request) {
 		s.failAuth(w, err)
 		return
 	}
+	// Chỉ ghi loại yếu tố (mã xác thực hay mã dự phòng), KHÔNG ghi mã.
+	factor := "totp"
+	if req.BackupCode != "" {
+		factor = "backup_code"
+	}
+	s.record(r.Context(), user.ID, audit.ActionSignInTOTP, "user", user.ID,
+		map[string]string{"factor": factor})
 	respond(w, http.StatusOK, authResponse{Token: token, User: toPayload(user)})
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/delivery"
@@ -40,6 +41,8 @@ type Server struct {
 	presets preset.Repo
 	// profiles là hồ sơ giao ảnh được nhúng vào bản xuất; nil thì route trả 501.
 	profiles delivery.Repo
+	// audit ghi lại hoạt động tài khoản; nil thì thao tác vẫn chạy, chỉ cảnh báo.
+	audit *audit.Service
 	// clientIP lấy địa chỉ người gọi để giới hạn lượt đăng nhập.
 	clientIP func(*http.Request) string
 
@@ -100,6 +103,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/totp/disable", s.requireAuth(s.totpDisable))
 	mux.HandleFunc("POST /v1/auth/totp/backup-codes", s.requireAuth(s.totpBackupCodes))
 	mux.HandleFunc("GET /v1/me", s.requireAuth(s.me))
+	mux.HandleFunc("GET /v1/audit", s.requireAuth(s.listAudit))
 	mux.HandleFunc("GET /v1/me/delivery-profile", s.requireAuth(s.getDeliveryProfile))
 	mux.HandleFunc("PUT /v1/me/delivery-profile", s.requireAuth(s.putDeliveryProfile))
 
@@ -236,12 +240,16 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+	sessionID := r.PathValue("sessionID")
+	if !s.ownsSession(w, r, sessionID) {
 		return
 	}
-	if err := s.store.DeleteSession(r.Context(), r.PathValue("sessionID")); err != nil {
+	if err := s.store.DeleteSession(r.Context(), sessionID); err != nil {
 		s.failStore(w, err, "DeleteSession")
 		return
+	}
+	if user, ok := userFrom(r.Context()); ok {
+		s.record(r.Context(), user.ID, audit.ActionSessionDelete, "session", sessionID, nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -477,13 +485,17 @@ func (s *Server) restoreEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsImage(w, r, r.PathValue("imageID")) {
+	imageID := r.PathValue("imageID")
+	if !s.ownsImage(w, r, imageID) {
 		return
 	}
 
-	if err := s.store.SoftDeleteImage(r.Context(), r.PathValue("imageID")); err != nil {
+	if err := s.store.SoftDeleteImage(r.Context(), imageID); err != nil {
 		s.failStore(w, err, "SoftDeleteImage")
 		return
+	}
+	if user, ok := userFrom(r.Context()); ok {
+		s.record(r.Context(), user.ID, audit.ActionImageDelete, "image", imageID, nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

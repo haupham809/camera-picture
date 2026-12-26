@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/billing"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/secrets"
@@ -150,6 +151,7 @@ func (s *Server) storageSelect(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, protocol.ErrCodeInternal, "lỗi máy chủ")
 		return
 	}
+	s.record(r.Context(), user.ID, audit.ActionStorageSelect, "storage", string(req.Provider), nil)
 
 	// Đổi nhà cung cấp KHÔNG di chuyển dữ liệu cũ. Nói rõ trong phản hồi để giao
 	// diện hiển thị được, thay vì để người dùng phát hiện khi ảnh cũ biến mất.
