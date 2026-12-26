@@ -81,3 +81,7 @@ desktop.ini
 # ảnh nhị phân thay đổi mỗi lần sửa giao diện và làm diff của pull request
 # không đọc được.
 /preview/shots/
+
+# --- Triển khai ---
+# Kho sao lưu cục bộ: đã mã hoá, nhưng vẫn là ảnh của khách.
+/deploy/backups/
