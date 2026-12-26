@@ -67,6 +67,8 @@ const heavyTether: Tether = {
   camera: { id: 'c', manufacturer: 'Nikon', model: 'Z 8', transport: 'usb', capabilities: ['remoteShutter'] },
   previewNeedsFullDownload: true,
   connect: async () => {},
+  connectAddress: async () => {},
+  exportDebugLog: async () => null,
   disconnect: async () => {},
   retry: () => {},
   triggerShutter: async () => {},

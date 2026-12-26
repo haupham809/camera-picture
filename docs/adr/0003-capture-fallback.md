@@ -4,6 +4,33 @@
 - **Trạng thái:** Đã chấp nhận
 - **Thay đổi:** phần "Rủi ro mở" và "Xét lại khi nào" của [ADR 0001](0001-capture-strategy.md)
 
+## Cập nhật 2026-12-25 — đã viết, CHƯA thử với máy thật
+
+Đường PTP/IP đã có trong app: `mobile/ios/CaptureSource/PTPIP` (lõi giao thức, chỉ dùng
+thư viện của Apple) và `PTPIPBackend.swift` (cài `CameraBackend`). Nó được viết từ cấu
+trúc công khai của PTP và PTP/IP, không đọc hay chép code của libgphoto2.
+
+**Không có máy Nikon thật nào được thử.** Mọi kết quả tới nay là với máy ảnh giả của dự
+án. Câu hỏi quyết định vẫn y như mục "Cách giảm rủi ro" bên dưới: thân máy thật có chịu
+bắt tay không. Phiếu thử: [docs/thu-may-anh.md](../thu-may-anh.md).
+
+| Có | Chưa có |
+|---|---|
+| Bonjour và nhập địa chỉ bằng tay | Lệnh ghép đôi riêng của Nikon, nếu máy đòi |
+| Duyệt thẻ, ảnh mới (sự kiện + hỏi lại), RAW+JPEG gom một | Live view, đổi thông số (cần lệnh riêng của Nikon) |
+| Ảnh thu nhỏ, JPEG nhúng đọc từng phần, tải nguyên bản nối tiếp được | File trên 4 GB, video |
+| Bấm chụp, đọc pin/ISO/khẩu/tốc/tiêu cự | Các hãng khác: chưa thử, dù giao thức là chung |
+
+Ba quyết định đáng nhớ:
+
+- **Chỉ dùng thao tác PTP chuẩn, và chỉ khi máy khai có.** Lệnh riêng của Nikon không có
+  tài liệu công khai; viết theo trí nhớ là đưa một phỏng đoán vào như sự thật. Khả năng
+  hiện lên giao diện lấy từ `OperationsSupported`.
+- **Tải lớn được chia khối 1 MB, có thứ tự ưu tiên.** PTP chỉ cho một giao dịch mỗi lúc;
+  một file 60 MB đi liền mạch sẽ chặn ảnh mới hàng chục giây.
+- **Luồng byte lệch thì đóng phiên và nối lại**, không cố đọc tiếp: đọc tiếp có thể ghép
+  byte của ảnh này vào ảnh khác.
+
 ## Bối cảnh
 
 ADR 0001 kết luận CascableCore là đường khả dĩ **duy nhất**, và ghi rủi ro số một

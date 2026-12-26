@@ -105,6 +105,11 @@ export type CaptureEvent =
    * Hiện placeholder ngay, điền ảnh khi `preview` tới.
    */
   | { type: 'itemCaptured'; item: CaptureItemRef; preview?: ImageHandle }
+  /**
+   * Ảnh thu nhỏ vài KB, tới trước preview. Chỉ để lấp ô trên lưới: quá nhỏ để xem hay để gửi
+   * lên máy chủ, nên nó KHÔNG phải `preview`.
+   */
+  | { type: 'itemThumbnail'; itemId: string; handle: ImageHandle }
   | { type: 'transferProgress'; itemId: string; bytesTransferred: number; bytesTotal: number }
   | { type: 'liveViewFrame'; handle: ImageHandle }
   | { type: 'settingsChanged'; changed: Readonly<Record<string, unknown>> }
@@ -122,6 +127,13 @@ export type CaptureErrorCode =
   | 'storageReadFailed'
   | 'transferFailed'
   | 'licenseInvalid'
+  /** Người dùng chưa cho app dùng mạng cục bộ. */
+  | 'localNetworkDenied'
+  /** Không nối được tới địa chỉ đó, khác với đang nối mà mất. */
+  | 'cameraUnreachable'
+  /** Máy ảnh từ chối điện thoại này, thường vì chưa ghép đôi. */
+  | 'pairingRejected'
+  | 'deviceStorageFull'
   | 'unknown';
 
 export class CaptureError extends Error {
@@ -144,6 +156,13 @@ export class CaptureError extends Error {
  * Tầng trên của app chỉ được biết interface này. Nếu ở đâu đó trong app xuất hiện
  * chữ "Cascable", đó là rò rỉ trừu tượng và sẽ trở thành nợ khi làm Android.
  */
+export interface DiscoveryOptions {
+  /** Nối được tới địa chỉ người dùng tự nhập. */
+  readonly manualAddress: boolean;
+  /** Có nhật ký kết nối để gửi đi khi máy ảnh không chạy. */
+  readonly debugLog: boolean;
+}
+
 export interface CaptureSource {
   /** Bắt đầu tìm máy ảnh. Trả về hàm huỷ. */
   startDiscovery(onFound: (camera: CameraInfo) => void): () => void;
@@ -185,4 +204,14 @@ export interface CaptureSource {
 
   readSettings(cameraId: string): Promise<Readonly<Record<string, unknown>>>;
   writeSetting(cameraId: string, key: string, value: unknown): Promise<void>;
+
+  /**
+   * Khả năng của chính đường capture, có trước khi biết máy nào. Đường không có hàm này thì
+   * coi như không có gì trong đó.
+   */
+  discoveryOptions?(): Promise<DiscoveryOptions>;
+  /** Ghi nhận một địa chỉ; việc nối vẫn đi qua `connect` với id trả về. */
+  addCamera?(address: string): Promise<CameraInfo>;
+  /** URI của file nhật ký. Không chứa nội dung ảnh, tên file hay số serial. */
+  exportDebugLog?(): Promise<string>;
 }
