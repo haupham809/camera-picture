@@ -2378,6 +2378,8 @@ PODS:
     - SocketRocket
   - SecureStore (0.1.0):
     - React-Core
+  - SignIn (0.1.0):
+    - React-Core
   - SocketRocket (0.7.1)
   - Yoga (0.0.0)
 
@@ -2459,6 +2461,7 @@ DEPENDENCIES:
   - ReactCodegen (from `build/generated/ios`)
   - ReactCommon/turbomodule/core (from `../node_modules/react-native/ReactCommon`)
   - SecureStore (from `./SecureStore`)
+  - SignIn (from `./SignIn`)
   - SocketRocket (~> 0.7.1)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
 
@@ -2620,6 +2623,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native/ReactCommon"
   SecureStore:
     :path: "./SecureStore"
+  SignIn:
+    :path: "./SignIn"
   Yoga:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
@@ -2700,6 +2705,7 @@ SPEC CHECKSUMS:
   ReactCodegen: 58dc2eb138a27145826ad7d5568610159dfcadee
   ReactCommon: 00df7b9f859c9d02181844255bb89a8bca544374
   SecureStore: 2359285a7083bfafbf772cef4a6e9c38158e0d09
+  SignIn: e011c284bb6ffe083a4a13a2ae33e23fdbd3c87f
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748
   Yoga: 922d794dce2af9c437f864bf4093abfa7a131adb
 

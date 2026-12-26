@@ -76,7 +76,7 @@ func TestLinkEndpoint(t *testing.T) {
 	defer jwks.Close()
 
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"iss": "iss", "aud": "aud", "sub": "sub-1", "nonce": "n",
+		"iss": "iss", "aud": "aud", "sub": "sub-1", "nonce": auth.HashNonce("n"),
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
 	})
 	tok.Header["kid"] = "k"

@@ -11,7 +11,9 @@ package auth
 import (
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,12 +95,13 @@ func NewAppleVerifier(audiences []string, c *http.Client) *Verifier {
 
 // Verify kiểm tra chữ ký và các claim của ID token.
 //
-// expectedNonce KHÔNG được rỗng. Không có nonce thì một ID token hợp lệ bị chặn
+// rawNonce KHÔNG được rỗng. Không có nonce thì một ID token hợp lệ bị chặn
 // được có thể phát lại để đăng nhập dưới danh nghĩa nạn nhân — client gửi lại
 // đúng token đó và server không có cách nào phân biệt. Client phải sinh nonce
-// ngẫu nhiên cho mỗi lần đăng nhập và gửi kèm.
-func (v *Verifier) Verify(ctx context.Context, idToken, expectedNonce string) (Identity, error) {
-	if expectedNonce == "" {
+// ngẫu nhiên cho mỗi lần đăng nhập, gửi HashNonce(rawNonce) cho nhà cung cấp và
+// gửi bản gốc lên đây.
+func (v *Verifier) Verify(ctx context.Context, idToken, rawNonce string) (Identity, error) {
+	if rawNonce == "" {
 		return Identity{}, fmt.Errorf("%w: thiếu nonce", ErrInvalidToken)
 	}
 
@@ -137,7 +140,7 @@ func (v *Verifier) Verify(ctx context.Context, idToken, expectedNonce string) (I
 
 	// So sánh nonce. Nếu token không có nonce mà ta lại yêu cầu, đó là token
 	// được lấy từ luồng khác — từ chối.
-	if claims.Nonce != expectedNonce {
+	if claims.Nonce != HashNonce(rawNonce) {
 		return Identity{}, ErrNonceMismatch
 	}
 
@@ -152,6 +155,16 @@ func (v *Verifier) Verify(ctx context.Context, idToken, expectedNonce string) (I
 		EmailVerified: claims.EmailVerified.Bool(),
 		Name:          claims.Name,
 	}, nil
+}
+
+// HashNonce là dạng nonce nằm trong ID token: SHA-256, hex chữ thường.
+//
+// Token chỉ được chứa bản BĂM. Nếu nó chứa bản gốc thì người chặn được token đọc
+// luôn được nonce trong đó rồi gửi lại cả hai, và việc so nonce không chặn được gì.
+// Áp cho cả Apple lẫn Google: hai bên đều chép nguyên chuỗi client đưa vào claim.
+func HashNonce(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
 }
 
 type idTokenClaims struct {

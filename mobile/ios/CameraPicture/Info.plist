@@ -43,6 +43,10 @@
 	     thư viện mã hoá riêng thì phải xét lại khoá này. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>HfotoAppleSignIn</key>
+	<string>$(HFOTO_APPLE_SIGN_IN)</string>
+	<key>HfotoGoogleClientID</key>
+	<string>$(HFOTO_GOOGLE_CLIENT_ID)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

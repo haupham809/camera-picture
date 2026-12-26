@@ -34,6 +34,7 @@ export function SignInScreen({
   onEmail,
   onOidc,
   onMfa,
+  onRetryProviders,
   notice,
   onOpenLegal,
 }: {
@@ -47,6 +48,8 @@ export function SignInScreen({
   onOidc: (provider: 'apple' | 'google') => Promise<void>;
   /** Hoàn tất đăng nhập hai lớp. Ném lỗi thì màn hình hiện lỗi và ở lại bước mã. */
   onMfa: (ticket: string, factor: MfaFactorBody) => Promise<void>;
+  /** Hỏi lại máy chủ có những cách đăng nhập nào, khi lần trước mất mạng. */
+  onRetryProviders?: () => void;
   /** Ví dụ: vì sao người dùng bị đưa về đây giữa chừng. */
   notice?: string | null;
   /** Mở trang pháp lý trên máy chủ. */
@@ -63,6 +66,10 @@ export function SignInScreen({
   const [mfaBusy, setMfaBusy] = useState(false);
   const mfaRunning = useRef(false);
   const { busy, error, setError, run } = useAction();
+
+  const hasProvider = apple.visible || google.visible;
+  // Nút còn hiện mà bị khoá chỉ có một nguyên nhân chung: chưa hỏi được máy chủ.
+  const unreachable = (apple.visible && apple.reason) || (google.visible && google.reason) || '';
 
   const submit = () => {
     const problem = credentialProblem(email, password, isSignUp);
@@ -204,39 +211,46 @@ export function SignInScreen({
           </>
         ) : mode === 'choose' ? (
           <>
-            <Button
-              label="Đăng nhập với Apple"
-              icon=""
-              disabled={!apple.enabled || busy}
-              onPress={() => void run(() => onOidc('apple'), 'oidc')}
-            />
-            <Button
-              label="Đăng nhập với Google"
-              icon="G"
-              variant="secondary"
-              disabled={!google.enabled || busy}
-              onPress={() => void run(() => onOidc('google'), 'oidc')}
-            />
-            {apple.reason || google.reason ? (
-              <Text style={s.reason}>
-                {apple.reason === google.reason
-                  ? `Apple và Google chưa dùng được: ${lowerFirst(apple.reason)}`
-                  : [
-                      apple.reason && `Apple: ${lowerFirst(apple.reason)}`,
-                      google.reason && `Google: ${lowerFirst(google.reason)}`,
-                    ]
-                      .filter(Boolean)
-                      .join('\n')}
-              </Text>
+            {apple.visible ? (
+              <Button
+                label="Đăng nhập bằng Apple"
+                // Logo Apple, chỉ có trong phông hệ thống của Apple.
+                icon={'\uF8FF'}
+                variant="provider"
+                disabled={!apple.enabled || busy}
+                onPress={() => void run(() => onOidc('apple'), 'oidc')}
+              />
+            ) : null}
+            {google.visible ? (
+              <Button
+                label="Đăng nhập bằng Google"
+                icon="G"
+                variant="provider"
+                disabled={!google.enabled || busy}
+                onPress={() => void run(() => onOidc('google'), 'oidc')}
+              />
+            ) : null}
+            {unreachable ? (
+              <Pressable accessibilityRole="button" onPress={onRetryProviders} style={s.switchRow}>
+                <Text style={s.reason}>{unreachable}</Text>
+                <Text style={s.switchText}>Thử lại</Text>
+              </Pressable>
             ) : null}
 
-            <View style={s.orRow}>
-              <View style={s.orLine} />
-              <Text style={s.orText}>hoặc</Text>
-              <View style={s.orLine} />
-            </View>
+            {hasProvider ? (
+              <View style={s.orRow}>
+                <View style={s.orLine} />
+                <Text style={s.orText}>hoặc</Text>
+                <View style={s.orLine} />
+              </View>
+            ) : null}
 
-            <Button label="Dùng email" variant="ghost" onPress={() => goto('email')} />
+            <Button
+              label="Dùng email"
+              variant={hasProvider ? 'ghost' : 'primary'}
+              disabled={busy}
+              onPress={() => goto('email')}
+            />
           </>
         ) : (
           <>
@@ -300,10 +314,6 @@ export function SignInScreen({
       </Text>
     </ScrollView>
   );
-}
-
-function lowerFirst(text: string): string {
-  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 const s = StyleSheet.create({
