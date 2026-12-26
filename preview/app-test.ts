@@ -27,6 +27,7 @@ import {
   type LookRecord,
   type PutEditRequest,
 } from '@app/api/client';
+import { createOidcAdapter, type SignInModule } from '@app/account/nativeSignIn';
 import { isMfaChallenge } from '@app/account/types';
 import { NEUTRAL } from '@app/color/adjust';
 import { cssAdjustFilter } from '@app/color/webFilter';
@@ -35,7 +36,7 @@ import { copyLook } from '@app/features/adjust/clipboard';
 import { createFeaturesApi, type CullingReport, type Job } from '@app/features/api';
 import { planCull } from '@app/features/cull/selection';
 import { exifLine, toShotView } from '@app/screens/types';
-import { providerState } from '@app/state/authOptions';
+import { providerState, submitOidc } from '@app/state/authOptions';
 import { parseDriveCallback } from '@app/state/driveLink';
 import { BatchEditor } from '@app/state/batchEditor';
 import { CullingWatcher } from '@app/state/cullingReport';
@@ -1168,9 +1169,13 @@ async function restTests() {
 
   const adapter = { isAvailable: () => true, signIn: async () => null };
   const server = { password: true, apple: true, google: false };
-  check('không có SDK native thì khoá nút', !providerState('apple', server, false, null).enabled);
+  check('không có SDK native thì ẩn nút', !providerState('apple', server, false, null).visible);
+  check('bản dựng thiếu cấu hình thì ẩn nút', !providerState('apple', server, false, { ...adapter, isAvailable: () => false }).visible);
+  const offline = providerState('apple', null, false, adapter);
+  check('chưa hỏi được máy chủ thì giữ nút mờ kèm lý do', offline.visible && !offline.enabled && !!offline.reason);
+  check('máy chủ chưa bật thì ẩn nút', !providerState('google', server, false, adapter).visible);
   check('máy chủ chưa bật thì khoá nút, có lý do', !providerState('google', server, false, adapter).enabled && !!providerState('google', server, false, adapter).reason);
-  check('đủ cả hai thì mở nút', providerState('apple', server, false, adapter).enabled);
+  check('đủ cả hai thì mở nút', providerState('apple', server, false, adapter).enabled && providerState('apple', server, false, adapter).visible);
 
   check('form: email sai, mật khẩu ngắn', !!credentialProblem('abc', 'x', false) && !!credentialProblem('a@b.c', 'ngan', true));
   check('form: đăng nhập không áp luật 12 ký tự', credentialProblem('a@b.c', 'ngan', false) === null);
@@ -1203,6 +1208,97 @@ async function restTests() {
  * đợi (tên trường, đường dẫn, khi nào lưu token) — phần khớp với server thật
  * nằm ở itest.ts.
  */
+async function nativeSignInTests() {
+  console.log('\nĐăng nhập Apple/Google qua module native');
+
+  // Giả ios/SignIn: Apple chỉ trả tên lần đầu, native giữ tên tới khi được báo đã gửi.
+  const fakeNative = () => {
+    let first = true;
+    let kept: string | undefined;
+    const delivered: string[] = [];
+    const next: { fail?: string; cancel?: boolean } = {};
+    const native: SignInModule = {
+      apple: true,
+      google: true,
+      async signIn(provider) {
+        if (next.fail) throw Object.assign(new Error('RAW'), { code: next.fail });
+        if (next.cancel) return null;
+        if (provider === 'google') return { idToken: 'g.g.g', nonce: 'n-g' };
+        if (first) kept = 'Trần Văn A';
+        first = false;
+        return { idToken: 'a.a.a', nonce: 'n-a', user: 'apple-1', ...(kept ? { name: kept } : {}) };
+      },
+      nameDelivered(user) {
+        delivered.push(user);
+        kept = undefined;
+      },
+    };
+    return { native, delivered, next };
+  };
+  const ok = { token: 'tok-1', user: { id: 'u1', emailVerified: true } };
+  const textOf = async (p: Promise<unknown>) => {
+    try {
+      await p;
+      return '';
+    } catch (e) {
+      return errorText(e, 'oidc');
+    }
+  };
+
+  check('không có module native thì không có adapter', createOidcAdapter(undefined) === null);
+  const noGoogle = createOidcAdapter({ ...fakeNative().native, google: false })!;
+  check('thiếu client ID chỉ tắt Google', noGoogle.isAvailable('apple') && !noGoogle.isAvailable('google'));
+
+  // Mất mạng đúng lúc gửi tên: lần sau Apple không trả tên nữa nhưng server vẫn phải nhận được.
+  {
+    const { native, delivered } = fakeNative();
+    const oidc = createOidcAdapter(native)!;
+    let online = false;
+    const { client, calls } = fakeClient(() => (online ? ok : fail(500, 'internal')), { token: null });
+    const go = () => submitOidc(oidc, 'apple', req => client.signInWithOIDC(req));
+    check('server hỏng thì báo lỗi', (await textOf(go())) !== '');
+    check('server hỏng thì chưa bỏ tên', delivered.length === 0);
+    online = true;
+    const res = await go();
+    const body = calls.at(-1)!.body as Record<string, unknown>;
+    check('lần thử lại vẫn gửi tên', res?.token === 'tok-1' && body.name === 'Trần Văn A');
+    check('gửi nonce gốc và đúng nhà cung cấp', body.nonce === 'n-a' && body.provider === 'apple' && body.idToken === 'a.a.a');
+    check('không gửi định danh Apple lên server', !('user' in body));
+    check('server nhận xong mới bỏ tên', delivered.join() === 'apple-1');
+    await go();
+    check('đã gửi rồi thì thôi gửi tên', !('name' in (calls.at(-1)!.body as object)));
+  }
+
+  {
+    const { native, delivered, next } = fakeNative();
+    const oidc = createOidcAdapter(native)!;
+    const { client, calls } = fakeClient(() => ok, { token: null });
+    const go = (p: 'apple' | 'google') => submitOidc(oidc, p, req => client.signInWithOIDC(req));
+    next.cancel = true;
+    check('tự đóng hộp thoại: không lỗi, không gọi server', (await go('google')) === null && calls.length === 0);
+    next.cancel = false;
+    await go('google');
+    check('Google không báo tên đã gửi', calls.length === 1 && delivered.length === 0);
+
+    next.fail = 'network';
+    check('mất mạng tới nhà cung cấp có câu riêng', (await textOf(go('google'))).includes('Không kết nối được Google'));
+    next.fail = 'state_mismatch';
+    check('sai state có câu riêng', (await textOf(go('google'))).includes('không khớp'));
+    next.fail = 'busy';
+    check('đang mở hộp thoại khác có câu riêng', (await textOf(go('google'))).includes('hộp thoại'));
+    next.fail = 'rejected';
+    const texts = [await textOf(go('apple')), await textOf(go('google'))];
+    check('lỗi khác không lộ chữ của native', texts.every(t => t !== '' && !t.includes('RAW')) && texts[0] !== texts[1]);
+    check('hỏng ở native thì không gọi server', calls.length === 1);
+  }
+
+  {
+    const { client } = fakeClient(() => fail(401, 'unauthorized', 'token không hợp lệ'), { token: null });
+    const text = await textOf(submitOidc(createOidcAdapter(fakeNative().native), 'google', r => client.signInWithOIDC(r)));
+    check('server báo nonce sai: bảo thử lại, không nói về mật khẩu', text === 'Không xác minh được tài khoản. Hãy thử lại.');
+  }
+}
+
 async function totpTests() {
   console.log('\nXác thực hai lớp (TOTP)');
   check('mã TOTP 6 chữ số hợp lệ, kể cả có khoảng trắng', totpCodeProblem('123456') === null && totpCodeProblem('123 456') === null && normalizeTotpCode('12 34 56') === '123456');
@@ -1490,6 +1586,7 @@ async function main() {
   await toolTests();
   await historyTests();
   await restTests();
+  await nativeSignInTests();
   await totpTests();
   sourceTests();
   console.log(`\n${passed} đạt, ${failed} hỏng`);

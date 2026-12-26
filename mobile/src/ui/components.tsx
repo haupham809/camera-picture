@@ -23,7 +23,8 @@ export function Button({
 }: {
   label: string;
   onPress?: () => void;
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+  /** `provider`: nền trắng chữ đen, kiểu nút Apple cho phép trên nền tối. */
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'provider';
   icon?: string;
   disabled?: boolean;
   loading?: boolean;
@@ -34,6 +35,8 @@ export function Button({
     <Pressable
       onPress={isDisabled ? undefined : onPress}
       accessibilityRole="button"
+      // Không có nhãn này VoiceOver đọc cả biểu tượng: "G, Đăng nhập bằng Google".
+      accessibilityLabel={label}
       accessibilityState={{ disabled: isDisabled }}
       style={({ pressed }) => [
         s.btn,
@@ -41,6 +44,7 @@ export function Button({
         variant === 'secondary' && s.btnSecondary,
         variant === 'ghost' && s.btnGhost,
         variant === 'danger' && s.btnDanger,
+        variant === 'provider' && s.btnProvider,
         pressed && !isDisabled && s.btnPressed,
         isDisabled && s.btnDisabled,
         style,
@@ -50,12 +54,15 @@ export function Button({
         <ActivityIndicator color={variant === 'primary' ? colors.accentText : colors.text} />
       ) : (
         <>
-          {icon ? <Text style={s.btnIcon}>{icon}</Text> : null}
+          {icon ? (
+            <Text style={[s.btnIcon, variant === 'provider' && s.btnProviderText]}>{icon}</Text>
+          ) : null}
           <Text
             style={[
               s.btnLabel,
               variant === 'primary' && { color: colors.accentText },
               variant === 'danger' && { color: colors.danger },
+              variant === 'provider' && s.btnProviderText,
             ]}
           >
             {label}
@@ -190,6 +197,8 @@ const s = StyleSheet.create({
   btnSecondary: { backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.border },
   btnGhost: { backgroundColor: 'transparent' },
   btnDanger: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.danger + '66' },
+  btnProvider: { backgroundColor: '#ffffff' },
+  btnProviderText: { color: '#000000' },
   btnPressed: { opacity: 0.7 },
   btnDisabled: { opacity: 0.4 },
   btnIcon: { fontSize: 16, color: colors.text },

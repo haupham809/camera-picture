@@ -302,7 +302,8 @@ Bốn quyết định đáng biết:
 - **ID token luôn xác minh phía server** bằng JWKS của nhà cung cấp. Client sửa
   được thì khai được là bất kỳ ai.
 - **Nonce bắt buộc.** Không có nó, một ID token hợp lệ bị chặn được có thể phát
-  lại để đăng nhập dưới danh nghĩa nạn nhân.
+  lại để đăng nhập dưới danh nghĩa nạn nhân. App gửi SHA-256 (hex) của nonce cho
+  Apple/Google và gửi bản gốc cho server; token chỉ chứa bản băm.
 - **Chỉ tự động ghép tài khoản khi CẢ HAI phía có email đã xác minh.** Nếu không,
   kẻ tấn công đăng ký tài khoản mật khẩu bằng email nạn nhân rồi chờ nạn nhân
   đăng nhập Google là chiếm được tài khoản.
@@ -556,7 +557,7 @@ cd preview && npx tsx capture-test.ts
 | Luồng tether | ✅ Với máy ảnh giả; **chưa tether được với máy thật** |
 | Dự án Xcode | ✅ Build và mở được trên simulator iOS 27.3 (Xcode 27.3), hiện màn hình đăng nhập; **chưa chạy trên máy thật** |
 | Native module capture | ⚠️ `CascableBackend` là khung sườn, chờ SDK |
-| Đăng nhập Apple/Google | ⚠️ Server xong; app cần thư viện native |
+| Đăng nhập Apple/Google | ⚠️ Có trong app iOS nhưng **chưa thử với Apple/Google thật**; tắt mặc định, xem `mobile/ios/SignIn/README.md` |
 | Mua gói dung lượng (iOS) | ⚠️ Test bằng StoreKitTest trên simulator; **chưa mua thử qua Sandbox của Apple** |
 | Nhập ảnh có sẵn trên thẻ | ✅ Với máy ảnh giả; người dùng tự chọn từng tấm hoặc từng ngày |
 | Giữ đăng nhập | ⚠️ iOS: đã viết bằng Keychain, **chưa chạy trên máy thật**. Android: tắt app là phải đăng nhập lại |

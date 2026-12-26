@@ -113,10 +113,10 @@ export interface OIDCSignInRequest {
 }
 
 /**
- * Chỗ cắm cho SDK đăng nhập native (AuthenticationServices, Google Sign-In).
+ * Chỗ cắm cho đăng nhập native; bản iOS nằm ở account/nativeSignIn.ts.
  *
- * Bản dựng hiện tại KHÔNG kèm SDK nào. Giao diện dựa vào việc thiếu adapter này
- * để khoá nút và nói rõ lý do, thay vì cho bấm rồi hỏng.
+ * Thiếu adapter, hoặc bản dựng thiếu cấu hình của một nhà cung cấp, thì giao diện ẩn
+ * nút tương ứng thay vì cho bấm rồi hỏng.
  */
 export interface OidcAdapter {
   isAvailable(provider: 'apple' | 'google'): boolean;
@@ -127,6 +127,11 @@ export interface OidcAdapter {
    * Adapter chịu trách nhiệm sinh nonce mới và trả về bản GỐC (xem trên).
    */
   signIn(provider: 'apple' | 'google'): Promise<OIDCSignInRequest | null>;
+  /**
+   * Gọi khi server đã CHẤP NHẬN yêu cầu. Trước lúc đó adapter phải giữ lại tên Apple
+   * trả ở lần đầu và gửi kèm ở lần thử sau, vì Apple không trả tên lần thứ hai.
+   */
+  delivered?(request: OIDCSignInRequest): void;
 }
 
 /** Mã lỗi ổn định từ server. Xử lý theo mã, đừng parse chuỗi thông báo. */

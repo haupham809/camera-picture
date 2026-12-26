@@ -26,7 +26,7 @@ import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
 import type { TotpActions } from './screens/TotpSection';
 import { ClientReviewScreen } from './screens/ClientReviewScreen';
-import { providerState } from './state/authOptions';
+import { providerState, submitOidc } from './state/authOptions';
 import { parseDriveCallback } from './state/driveLink';
 import {
   DEFAULT_LOOK,
@@ -531,6 +531,7 @@ function Shell({
           <SignInScreen
             apple={apple}
             google={google}
+            onRetryProviders={providers.reload}
             notice={signInNotice}
             onEmail={async (email, password, isSignUp) => {
               if (isSignUp) {
@@ -546,9 +547,8 @@ function Shell({
               enter((await client.signInWithTOTP(ticket, factor)).user);
             }}
             onOidc={async provider => {
-              const credential = await oidc?.signIn(provider);
-              if (!credential) return;
-              enter((await client.signInWithOIDC(credential)).user);
+              const res = await submitOidc(oidc, provider, req => client.signInWithOIDC(req));
+              if (res) enter(res.user);
             }}
           />
         )}
@@ -875,10 +875,11 @@ function Shell({
                 ...(google.enabled ? (['google'] as const) : []),
               ],
               link: async provider => {
-                const credential = await oidc?.signIn(provider);
-                if (!credential) return false;
-                await client.linkIdentity(credential);
-                return true;
+                const done = await submitOidc(oidc, provider, async req => {
+                  await client.linkIdentity(req);
+                  return true;
+                });
+                return done ?? false;
               },
               signOut: () => {
                 // Đưa về đăng nhập ngay; máy chủ có trả lời hay không thì token

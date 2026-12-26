@@ -10,11 +10,12 @@ import { AppRegistry } from 'react-native';
 import { App } from './src/App';
 import { createPurchases } from './src/platform/purchases';
 import { createSessionTokens } from './src/platform/sessionTokens';
+import { nativeOidc } from './src/platform/signIn';
 import { name as appName } from './app.json';
 
 // Dựng một lần, ngoài component: App đòi các đối tượng này giữ nguyên tham chiếu.
 const tokens = createSessionTokens();
 const purchases = createPurchases();
-const Root = () => createElement(App, { tokens, purchases });
+const Root = () => createElement(App, { tokens, oidc: nativeOidc, purchases });
 
 AppRegistry.registerComponent(appName, () => Root);

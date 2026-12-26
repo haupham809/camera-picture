@@ -113,7 +113,7 @@ const heavyTether: Tether = {
   storageChanged: () => {},
 };
 
-const locked = { enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
+const ready = { visible: true, enabled: true, reason: '' };
 
 /** Lịch sử mẫu cho màn hình ảnh: mới nhất trước, có bản dùng preset nội bộ để đối chiếu. */
 const demoHistory = [
@@ -146,8 +146,8 @@ export function Harness() {
       case 'signin':
         return (
           <SignInScreen
-            apple={locked}
-            google={locked}
+            apple={ready}
+            google={ready}
             onEmail={async (email, password) => {
               if (!email.includes('@') || !password) return null;
               // Màn hình xem trước: mọi tài khoản đều rơi vào bước mã để thấy được giao diện MFA.
