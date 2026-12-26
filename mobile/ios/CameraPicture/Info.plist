@@ -22,6 +22,10 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>HfotoAppleSignIn</key>
+	<string>$(HFOTO_APPLE_SIGN_IN)</string>
+	<key>HfotoGoogleClientID</key>
+	<string>$(HFOTO_GOOGLE_CLIENT_ID)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
