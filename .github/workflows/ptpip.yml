@@ -1,0 +1,32 @@
+name: PTP/IP
+
+# Tách khỏi ci.yml vì cần máy macOS, mà GitHub hay hết loại máy này: job chờ 15 phút rồi bị
+# huỷ, làm đỏ cả những pull request không đụng gì tới phần máy ảnh.
+
+on:
+  push:
+    branches: [main, develop]
+    paths: &paths
+      - mobile/ios/CaptureSource/PTPIP/**
+      - .github/workflows/ptpip.yml
+  pull_request:
+    branches: [main, develop]
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Lõi PTP/IP dùng Network.framework và ImageIO nên chỉ chạy được trên macOS. Không cần
+  # thiết bị: máy ảnh giả nghe TCP ngay trong test.
+  ptpip:
+    name: PTP/IP (Swift)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: swift test
+        working-directory: mobile/ios/CaptureSource/PTPIP
+        run: swift test
