@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>{{.Title}} – hfoto</title>
+<style>{{.CSS}}</style>
+</head>
+<body>
+<main>
+<nav aria-label="Trang pháp lý">
+<a href="/legal/terms"{{if eq .Path "terms"}} aria-current="page"{{end}}>Điều khoản</a>
+<a href="/legal/privacy"{{if eq .Path "privacy"}} aria-current="page"{{end}}>Quyền riêng tư</a>
+<a href="/legal/support"{{if eq .Path "support"}} aria-current="page"{{end}}>Hỗ trợ</a>
+</nav>
+<h1>{{.Title}}</h1>
+<p class="muted">Ứng dụng hfoto. Bản ngày 25/12/2026.</p>
+<div class="draft" role="note"><strong>BẢN NHÁP.</strong> Nội dung này chưa được luật sư duyệt và chưa có giá trị ràng buộc. Phần nào đánh dấu “Cần luật sư” là phần chưa có kết luận.</div>
+{{template "body" .}}
+</main>
+</body>
+</html>
+{{define "company"}}{{if .CompanyName}}{{.CompanyName}}{{else}}<span class="missing">[CHƯA CÓ: tên đơn vị cung cấp]</span>{{end}}{{end}}
+{{define "address"}}{{if .CompanyAddress}}{{.CompanyAddress}}{{else}}<span class="missing">[CHƯA CÓ: địa chỉ đơn vị cung cấp]</span>{{end}}{{end}}
+{{define "email"}}{{if .SupportEmail}}<a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a>{{else}}<span class="missing">[CHƯA CÓ: email hỗ trợ]</span>{{end}}{{end}}
+{{define "location"}}{{if .DataLocation}}{{.DataLocation}}{{else}}<span class="missing">[CHƯA CÓ: nơi đặt máy chủ]</span>{{end}}{{end}}

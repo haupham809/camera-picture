@@ -1,0 +1,22 @@
+{{define "body"}}
+<p>Viết cho chúng tôi: {{template "email" .}}. Hãy kèm phiên bản ứng dụng (ở cuối trang Cài đặt), đời iPhone, đời máy ảnh và bạn đang làm gì khi gặp lỗi. Đừng gửi mật khẩu hay mã xác thực; chúng tôi không bao giờ hỏi những thứ đó.</p>
+<p>Đơn vị cung cấp: {{template "company" .}}, {{template "address" .}}.</p>
+
+<h2>Không kết nối được máy chủ</h2>
+<p>Kiểm tra Wi-Fi hoặc dữ liệu di động. Khi điện thoại đang nối Wi-Fi do máy ảnh phát ra, nó có thể không có Internet. Ảnh gốc vẫn nằm trên thẻ nhớ.</p>
+
+<h2>Không thấy máy ảnh</h2>
+<p>Vào Cài đặt của iPhone, mục Quyền riêng tư và bảo mật, Mạng cục bộ, rồi bật hfoto. Chưa có máy ảnh, bạn xem thử được bằng “Chế độ dùng thử” trong Cài đặt của hfoto.</p>
+
+<h2>Liên kết Google Drive xong mà ứng dụng không tự mở</h2>
+<p>Bấm “Mở hfoto” trên trang vừa hiện, hoặc chép địa chỉ của trang đó và dán vào ô trong Cài đặt của hfoto.</p>
+
+<h2>Huỷ gói hoặc xin hoàn tiền</h2>
+<p>Gói mua qua App Store được quản lý trong Cài đặt của iPhone, mục tên của bạn, Đăng ký. Yêu cầu hoàn tiền gửi tại <a href="https://reportaproblem.apple.com">reportaproblem.apple.com</a>.</p>
+
+<h2>Xoá tài khoản và dữ liệu</h2>
+<p>Xem mục 6 của <a href="/legal/privacy">Chính sách quyền riêng tư</a>.</p>
+
+<h2>Bạn là khách xem album</h2>
+<p>Link không mở được thường là đã hết hạn hoặc bị thu hồi. Hãy nhờ nhiếp ảnh gia gửi link mới.</p>
+{{end}}

@@ -4,18 +4,13 @@ import React
 /// Module React Native cho tầng capture.
 ///
 /// Phần bridging ở đây đã hoàn chỉnh và không phụ thuộc SDK nào. Việc gọi SDK
-/// máy ảnh nằm sau `CameraBackend`, nên module này chạy được ngay với
-/// `MockBackend` trong lúc chờ license CascableCore.
+/// máy ảnh nằm sau `CameraBackend`; chọn bản nào là việc của `CaptureBackendFactory`.
 ///
 /// Đối ứng phía JavaScript: mobile/src/capture/NativeCaptureSource.ts
 @objc(CaptureSource)
 final class CaptureSourceModule: RCTEventEmitter {
 
-#if DEBUG
-    private var backend: CameraBackend = CombinedBackend()
-#else
-    private var backend: CameraBackend = PTPIPBackend()
-#endif
+    private var backend: CameraBackend = CaptureBackendFactory.make(demo: DemoMode.isOn)
     private var hasListeners = false
 
     /// Hàng đợi riêng cho mọi thao tác với máy ảnh.
@@ -60,6 +55,26 @@ final class CaptureSourceModule: RCTEventEmitter {
     private func emit(_ payload: [String: Any]) {
         guard hasListeners else { return }
         sendEvent(withName: "captureEvent", body: payload)
+    }
+
+    // MARK: - Chế độ dùng thử
+
+    @objc(getDemoMode:rejecter:)
+    func getDemoMode(resolve: @escaping RCTPromiseResolveBlock,
+                     reject: @escaping RCTPromiseRejectBlock) {
+        resolve(DemoMode.isOn)
+    }
+
+    /// Đổi backend ngay. Giao diện chỉ cho đổi ở Cài đặt, khi không có buổi chụp nào mở,
+    /// nên không có kết nối nào bị cắt ngang.
+    @objc(setDemoMode:resolver:rejecter:)
+    func setDemoMode(on: Bool, resolve: @escaping RCTPromiseResolveBlock,
+                     reject: @escaping RCTPromiseRejectBlock) {
+        if on != DemoMode.isOn {
+            DemoMode.isOn = on
+            setBackend(CaptureBackendFactory.make(demo: on))
+        }
+        resolve(nil)
     }
 
     // MARK: - Phương thức gọi từ JavaScript

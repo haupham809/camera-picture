@@ -9,11 +9,14 @@ import UIKit
 ///  - Chạy trên simulator, nơi không cắm được máy ảnh
 ///  - Kiểm thử tự động trên CI mà không cần phần cứng
 ///  - Tái hiện các trường hợp khó dựng bằng máy thật: thẻ đầy, rớt kết nối giữa
-///    lúc truyền, ảnh không có preview nhúng
+///    lúc truyền, ảnh không có preview nhúng. Đây là lý do quan trọng nhất: lỗi tệ
+///    nhất của tether xảy ra đúng lúc mọi thứ không suôn sẻ, và dựng lại chúng bằng
+///    máy ảnh thật vừa chậm vừa không lặp lại được
+///  - Chế độ dùng thử trong bản phát hành, xem `DemoMode`
 ///
-/// Điểm cuối là lý do quan trọng nhất. Những lỗi tệ nhất của tether xảy ra đúng
-/// vào lúc mọi thứ không suôn sẻ, và dựng lại chúng bằng máy ảnh thật vừa chậm
-/// vừa không lặp lại được.
+/// Vì người dùng thật thấy được nó, mọi thứ ở đây phải tự nói mình là giả: tên máy, tên
+/// file, và chữ in thẳng lên ảnh. Ảnh đi tiếp tới album và bản xuất, nơi không còn nhãn
+/// nào của app.
 final class MockBackend: CameraBackend {
     weak var delegate: CameraBackendDelegate?
 
@@ -28,7 +31,7 @@ final class MockBackend: CameraBackend {
     var simulateDisconnect = false
     var dropAfterSeconds: TimeInterval = 20
 
-    private let cameraID = "mock-nikon-z8"
+    private let cameraID = "demo-camera"
     private var connected = false
     private var discovering = false
 
@@ -52,8 +55,8 @@ final class MockBackend: CameraBackend {
     private var info: CameraInfo {
         CameraInfo(
             id: cameraID,
-            manufacturer: "Nikon",
-            model: "Z 8 (giả lập)",
+            manufacturer: "hfoto",
+            model: "Máy ảnh dùng thử",
             firmwareVersion: "2.10",
             transport: "wifi",
             capabilities: capabilities
@@ -232,8 +235,8 @@ final class MockBackend: CameraBackend {
     private func makeItem(index: Int) -> CaptureItem {
         let fmt = ISO8601DateFormatter()
         return CaptureItem(
-            id: "mock-\(cardID)-\(index)",
-            filename: String(format: "DSC_%04d.NEF", 4000 + index),
+            id: "demo-\(cardID)-\(index)",
+            filename: String(format: "DUNGTHU_%04d.NEF", index + 1),
             format: "NEF",
             byteSize: 55 * 1024 * 1024,
             capturedAt: fmt.string(from: Date()),
@@ -264,13 +267,21 @@ final class MockBackend: CameraBackend {
             UIColor(hue: hue, saturation: 0.35, brightness: 0.55, alpha: 0.6).setFill()
             ctx.cgContext.fillEllipse(in: CGRect(x: size.width * 0.25, y: size.height * 0.3,
                                                  width: size.width * 0.5, height: size.height * 0.6))
+            let text = "DÙNG THỬ" as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.boldSystemFont(ofSize: size.height * 0.16),
+                .foregroundColor: UIColor.white,
+            ]
+            let box = text.size(withAttributes: attributes)
+            text.draw(at: CGPoint(x: (size.width - box.width) / 2, y: (size.height - box.height) / 2),
+                      withAttributes: attributes)
         }
 
         guard let data = image.jpegData(compressionQuality: 0.85) else {
             return .failure(CaptureError.sdk("không tạo được ảnh giả"))
         }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mock-\(abs(seed.hashValue)).jpg")
+            .appendingPathComponent("demo-\(abs(seed.hashValue)).jpg")
         do {
             try data.write(to: url)
         } catch {

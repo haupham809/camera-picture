@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { MfaFactor } from '../account/types';
 import type { ProviderState } from '../state/authOptions';
+import { LEGAL_LABEL, LEGAL_OPEN_ERROR, type LegalPage } from '../state/legalLinks';
 import { credentialProblem, errorText } from '../state/messages';
 import { mfaFactorBody, mfaFactorProblem, shouldAutoSubmitTotp } from '../state/totp';
 import { Button, Divider, Field, Input, Notice } from '../ui/components';
@@ -35,6 +36,7 @@ export function SignInScreen({
   onMfa,
   onRetryProviders,
   notice,
+  onOpenLegal,
 }: {
   apple: ProviderState;
   google: ProviderState;
@@ -50,6 +52,8 @@ export function SignInScreen({
   onRetryProviders?: () => void;
   /** Ví dụ: vì sao người dùng bị đưa về đây giữa chừng. */
   notice?: string | null;
+  /** Mở trang pháp lý trên máy chủ. */
+  onOpenLegal: (page: LegalPage) => Promise<unknown>;
 }) {
   const [mode, setMode] = useState<'choose' | 'email' | 'mfa'>('choose');
   const [isSignUp, setIsSignUp] = useState(false);
@@ -124,6 +128,16 @@ export function SignInScreen({
     setCode('');
     setMode(next);
   };
+
+  const legalLink = (page: LegalPage) => (
+    <Text
+      style={s.legalLink}
+      accessibilityRole="link"
+      onPress={() => void onOpenLegal(page).catch(() => setError(LEGAL_OPEN_ERROR))}
+    >
+      {LEGAL_LABEL[page]}
+    </Text>
+  );
 
   return (
     <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
@@ -296,7 +310,7 @@ export function SignInScreen({
       </View>
 
       <Text style={s.legal}>
-        Tiếp tục nghĩa là bạn đồng ý với Điều khoản sử dụng và Chính sách quyền riêng tư.
+        Tiếp tục nghĩa là bạn đồng ý với {legalLink('terms')} và {legalLink('privacy')}.
       </Text>
     </ScrollView>
   );
@@ -334,4 +348,5 @@ const s = StyleSheet.create({
     marginTop: spacing.xxl,
     lineHeight: 17,
   },
+  legalLink: { color: colors.accent, textDecorationLine: 'underline' },
 });

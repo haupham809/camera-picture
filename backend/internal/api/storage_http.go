@@ -52,6 +52,7 @@ func (s *Server) storageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/storage/select", s.requireAuth(s.storageSelect))
 	mux.HandleFunc("GET /v1/storage/drive/auth-url", s.requireAuth(s.driveAuthURL))
 	mux.HandleFunc("POST /v1/storage/drive/link", s.requireAuth(s.driveLink))
+	mux.HandleFunc("GET /v1/storage/drive/callback", driveCallback)
 	mux.HandleFunc("GET /v1/billing/plans", s.requireAuth(s.billingPlans))
 	mux.HandleFunc("POST /v1/billing/redeem", s.requireAuth(s.redeemPurchase))
 

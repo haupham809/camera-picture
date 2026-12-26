@@ -1,4 +1,6 @@
 PODS:
+  - AppInfo (0.1.0):
+    - React-Core
   - boost (1.84.0)
   - CaptureSource (0.1.0):
     - React-Core
@@ -2384,6 +2386,7 @@ PODS:
   - Yoga (0.0.0)
 
 DEPENDENCIES:
+  - AppInfo (from `./AppInfo`)
   - boost (from `../node_modules/react-native/third-party-podspecs/boost.podspec`)
   - CaptureSource (from `./CaptureSource`)
   - DoubleConversion (from `../node_modules/react-native/third-party-podspecs/DoubleConversion.podspec`)
@@ -2470,6 +2473,8 @@ SPEC REPOS:
     - SocketRocket
 
 EXTERNAL SOURCES:
+  AppInfo:
+    :path: "./AppInfo"
   boost:
     :podspec: "../node_modules/react-native/third-party-podspecs/boost.podspec"
   CaptureSource:
@@ -2629,6 +2634,7 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
 SPEC CHECKSUMS:
+  AppInfo: a7cdf08562f40c0ceadd866aff8edc63606b19d2
   boost: 7e761d76ca2ce687f7cc98e698152abd03a18f90
   CaptureSource: 06a7db6687f1ae74a3747e8e53d0505fee431c84
   DoubleConversion: cb417026b2400c8f53ae97020b2be961b59470cb
@@ -2709,6 +2715,6 @@ SPEC CHECKSUMS:
   Store: df6196718b477d2eeab8e26c75e3d39fd0867324
   Yoga: 922d794dce2af9c437f864bf4093abfa7a131adb
 
-PODFILE CHECKSUM: bf0532d923c526b315f901c3fe7bb9f77cc4ab1e
+PODFILE CHECKSUM: 13ed9f415fd68d2881871bd341f050c7b1e3104c
 
 COCOAPODS: 1.15.2

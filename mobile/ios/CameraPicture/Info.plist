@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
+	<string>vi</string>
 	<key>CFBundleDisplayName</key>
 	<string>hfoto</string>
 	<key>CFBundleExecutable</key>
@@ -12,6 +12,10 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>vi</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -20,8 +24,25 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>hfoto</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>HFOTOApiBaseURL</key>
+	<string>$(HFOTO_API_BASE_URL)</string>
+	<!-- Chỉ dùng mã hoá có sẵn của iOS (HTTPS, Keychain), thuộc diện miễn khai báo. Thêm
+	     thư viện mã hoá riêng thì phải xét lại khoá này. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>HfotoAppleSignIn</key>
 	<string>$(HFOTO_APPLE_SIGN_IN)</string>
 	<key>HfotoGoogleClientID</key>
@@ -39,14 +60,10 @@
 	<array>
 		<string>_ptp._tcp</string>
 	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>Kết nối với máy ảnh của bạn để nhận ảnh trong lúc chụp.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Kết nối Wi-Fi trực tiếp tới máy ảnh của bạn.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lưu ảnh đã chỉnh màu vào thư viện ảnh của bạn.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string></string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

@@ -12,6 +12,13 @@
 
 @interface RCT_EXTERN_MODULE (CaptureSource, RCTEventEmitter)
 
+RCT_EXTERN_METHOD(getDemoMode:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(setDemoMode:(BOOL)on
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(startDiscovery)
 RCT_EXTERN_METHOD(stopDiscovery)
 

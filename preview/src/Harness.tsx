@@ -148,6 +148,7 @@ export function Harness() {
           <SignInScreen
             apple={ready}
             google={ready}
+            onOpenLegal={async () => {}}
             onEmail={async (email, password) => {
               if (!email.includes('@') || !password) return null;
               // Màn hình xem trước: mọi tài khoản đều rơi vào bước mã để thấy được giao diện MFA.
@@ -315,6 +316,8 @@ export function Harness() {
               },
               save: async p => p,
             }}
+            demo={{ on: false, set: async () => {} }}
+            about={{ version: '1.0 (1)', open: async () => {} }}
             audit={{
               events: [
                 {

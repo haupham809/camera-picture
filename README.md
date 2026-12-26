@@ -58,6 +58,7 @@ mobile/src/export/      Kết xuất trên máy và đưa sang bảng chia sẻ 
 mobile/src/state/       Hook nối API và máy ảnh vào màn hình
 mobile/src/features/    Chỉnh màu, chọn ảnh, so sánh, xuất, chia sẻ
 mobile/ios/CaptureSource/  Native module tầng capture (Swift) + podspec
+mobile/ios/AppInfo/        Địa chỉ máy chủ và phiên bản của bản build (Swift) + podspec
 mobile/ios/ImageExport/    Ghi file ảnh xuất (Swift) + podspec
 mobile/ios/SecureStore/    Giữ phiên đăng nhập trong Keychain (Swift) + podspec
 mobile/assets/icon/     Icon app: icon.svg là nguồn, make-icons.sh sinh bộ cỡ
@@ -74,6 +75,7 @@ backend/
     gdrive/             Google Drive của người dùng, scope drive.file
   internal/billing/     Mua dung lượng qua IAP, quyền lợi, hạn mức
     appstore/           Xác minh JWS và chuỗi chứng thư của Apple
+  internal/legal/       Trang điều khoản, quyền riêng tư, hỗ trợ (bản nháp)
   internal/xmp/         Sidecar XMP và CSV để làm tiếp trên máy tính
   internal/store/       Interface lưu trữ; store/memory cho test và chạy thử
   internal/imaging/     LUT (.cube, hald), chỉnh màu, đóng dấu phía server
@@ -87,6 +89,7 @@ docs/adr/               Architecture decision records
 deploy/                 Production trên một máy chủ: compose, Caddy, sao lưu, khôi phục
 docs/van-hanh.md        Sổ tay triển khai và xử lý sự cố
 docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration nào
+docs/release.md         Cấu hình phát hành, trang pháp lý, nhãn riêng tư
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
 docs/tags.md            Hợp đồng thẻ ảnh và luật chuẩn hoá
 docs/contact-sheet.md   Bảng ghép ảnh (contact sheet) do server dựng
@@ -384,6 +387,7 @@ bản sao cùng lúc vẫn an toàn.
 | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI` | Provider Drive |
 | `CORS_ORIGINS`, `PUBLIC_BASE_URL`, `CLIENT_IP_HEADER` | Gọi API từ trình duyệt; link album cho khách |
 | `GOOGLE_DRIVE_FOLDER` | Tên thư mục gốc trên Drive. Mặc định `hfoto` |
+| `LEGAL_COMPANY_NAME`, `LEGAL_COMPANY_ADDRESS`, `LEGAL_SUPPORT_EMAIL`, `LEGAL_DATA_LOCATION` | Trang `/legal/*`. Thiếu thì trang hiện rõ chỗ trống |
 | `APPLE_ROOT_CERT_FILE`, `APPLE_BUNDLE_ID`, `APPLE_ENVIRONMENT` | Xác minh hoá đơn App Store. Thiếu thì **mọi hoá đơn bị từ chối** và app không bán gói |
 | `APPLE_SANDBOX_USER_IDS` | Tài khoản thử được mua bằng Sandbox trên server Production (App Review, TestFlight) |
 
@@ -470,13 +474,16 @@ Native module được nối vào bằng **pod cục bộ** (`CaptureSource.pods
 phải kéo file vào Xcode bằng tay. Kéo tay nghĩa là dự án chỉ build được trên máy
 của người đã kéo, và không ai kiểm chứng được bước đó khi review.
 
-Ba khoá `Info.plist` mà script tự đặt không phải thủ tục: thiếu
+Địa chỉ máy chủ, bản Release và iPhone thật: [docs/release.md](docs/release.md).
+
+Hai khoá `Info.plist` mà script tự đặt không phải thủ tục: thiếu
 `NSLocalNetworkUsageDescription` hoặc `NSBonjourServices` thì việc tìm máy ảnh qua
 Wi-Fi **im lặng trả danh sách rỗng mãi mãi** — không lỗi, không cảnh báo.
 
 **Tầng capture chạy được ngay với `MockBackend`**: máy ảnh giả bắn ảnh về đều đặn,
 mô phỏng được cả rớt kết nối và trường hợp không có preview nhúng. Nhờ vậy toàn bộ
-luồng app phát triển và kiểm thử được mà không cần máy ảnh. Xem
+luồng app phát triển và kiểm thử được mà không cần máy ảnh. Bản Release chỉ dùng nó khi
+người dùng bật Chế độ dùng thử. Xem
 [mobile/ios/CaptureSource/README.md](mobile/ios/CaptureSource/README.md).
 
 **Máy thật nối qua Wi-Fi bằng PTP/IP tự viết** (`PTPIPBackend`). Nó mới chạy với máy ảnh

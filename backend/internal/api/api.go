@@ -20,6 +20,7 @@ import (
 	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
+	"github.com/hauph/camera/backend/internal/legal"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
@@ -54,6 +55,9 @@ type Server struct {
 	// contactSheet nil thì route bảng ghép ảnh trả 501 not_configured. Xem SetContactSheet.
 	contactSheet *contactSheetServer
 
+	// legal là trang điều khoản và quyền riêng tư; nil thì không có route nào.
+	legal *legal.Handler
+
 	// ready trả lời /readyz; nil nghĩa là server không có phụ thuộc nào để chờ.
 	ready http.Handler
 
@@ -76,6 +80,9 @@ func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Serv
 // SetClientIP thay cách đọc địa chỉ người gọi. Đứng sau reverse proxy thì PHẢI gọi, nếu
 // không mọi người dùng chung một địa chỉ và khoá lẫn nhau.
 func (s *Server) SetClientIP(f func(*http.Request) string) { s.clientIP = f }
+
+// SetLegal bật các trang /legal/*.
+func (s *Server) SetLegal(h *legal.Handler) { s.legal = h }
 
 // SetReady đặt nơi trả lời /readyz. Gọi trước Routes.
 func (s *Server) SetReady(h http.Handler) { s.ready = h }
@@ -148,6 +155,9 @@ func (s *Server) Routes() http.Handler {
 	s.storageRoutes(mux)
 	s.presetRoutes(mux)
 	s.featureRoutes(mux)
+	if s.legal != nil {
+		s.legal.Register(mux)
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Phản hồi chứa chữ do người dùng nhập; đừng để trình duyệt đoán nó là HTML.

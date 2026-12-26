@@ -21,6 +21,10 @@ import { TurboModuleRegistry } from 'react-native';
  * khi thêm implementation thứ hai.
  */
 export interface Spec extends TurboModule {
+  /** Vắng ở bản native cũ và trên Android. */
+  getDemoMode?(): Promise<boolean>;
+  setDemoMode?(on: boolean): Promise<void>;
+
   startDiscovery(): void;
   stopDiscovery(): void;
 
