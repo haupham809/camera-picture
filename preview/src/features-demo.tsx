@@ -22,6 +22,9 @@ import { SuggestionPanel } from '@app/features/cull/SuggestionPanel';
 import { ExportPanel } from '@app/features/export/ExportPanel';
 import { pollJobs, type PollOutcome, type TrackedJob } from '@app/features/export/jobs';
 import { SharePanel } from '@app/features/share/SharePanel';
+import { tracePicker } from '@app/features/share/tracePicker';
+import { LeakTraceController } from '@app/state/leakTrace';
+import { useObservable } from '@app/state/store';
 import { ChipGroup, IconButton } from '@app/features/widgets';
 import { colors, spacing, typography } from '@app/ui/theme';
 
@@ -87,6 +90,19 @@ function fakeServer(): FeatureRequest {
   };
   const handle = async (method: string, path: string, body?: unknown): Promise<unknown> => {
     await wait(120);
+    if (path === '/v1/leak-trace') {
+      const imageBase64 = String((body as { imageBase64?: string } | undefined)?.imageBase64 ?? '');
+      if (!imageBase64) {
+        throw Object.assign(new Error('thiếu imageBase64'), { name: 'ApiError', code: 'invalid_input', status: 400 });
+      }
+      return {
+        found: true,
+        share: {
+          id: shares[1]!.id, sessionId: 's1', title: 'Minh & Lan — chọn ảnh album', status: 'active',
+          expiresAt: shares[1]!.expiresAt ?? new Date().toISOString(),
+        },
+      };
+    }
     if (path === '/v1/me/watermark-logo') {
       if (method === 'GET') {
         if (!logo) notFound();
@@ -387,6 +403,11 @@ function ShareDemo({ api }: { api: Api }) {
   const [logo, setLogo] = useState<WatermarkLogoInfo | null>(null);
   const [logoLoaded, setLogoLoaded] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const leakTrace = useMemo(
+    () => new LeakTraceController(api.verifyLeak, tracePicker ?? (async () => null)),
+    [api],
+  );
+  const leakTraceState = useObservable(leakTrace, leakTrace.getSnapshot());
   const reload = async () => setShares(await api.listShares('s1'));
   useEffect(() => {
     void reload();
@@ -423,6 +444,11 @@ function ShareDemo({ api }: { api: Api }) {
       onRemoveLogo={async () => {
         await api.deleteWatermarkLogo();
         setLogo(null);
+      }}
+      leakTrace={{
+        state: leakTraceState,
+        canPick: !!tracePicker,
+        onRun: () => void leakTrace.run(),
       }}
     />
   );
