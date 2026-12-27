@@ -69,6 +69,20 @@ func (m *MemRepo) List(_ context.Context, userID string, limit int, before *Curs
 	return out, nil
 }
 
+// DeleteUser xoá nhật ký của tài khoản đã xoá, như ON DELETE CASCADE bản Postgres.
+func (m *MemRepo) DeleteUser(_ context.Context, userID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := make([]Event, 0, len(m.events))
+	for _, ev := range m.events {
+		if ev.UserID != userID {
+			kept = append(kept, ev)
+		}
+	}
+	m.events = kept
+	return nil
+}
+
 // newer: a đứng TRƯỚC b trong danh sách mới-nhất-trước. Trùng giờ thì phân định
 // bằng id để thứ tự là toàn phần và con trỏ phân trang không nhảy.
 func newer(aAt time.Time, aID string, bAt time.Time, bID string) bool {

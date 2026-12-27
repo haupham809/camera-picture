@@ -171,6 +171,9 @@ func Merge(cur, next Entitlement) Entitlement {
 type Repo interface {
 	// ByTransaction tra theo (platform, transactionID). Đây là khoá chống trùng
 	// và chống một giao dịch được dùng cho nhiều tài khoản.
+	//
+	// Giao dịch của tài khoản đã xoá trả ErrAlreadyClaimed, KHÔNG phải "chưa thấy": nếu
+	// không thì xoá rồi tạo lại tài khoản là chuyền được một lần mua cho người khác.
 	ByTransaction(ctx context.Context, p Platform, txID string) (Entitlement, error)
 	// Upsert ghi kết quả của Merge với bản đang có và trả về trạng thái sau khi ghi.
 	// Đọc và ghi phải nằm trong một khoá: hai thông báo tới cùng lúc không được đè nhau.
@@ -350,6 +353,21 @@ func (s *Service) QuotaBytes(ctx context.Context, userID string) (int64, error) 
 	return total, nil
 }
 
+// HasActive cho biết người dùng có quyền lợi mua còn hiệu lực.
+func (s *Service) HasActive(ctx context.Context, userID string) (bool, error) {
+	list, err := s.repo.OfUser(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	now := s.now()
+	for _, e := range list {
+		if e.ActiveAt(now) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // HandleStoreNotification xử lý thông báo server-to-server của store.
 //
 // Bắt buộc phải có: gia hạn, hết hạn, hoàn tiền và huỷ đều xảy ra NGOÀI app.
@@ -360,8 +378,12 @@ func (s *Service) HandleStoreNotification(ctx context.Context, p Purchase) error
 	if p.TransactionID == "" {
 		return nil
 	}
-
 	existing, err := s.repo.ByTransaction(ctx, p.Platform, p.TransactionID)
+	// Giao dịch của tài khoản đã xoá: không còn ai để nhận, trả lỗi là bắt store
+	// gửi lại mãi một thông báo vô ích.
+	if errors.Is(err, ErrAlreadyClaimed) {
+		return nil
+	}
 	known := err == nil
 	if err != nil && !errors.Is(err, ErrEntitlementNotFound) {
 		return err

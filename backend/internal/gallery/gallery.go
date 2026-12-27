@@ -62,9 +62,11 @@ type Share struct {
 	// không giới hạn.
 	Selection      bool
 	SelectionLimit int
-	ExpiresAt      time.Time
-	CreatedAt      time.Time
-	RevokedAt      *time.Time
+	// Live: trang khách tự hỏi ảnh mới và có chế độ trình chiếu. Tắt thì mọi thứ như cũ.
+	Live      bool
+	ExpiresAt time.Time
+	CreatedAt time.Time
+	RevokedAt *time.Time
 }
 
 // ShareLogo là logo studio đã chụp vào một link. Ảnh nằm riêng để mọi truy vấn
@@ -146,6 +148,24 @@ type PhotoQuery struct {
 	SubmittedOnly  bool
 }
 
+// LiveQuery là một lần hỏi thay đổi của album trực tiếp.
+type LiveQuery struct {
+	// Snapshot: chỉ cần tổng số và con trỏ ảnh mới nhất, không kèm ảnh.
+	Snapshot bool
+	// After: lấy ảnh ĐÃ lọt bộ lọc có thứ tự lớn hơn mốc này. nil nghĩa là từ đầu
+	// album (dùng khi khách bắt đầu từ album trống).
+	After *Cursor
+	Limit int
+}
+
+// LivePage là kết quả một lần hỏi /live. Cursor là con trỏ mã hoá của ảnh mới nhất
+// lọt bộ lọc; rỗng khi album chưa có ảnh nào khách xem được.
+type LivePage struct {
+	Total  int
+	Cursor string
+	Photos []Photo
+}
+
 // Repo là tầng lưu trữ. Hai bản triển khai chạy chung một bộ test (repo_test.go).
 //
 // Mọi phương thức nhận ownerID trả ErrNotFound khi tài nguyên thuộc người khác.
@@ -173,6 +193,9 @@ type Repo interface {
 	ActiveShare(ctx context.Context, tokenHash []byte, now time.Time) (Share, error)
 
 	Photos(ctx context.Context, s Share, viewer []byte, q PhotoQuery) ([]Photo, error)
+	// Live dùng cùng định nghĩa "ảnh khách được thấy" với Photos: ảnh ngoài bộ lọc
+	// không bao giờ xuất hiện ở đây.
+	Live(ctx context.Context, s Share, viewer []byte, q LiveQuery) (LivePage, error)
 	CountPhotos(ctx context.Context, s Share, viewer []byte) (total, favourites int, err error)
 	// Photo trả ErrNotFound nếu ảnh không lọt qua bộ lọc của link.
 	Photo(ctx context.Context, s Share, imageID string) (Photo, error)

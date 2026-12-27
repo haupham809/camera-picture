@@ -349,6 +349,30 @@ func (m *MemRepo) Photos(ctx context.Context, s Share, viewer []byte, q PhotoQue
 	return out, nil
 }
 
+func (m *MemRepo) Live(ctx context.Context, s Share, viewer []byte, q LiveQuery) (LivePage, error) {
+	all, err := m.visiblePhotos(ctx, s, viewer)
+	if err != nil {
+		return LivePage{}, err
+	}
+	out := LivePage{Total: len(all), Photos: []Photo{}}
+	if n := len(all); n > 0 {
+		out.Cursor = encodeCursor(all[n-1])
+	}
+	if q.Snapshot {
+		return out, nil
+	}
+	for _, p := range all {
+		if q.After != nil && cmp.Or(p.CapturedAt.Compare(q.After.CapturedAt), cmp.Compare(p.ID, q.After.ID)) <= 0 {
+			continue
+		}
+		if len(out.Photos) == q.Limit {
+			break
+		}
+		out.Photos = append(out.Photos, p)
+	}
+	return out, nil
+}
+
 func (m *MemRepo) CountPhotos(ctx context.Context, s Share, viewer []byte) (int, int, error) {
 	all, err := m.visiblePhotos(ctx, s, viewer)
 	favs := 0

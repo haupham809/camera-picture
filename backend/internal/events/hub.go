@@ -21,6 +21,8 @@ const (
 	KindFeedback Kind = "feedback"
 	// KindJob: có việc xuất ảnh vừa kết thúc, xong hoặc hỏng.
 	KindJob Kind = "job"
+	// KindAccountDeleted: tài khoản vừa bị xoá, ngắt mọi kết nối của người đó.
+	KindAccountDeleted Kind = "account_deleted"
 )
 
 type Event struct {
@@ -28,6 +30,8 @@ type Event struct {
 	SessionID string `json:"session"`
 	Revision  int64  `json:"revision,omitempty"`
 	ShareID   string `json:"share,omitempty"`
+	// UserID chỉ có ở KindAccountDeleted; các loại khác thuộc về một buổi chụp.
+	UserID string `json:"user,omitempty"`
 }
 
 // MaxPerUser là số kết nối một người giữ được trên MỘT tiến trình.
@@ -127,6 +131,13 @@ func (h *Hub) drop(s *Sub, evicted bool) {
 func (h *Hub) Publish(e Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if e.Kind == KindAccountDeleted {
+		// Bản sao: drop sửa chính slice đang nằm trong h.users.
+		for _, s := range slices.Clone(h.users[e.UserID]) {
+			h.drop(s, false)
+		}
+		return
+	}
 	for s := range h.sessions[e.SessionID] {
 		s.add(e)
 	}

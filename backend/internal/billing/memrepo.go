@@ -15,10 +15,12 @@ type MemRepo struct {
 	// byTx khoá theo platform + transactionID. Chính khoá này là thứ chặn việc
 	// một giao dịch được dùng cho nhiều tài khoản.
 	byTx map[string]Entitlement
+	// retired là giao dịch của tài khoản đã xoá.
+	retired map[string]bool
 }
 
 func NewMemRepo() *MemRepo {
-	return &MemRepo{byTx: map[string]Entitlement{}}
+	return &MemRepo{byTx: map[string]Entitlement{}, retired: map[string]bool{}}
 }
 
 func txKey(p Platform, id string) string { return string(p) + "\x00" + id }
@@ -27,6 +29,9 @@ func (r *MemRepo) ByTransaction(_ context.Context, p Platform, txID string) (Ent
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.retired[txKey(p, txID)] {
+		return Entitlement{}, ErrAlreadyClaimed
+	}
 	e, ok := r.byTx[txKey(p, txID)]
 	if !ok {
 		return Entitlement{}, ErrEntitlementNotFound
@@ -39,6 +44,9 @@ func (r *MemRepo) Upsert(_ context.Context, e Entitlement) (Entitlement, error) 
 	defer r.mu.Unlock()
 
 	key := txKey(e.Platform, e.TransactionID)
+	if r.retired[key] {
+		return Entitlement{}, ErrAlreadyClaimed
+	}
 	if cur, ok := r.byTx[key]; ok {
 		e = Merge(cur, e)
 	}
@@ -57,6 +65,20 @@ func (r *MemRepo) OfUser(_ context.Context, userID string) ([]Entitlement, error
 		}
 	}
 	return out, nil
+}
+
+// DeleteUser gỡ quyền lợi nhưng giữ dấu các giao dịch đã dùng.
+func (r *MemRepo) DeleteUser(_ context.Context, userID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for k, e := range r.byTx {
+		if e.UserID == userID {
+			delete(r.byTx, k)
+			r.retired[k] = true
+		}
+	}
+	return nil
 }
 
 var _ Repo = (*MemRepo)(nil)

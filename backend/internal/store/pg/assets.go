@@ -255,7 +255,17 @@ func (s *Store) PurgeObjects(ctx context.Context, limit int, del store.DeleteObj
 				return err
 			}
 
-			if !live {
+			// Tài khoản đã xoá thì ta không còn quyền vào Drive của họ, và file ở đó là của
+			// họ. Một bản xuất ghi xong đúng lúc tài khoản biến mất vẫn để lại lịch xoá này.
+			orphan := false
+			if provider != string(storage.ProviderManaged) {
+				if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).
+					Scan(&orphan); err != nil {
+					return err
+				}
+			}
+
+			if !live && !orphan {
 				if err := del(ctx, storage.ProviderID(provider), userID, key); err != nil {
 					errs = append(errs, err)
 					// Lùi dần, để một object hỏng không chiếm chỗ của cả hàng đợi.

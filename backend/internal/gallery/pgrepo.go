@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hauph/camera/backend/internal/events"
@@ -19,7 +20,7 @@ type PGRepo struct{ pool *pgxpool.Pool }
 func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool} }
 
 const shareCols = `s.id, s.session_id, s.owner_id, s.title, s.token_hash, s.password_hash,
-	s.min_rating, s.flagged_only, s.show_filenames, s.graded, s.watermark, s.allow_download,
+	s.min_rating, s.flagged_only, s.show_filenames, s.graded, s.watermark, s.allow_download, s.live,
 	s.expires_at, s.created_at, s.revoked_at, s.selection_enabled, COALESCE(s.selection_limit, 0),
 	sw.share_id IS NOT NULL, sw.sha256, COALESCE(sw.position, ''), COALESCE(sw.scale, 0), COALESCE(sw.opacity, 0)`
 
@@ -29,7 +30,7 @@ const shareLeftJoin = ` LEFT JOIN share_watermarks sw ON sw.share_id = s.id`
 
 func shareDest(s *Share) []any {
 	return []any{&s.ID, &s.SessionID, &s.OwnerID, &s.Title, &s.TokenHash, &s.PasswordHash,
-		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.Graded, &s.Watermark, &s.AllowDownload,
+		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.Graded, &s.Watermark, &s.AllowDownload, &s.Live,
 		&s.ExpiresAt, &s.CreatedAt, &s.RevokedAt, &s.Selection, &s.SelectionLimit}
 }
 
@@ -110,11 +111,11 @@ func (r *PGRepo) CreateShare(ctx context.Context, s Share, maxActive int) error 
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO gallery_shares (id, session_id, owner_id, title, token_hash, password_hash,
-			                            min_rating, flagged_only, show_filenames, graded, watermark, allow_download, expires_at, created_at,
+			                            min_rating, flagged_only, show_filenames, graded, watermark, allow_download, live, expires_at, created_at,
 			                            selection_enabled, selection_limit)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULLIF($16, 0))`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NULLIF($17, 0))`,
 			s.ID, s.SessionID, s.OwnerID, s.Title, s.TokenHash, s.PasswordHash,
-			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.AllowDownload, s.ExpiresAt, s.CreatedAt,
+			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.AllowDownload, s.Live, s.ExpiresAt, s.CreatedAt,
 			s.Selection, s.SelectionLimit); err != nil {
 			return fmt.Errorf("tạo link: %w", err)
 		}
@@ -366,6 +367,37 @@ func (r *PGRepo) Photos(ctx context.Context, s Share, viewer []byte, q PhotoQuer
 		p.CapturedAt = p.CapturedAt.UTC()
 		return err
 	})
+}
+
+func (r *PGRepo) Live(ctx context.Context, s Share, viewer []byte, q LiveQuery) (LivePage, error) {
+	var out LivePage
+	var newestAt pgtype.Timestamptz
+	var newestID *string
+	// count(*) đi cùng ảnh mới nhất trong một lượt để mỗi lần khách hỏi chỉ quét
+	// đúng vùng ảnh lọt bộ lọc một lần.
+	if err := r.pool.QueryRow(ctx, `
+		SELECT count(*),
+		       (array_agg(p.captured_at ORDER BY p.captured_at DESC, p.id DESC))[1],
+		       (array_agg(p.id ORDER BY p.captured_at DESC, p.id DESC))[1]
+		FROM gallery_shares s CROSS JOIN LATERAL (
+			SELECT i.id, i.captured_at `+visibleFrom+`
+		) p
+		WHERE s.id = $1`, s.ID).Scan(&out.Total, &newestAt, &newestID); err != nil {
+		return LivePage{}, pgErr(err, "đếm ảnh trực tiếp")
+	}
+	if newestAt.Valid && newestID != nil {
+		out.Cursor = encodeCursor(Photo{ID: *newestID, CapturedAt: newestAt.Time.UTC().Truncate(time.Microsecond)})
+	}
+	if q.Snapshot {
+		return out, nil
+	}
+	limit := max(1, q.Limit)
+	photos, err := r.Photos(ctx, s, viewer, PhotoQuery{After: q.After, Limit: limit})
+	if err != nil {
+		return LivePage{}, err
+	}
+	out.Photos = photos
+	return out, nil
 }
 
 func (r *PGRepo) CountPhotos(ctx context.Context, s Share, viewer []byte) (total, favs int, err error) {

@@ -10,6 +10,11 @@ import { renderGraded } from './render';
 export type { DeviceExporter, DeviceRender } from './deviceExport';
 export type { DeliveryProfile } from './jpegMeta';
 
+/** Dọn mọi file app đã để lại trên máy. Trình duyệt không có file nào để dọn. */
+export async function wipeLocalFiles(): Promise<void> {
+  await nativeExport?.removeAll?.();
+}
+
 /** `null` khi bản build này không có module ghi file. */
 export function createDeviceExporter(
   client: ApiClient,
