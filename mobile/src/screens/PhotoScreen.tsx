@@ -396,11 +396,11 @@ export function PhotoScreen({
                   // về, đừng tô sáng "Gốc" như thể người dùng đã chọn nó.
                   // Preset tự lưu chỉ sáng khi thanh trượt còn đúng giá trị của nó.
                   const { basic } = p;
-                  const active = basic ? matchesBasic(adjustments, basic) : p.id === current.presetId;
+                  const active = basic ? matchesBasic(adjustments, basic, p) : p.id === current.presetId;
                   return (
                     <Pressable
                       key={p.id}
-                      onPress={() => editor.apply(basic ? basicAdjustments(basic) : { presetId: p.id })}
+                      onPress={() => editor.apply(basic ? basicAdjustments(basic, p) : { presetId: p.id })}
                       accessibilityRole="button"
                       accessibilityLabel={`Preset ${p.name}`}
                       style={s.chipWrap}
@@ -410,7 +410,7 @@ export function PhotoScreen({
                           uri={shot.uri}
                           preset={basic ? preset : p}
                           amount={basic ? current.amount : 1}
-                          adjustments={basic ? { ...NEUTRAL, ...basicAdjustments(basic) } : adjustments}
+                          adjustments={basic ? { ...NEUTRAL, ...basicAdjustments(basic, p) } : adjustments}
                           crop={crop}
                           width={62}
                           height={62}

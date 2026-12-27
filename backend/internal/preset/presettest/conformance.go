@@ -98,6 +98,31 @@ func Run(t *testing.T, f Factory) {
 		}
 	})
 
+	t.Run("preset đường cong", func(t *testing.T) {
+		r, newUser := f(t)
+		u := newUser()
+		curveOnly := mk(u, "Chỉ cong", base)
+		curveOnly.ToneCurve = [][2]float64{{0, 0}, {0.25, 0.18}, {0.75, 0.82}, {1, 1}}
+		curveOnly.ToneCurveRed = [][2]float64{{0, 0.05}, {1, 0.95}}
+		if err := r.Create(ctx, curveOnly, preset.LUT{}, 100); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		both := mk(u, "Thanh và cong", base.Add(time.Second))
+		both.Basic = map[string]float64{"exposure": 0.3}
+		both.ToneCurveBlue = [][2]float64{{0, 0}, {0.5, 0.6}, {1, 1}}
+		create(t, r, both)
+		list, err := r.List(ctx, u)
+		if err != nil || len(list) != 2 || !same(list[0], curveOnly) || !same(list[1], both) {
+			t.Errorf("List = %+v, %v\nmuốn %+v và %+v", list, err, curveOnly, both)
+		}
+		if _, err := r.LUT(ctx, u, curveOnly.ID); !errors.Is(err, preset.ErrNoLUT) {
+			t.Errorf("LUT của preset chỉ đường cong = %v, muốn ErrNoLUT", err)
+		}
+		if _, err := r.LUTTag(ctx, u, both.ID); !errors.Is(err, preset.ErrNoLUT) {
+			t.Errorf("LUTTag của preset thanh + cong = %v, muốn ErrNoLUT", err)
+		}
+	})
+
 	t.Run("đổi tên", func(t *testing.T) {
 		r, newUser := f(t)
 		p := mk(newUser(), "Cũ", base)

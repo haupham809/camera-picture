@@ -1,6 +1,7 @@
 import type { EditRecord, LookRecord } from '../api/client';
-import { ADJUST_KEYS, isNeutral, NEUTRAL, sanitize, type Adjustments } from '../color/adjust';
+import { ADJUST_KEYS, isNeutral, NEUTRAL, sameAdjustments, sanitize, type Adjustments } from '../color/adjust';
 import { isNeutralCrop, NEUTRAL_CROP, readCrop, type Crop } from '../color/crop';
+import { TONE_CURVE_KEYS } from '../color/toneCurve';
 import type { PresetVisual } from '../color/GradedImageProps';
 import { UserError } from './messages';
 import type { EditPatch } from './sessionSync';
@@ -34,7 +35,7 @@ export function sameLookState(a: PhotoLook, b: PhotoLook): boolean {
   return (
     a.presetId === b.presetId &&
     a.amount === b.amount &&
-    ADJUST_KEYS.every(({ key }) => a[key] === b[key]) &&
+    sameAdjustments(a, b) &&
     ac.x === bc.x &&
     ac.y === bc.y &&
     ac.w === bc.w &&
@@ -52,9 +53,10 @@ export function sameLookState(a: PhotoLook, b: PhotoLook): boolean {
 export function hasColor(edit: EditRecord | undefined): boolean {
   if (edit?.presetId) return true;
   const o = edit?.overrides ?? {};
-  return ['amount', ...ADJUST_KEYS.map(k => k.key)].some(
-    k => typeof o[k] === 'number' && Number.isFinite(o[k]),
-  );
+  if (['amount', ...ADJUST_KEYS.map(k => k.key)].some(k => typeof o[k] === 'number' && Number.isFinite(o[k]))) {
+    return true;
+  }
+  return TONE_CURVE_KEYS.some(k => Array.isArray(o[k]));
 }
 
 /**
@@ -99,7 +101,7 @@ export function sameLook(a: PhotoLook, b: PhotoLook): boolean {
     a.presetId === b.presetId &&
     // Không có LUT thì cường độ không có tác dụng gì.
     (a.presetId === ORIGINAL_PRESET_ID || a.amount === b.amount) &&
-    ADJUST_KEYS.every(({ key }) => a[key] === b[key])
+    sameAdjustments(a, b)
   );
 }
 
@@ -136,10 +138,15 @@ export function describeLook(look: PhotoLook, presets: readonly PresetVisual[]):
     parts.push(`${name} ${Math.round(look.amount * 100)}%`);
   }
   if (!isNeutral(look)) {
-    const own = presets.find(
-      ({ basic }) =>
-        basic && sameLook({ ...sanitize(basic), presetId: '', crop: NEUTRAL_CROP }, { ...look, presetId: '' }),
-    );
+    const own = presets.find(p => {
+      if (!p.basic) return false;
+      const raw: Record<string, unknown> = { ...p.basic };
+      for (const k of TONE_CURVE_KEYS) if (p[k]) raw[k] = p[k];
+      return sameLook(
+        { ...sanitize(raw), presetId: '', crop: NEUTRAL_CROP },
+        { ...look, presetId: '', crop: NEUTRAL_CROP },
+      );
+    });
     parts.push(own ? own.name : 'đã chỉnh màu');
   }
   return parts.join(' · ') || 'Gốc';
