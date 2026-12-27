@@ -7,7 +7,7 @@ import { isMfaChallenge, type OidcAdapter, type PurchaseAdapter, type User } fro
 import { createCaptureSource, demoMode as nativeDemoMode, type CaptureSource, type DemoMode } from './capture';
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
-import { createDeviceExporter, type DeviceRender } from './export';
+import { createDeviceExporter, wipeLocalFiles, type DeviceRender } from './export';
 import type { CreateShareOptions, SessionExportOptions } from './features/api';
 import { BatchNotice } from './features/cull/BatchNotice';
 import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
@@ -26,7 +26,9 @@ import { PhotoScreen } from './screens/PhotoScreen';
 import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
 import type { TotpActions } from './screens/TotpSection';
+import type { DeletionActions } from './screens/DeleteAccountSection';
 import { ClientReviewScreen } from './screens/ClientReviewScreen';
+import { deleteAccount, SUBSCRIPTIONS_URL } from './state/accountDeletion';
 import { providerState, submitOidc } from './state/authOptions';
 import { parseDriveDeepLink } from './state/driveLink';
 import { legalUrl, type LegalPage } from './state/legalLinks';
@@ -98,11 +100,31 @@ export interface AppProps {
 const openInBrowser = (url: string): Promise<unknown> => Linking.openURL(url);
 
 export function App(props: AppProps) {
+  // Xoá tài khoản xong thì dựng lại cả vỏ: mọi thứ còn trong bộ nhớ (sổ ảnh của từng buổi
+  // chụp, màu đã chép, bộ lọc) là của người vừa đi, và không sót chỗ nào phải nhớ dọn.
+  const [life, setLife] = useState<{ n: number; notice: string | null }>({ n: 0, notice: null });
+  const onAccountDeleted = useCallback(
+    (notice: string) => setLife(l => ({ n: l.n + 1, notice })),
+    [],
+  );
+  const initialUrlUsed = useRef(false);
   return (
     <SafeAreaProvider>
-      <Shell {...props} />
+      <Shell
+        key={life.n}
+        {...props}
+        initialNotice={life.notice}
+        initialUrlUsed={initialUrlUsed}
+        onAccountDeleted={onAccountDeleted}
+      />
     </SafeAreaProvider>
   );
+}
+
+interface ShellProps extends AppProps {
+  initialNotice: string | null;
+  initialUrlUsed: { current: boolean };
+  onAccountDeleted: (notice: string) => void;
 }
 
 /**
@@ -127,10 +149,13 @@ function Shell({
   openUrl = openInBrowser,
   pickCubeFile,
   copyText,
-}: AppProps) {
+  initialNotice,
+  initialUrlUsed,
+  onAccountDeleted,
+}: ShellProps) {
   const [route, setRoute] = useState<Route>({ name: 'boot' });
   const [user, setUser] = useState<User | null>(null);
-  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [signInNotice, setSignInNotice] = useState(initialNotice);
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootTick, setBootTick] = useState(0);
 
@@ -263,6 +288,31 @@ function Shell({
     [active, previewUrls, delivery.store],
   );
 
+  const deletion = useMemo<DeletionActions | null>(
+    () =>
+      active
+        ? {
+            info: async () => {
+              try {
+                return await active.deletionInfo();
+              } catch (e) {
+                if (toApiError(e).isNotConfigured) return null;
+                throw e;
+              }
+            },
+            remove: (info, input) =>
+              deleteAccount(
+                { client: active, oidc, wipeFiles: wipeLocalFiles, onDeleted: onAccountDeleted },
+                info,
+                input,
+              ),
+            manageSubscriptions: () => openUrl(SUBSCRIPTIONS_URL),
+            saveData: deviceExporter ? () => deviceExporter.saveAccountData() : undefined,
+          }
+        : null,
+    [active, oidc, openUrl, deviceExporter, onAccountDeleted],
+  );
+
   const uploaded = useMemo(
     () => new Set(sync.images.filter(i => i.assets?.preview).map(i => i.clientId)),
     [sync.images],
@@ -371,7 +421,6 @@ function Shell({
   const deepLink = useRef(onDeepLink);
   deepLink.current = onDeepLink;
   const signedIn = user !== null;
-  const initialUrlUsed = useRef(false);
   useEffect(() => {
     // Chỉ nghe khi đã đăng nhập: liên kết Drive cần biết là của ai.
     if (!signedIn) return;
@@ -384,7 +433,7 @@ function Shell({
     }
     const sub = Linking.addEventListener('url', e => deepLink.current(e.url));
     return () => sub?.remove();
-  }, [signedIn]);
+  }, [signedIn, initialUrlUsed]);
 
   // --- gói dung lượng ---
 
@@ -906,6 +955,7 @@ function Shell({
               status: driveStatus,
             }}
             totp={totpActions}
+            deletion={deletion}
             audit={{
               events: auditLog.events,
               loading: auditLog.loading,

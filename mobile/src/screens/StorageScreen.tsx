@@ -16,6 +16,7 @@ import type {
   StorageUsage,
 } from '../account/types';
 import type { StorageOptionView } from './types';
+import { DeleteAccountSection, type DeletionActions } from './DeleteAccountSection';
 import { TotpSection, type TotpActions } from './TotpSection';
 
 export interface DriveActions {
@@ -83,6 +84,7 @@ export function StorageScreen({
   account,
   delivery,
   totp,
+  deletion,
   audit,
   copyText,
   demo,
@@ -107,6 +109,7 @@ export function StorageScreen({
   delivery?: DeliveryActions;
   /** null/thiếu khi máy chủ chưa bật TOTP — phần bảo mật không hiện. */
   totp?: TotpActions | null;
+  deletion?: DeletionActions | null;
   /** Nhật ký hoạt động tài khoản; vắng thì ẩn cả phần. */
   audit?: AuditActions | null;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
@@ -240,6 +243,7 @@ export function StorageScreen({
         {demo ? <DemoSection demo={demo} /> : null}
         {account ? <AccountSection account={account} /> : null}
         {about ? <AboutSection about={about} /> : null}
+        {deletion ? <DeleteAccountSection actions={deletion} /> : null}
       </ScrollView>
     </View>
   );
