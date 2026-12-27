@@ -105,6 +105,7 @@ var disclosed = map[string]string{
 	"gallery_submission_photos": "tên file của các ảnh đã chọn",
 	"gallery_hits":              "mã băm của địa chỉ mạng",
 	"storage_gc":                "", // hàng đợi xoá file: chỉ có khoá file và id tài khoản
+	"retired_purchases":         "bản băm của mã giao dịch",
 }
 
 // Thêm bảng mà quên chính sách là nói sai với người dùng, và không có gì khác nhắc.
