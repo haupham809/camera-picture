@@ -27,10 +27,15 @@ Hai hiệu ứng làm nên chất phim, bán được preset.
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
-### Gộp TN-02 — 2026-12-27
+### Gộp develop (TN-02, TM-01, TN-11) — 2026-12-27
 
 - Gộp `origin/develop` (PR #29 đường cong tông màu, `20327f1`, có fix CI `-timeout 20m`)
   vào nhánh; giữ **cả hai** tính năng, không bỏ phía nào.
+- Sau đó `origin/develop` tiến thêm 19 commit (PR #30 xoá tài khoản TM-01, PR #31 album
+  trực tiếp TN-11); gộp tiếp (`b581c90`). Xung đột duy nhất là `preview/package.json`:
+  giữ cả bộ test cũ, `tone-curve-test.ts`, `live-test.ts` lẫn `vignette-grain-test.ts`.
+  Các file khác tự gộp vẫn giữ `Payload.ImageID`, `RenderOptions.ImageID`, prop
+  `imageId` của `GradedImage`/`renderGraded` và 2 check xuất tối góc/hạt trong itest.
 - Năm file xung đột, cách xử lý:
   - `backend/internal/imaging/adjust/adjust.go`: giữ 4 trường `ToneCurve*` của TN-02 và
     nhúng `VignetteGrain`; `FromOverrides`/`Tone`/`IsNeutral`/`Limit` phục vụ cả hai
@@ -42,8 +47,8 @@ Hai hiệu ứng làm nên chất phim, bán được preset.
   - `mobile/src/features/adjust/AdjustPanel.tsx`: sau HSL giữ cả `ToneCurveSection`
     và `VignetteGrainSection`; hai bảng đặt lại riêng và "Đặt lại hết" dùng
     `sameAdjustments`.
-  - `preview/package.json`: `scripts.test` nối cả `tone-curve-test.ts` lẫn
-    `vignette-grain-test.ts` sau toàn bộ bộ test cũ (16 bộ).
+  - `preview/package.json`: `scripts.test` nối các bộ mới (`tone-curve-test.ts`,
+    `live-test.ts`, `vignette-grain-test.ts`) sau toàn bộ bộ test cũ (17 bộ).
   - `docs/adjustments.md`: giữ cả mục “Đường cong tông màu” và “Tối góc và hạt phim
     (TN-03)” ở cuối; sửa thứ tự tổng thể cho khớp code: màu bước 1–6 → đường cong
     tông màu (bước 7) → LUT mix → tối góc → hạt phim → clamp `[0,1]` (bước 9–10 thêm
@@ -51,14 +56,33 @@ Hai hiệu ứng làm nên chất phim, bán được preset.
   - `preview/vignette-grain-test.ts`: đếm khoá đối chiếu NEUTRAL gồm cả
     `TONE_CURVE_KEYS`; `preview/itest.ts` auto-merge giữ cả check đường cong của TN-02
     và 2 check xuất tối góc/hạt của TN-03.
-- Kiểm lại trên cây đã gộp: `check.sh --full` ĐẠT; `gofmt -l .` rỗng, `go vet ./...`
-  sạch; `go test -p 2 -count=1 -race -v ./...` với Postgres/MinIO thật — **38 gói `ok`,
-  0 FAIL, 0 SKIP, 0 DATA RACE**, exit 0 (log `t10/test-tn03-merge-tn02.log`, có cả
-  `TestToneCurve*` và `TestVignette*`/`TestGrain*`); `mobile` `npx tsc --noEmit` sạch;
-  `preview` `npm test` 16/16 bộ `0 hỏng` (tone-curve 109, adjust 123, vignette-grain
-  65, app 290…), `npm run typecheck` sạch, `vite build` exit 0 (đã xoá `dist`);
-  `ITEST_STRICT=1` trên server dựng lại từ cây đã gộp (cổng 8440): **234 đạt, 0 hỏng,
-  0 bỏ qua**.
+- Kiểm lại trên cây đã gộp lần đầu (TN-02, `8776d88`): `check.sh --full` ĐẠT;
+  `gofmt -l .` rỗng, `go vet ./...` sạch; `go test -p 2 -count=1 -race -v ./...` với
+  Postgres/MinIO thật — **38 gói `ok`, 0 FAIL, 0 SKIP, 0 DATA RACE**, exit 0 (log
+  `t10/test-tn03-merge-tn02.log`); `mobile` `npx tsc --noEmit` sạch; `preview`
+  `npm test` 16/16 bộ `0 hỏng`, `npm run typecheck` sạch, `vite build` exit 0 (đã xoá
+  `dist`); `ITEST_STRICT=1` cổng 8440: **234 đạt, 0 hỏng, 0 bỏ qua**.
+- Kiểm lại trên cây cuối (`b581c90`): `gofmt -l .` rỗng, `go vet ./...` sạch;
+  `mobile` `npx tsc --noEmit` sạch; `preview` `npm test` 17/17 bộ `0 hỏng`
+  (tone-curve 109, live 18, adjust 123, vignette-grain 65, app 312…), `npm run
+  typecheck` sạch, `vite build` exit 0 (đã xoá `dist`); `ITEST_STRICT=1` cổng 8440
+  (server dựng từ cây cuối): **266 đạt, 0 hỏng, 0 bỏ qua**.
+- Go trên cây cuối: chạy đúng lệnh với timeout mặc định 10 phút (`t10/test-tn03-final.log`)
+  — 38 gói `ok`, **0 FAIL, 0 SKIP**, riêng `internal/api` chạm trần 10m0s (máy nhiều
+  worktree cùng chạy `-race`). Chạy lại với `-timeout 20m` (đúng fix CI của develop,
+  `t10/test-tn03-final-20m.log`): `internal/api` `ok` 726,5 giây; giữa chừng container
+  dùng chung `camera-r3-postgres-1`/`camera-r3-minio-1` bị dừng từ bên ngoài lúc
+  15:16:28 (không phải do nhánh; không tự bật lại theo quy định), nên
+  `internal/culling/pgrepo` báo `connection refused` và 195 test cần Postgres/MinIO bị
+  SKIP; các gói còn lại `ok` (gồm `imaging/adjust`, `export`, `look`, `preset`, và
+  `culling/pgrepo` đã `ok` ở lần chạy trước khi dịch vụ dừng). Cần chạy lại đủ Postgres/
+  MinIO khi duyệt.
+- Lưu ý: `check.sh --full` trên cây cuối báo 1 lỗi ở bước 6 (`0038_live_album.sql` phải
+  liền mạch từ 0035) là do ref `develop` CỤC BỘ còn ở `20327f1` trong khi
+  `origin/develop` (`7d21e33`) đã có `0035_account_deletion.sql` và
+  `0038_live_album.sql`; nhánh không thêm migration nào (`git diff --name-only
+  origin/develop..HEAD -- backend/migrations` rỗng). Các bước còn lại của check.sh đều
+  ĐẠT.
 
 ### 2026-12-27
 
