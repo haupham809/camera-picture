@@ -6,6 +6,7 @@ import {
   HSL_CHANNELS,
   isNeutral,
   NEUTRAL,
+  sameAdjustments,
   type Adjustments,
   type HslBand,
 } from '../../color/adjust';
@@ -15,7 +16,7 @@ import { colors, HIT_SIZE, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
 import { ErrorText, IconButton, PanelHeader } from '../widgets';
 import { AdjustSlider } from './AdjustSlider';
-import { shallowEqual } from './history';
+import { ToneCurveSection } from './ToneCurveSection';
 
 /** Cường độ thuộc về preset nên không có trong ADJUST_KEYS, nhưng người dùng chỉnh
  *  nó cùng lúc với phần còn lại. */
@@ -93,6 +94,7 @@ export function AdjustPanel({
           />
         ))}
         <HSLSection value={value} onChange={onChange} onCommit={onCommit} />
+        <ToneCurveSection value={value} onChange={onChange} onCommit={onCommit} />
         <VignetteGrainSection value={value} onChange={onChange} onCommit={onCommit} />
         {onSavePreset ? <SavePreset disabled={isNeutral(value)} onSave={onSavePreset} /> : null}
       </ScrollView>
@@ -115,7 +117,7 @@ export function AdjustPanel({
           label="Đặt lại hết"
           variant="ghost"
           // Không dùng isNeutral: hàm đó bỏ qua cường độ, và nút sẽ mờ dù còn thứ để đặt lại.
-          disabled={shallowEqual<Adjustments>(value, NEUTRAL)}
+          disabled={value.amount === NEUTRAL.amount && sameAdjustments(value, NEUTRAL)}
           onPress={() => {
             onChange({ ...NEUTRAL }, null);
             onCommit();

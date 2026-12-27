@@ -44,6 +44,7 @@ import {
 } from '@app/color/vignetteGrain';
 import { makeCropView, orientedToOutput, skiaMatrix, type Crop, type CropView } from '@app/color/crop';
 import { flatUniforms, GRADE_SKSL, gradeUniforms } from '@app/color/gradeShader';
+import { TONE_CURVE_KEYS } from '@app/color/toneCurve';
 import { DeviceExporter, type DeviceRender } from '@app/export/deviceExport';
 import { copyLook, planPaste } from '@app/features/adjust/clipboard';
 import * as H from '@app/features/adjust/history';
@@ -118,9 +119,9 @@ check('golden có dữ liệu', golden.cases.length >= 10 && golden.sanitize.len
   // Bảy khoá mới nằm chung danh sách với các thanh cũ: sanitize/so sánh look/lịch
   // sử/preset đều tự động đi qua chúng.
   check(
-    'mọi khoá có slider và có trong NEUTRAL',
+    'mọi khoá có slider hoặc là đường cong và có trong NEUTRAL',
     ADJUST_KEYS.length === BASIC_ADJUST_KEYS.length + HSL_ADJUST_KEYS.length + VG_KEYS.length &&
-      ADJUST_KEYS.length === Object.keys(NEUTRAL).length - 1 &&
+      ADJUST_KEYS.length + TONE_CURVE_KEYS.length === Object.keys(NEUTRAL).length - 1 &&
       VG_KEYS.every(k => ADJUST_KEYS.some(x => x.key === k) && NEUTRAL[k] === 0),
   );
   for (const g of golden.sanitize) {

@@ -69,7 +69,10 @@ Mọi tham số bằng 0 thì **không đổi một bit nào**.
 6. clamp về [0,1]
 ```
 
-Sau đó mới tới LUT: `mix(c, lut(c), amount)`.
+Sau bước 6 là đường cong tông màu (bước 7, xem mục “Đường cong tông màu”), rồi mới
+tới LUT: `mix(c, lut(c), amount)`, sau cùng là tối góc và hạt phim (xem mục “Tối góc
+và hạt phim (TN-03)”). Thứ tự tổng thể: màu bước 1–6 → đường cong tông màu → LUT →
+tối góc → hạt phim → clamp `[0,1]`.
 
 ### Bộ pha màu HSL
 
@@ -166,6 +169,138 @@ chiếu trong `backend/internal/export/render_test.go`.
 
 **Đổi công thức:** sửa Go, chạy `go test ./internal/imaging/adjust -update`, sửa
 `adjust.ts` cho tới khi `adjust-test.ts` xanh, rồi cập nhật file này.
+
+## Đường cong tông màu
+
+Hợp đồng thêm sau bước 6, **trước khi tra LUT**. Bảy bước trên giữ nguyên thứ tự
+và công thức; bước 7 chỉ thêm vào sau cùng.
+
+### Tham số
+
+Bốn khoá trong `Edit.overrides` (cùng tên trường trong `Preset` của
+`protocol.Preset` và bản TS `PresetRecord`):
+
+| Khoá | Ý nghĩa | Mặc định |
+|---|---|---|
+| `toneCurve` | Đường tổng, áp lên cả ba kênh | đường thẳng `y = x` |
+| `toneCurveRed` | Đường kênh R, áp sau đường tổng | đường thẳng |
+| `toneCurveGreen` | Đường kênh G | đường thẳng |
+| `toneCurveBlue` | Đường kênh B | đường thẳng |
+
+Mỗi giá trị là mảng điểm điều khiển `[[x, y], ...]`, `x, y ∈ [0,1]` chuẩn hoá
+như các tham số khác. Thiếu, `null`, sai kiểu, NaN hay vô cực → mặc định rỗng
+(đường thẳng). Khoá lạ bỏ qua.
+
+**Đọc khoan dung (overrides)**, giống nhau ở Go (`adjust.FromOverrides`) và TS
+(`sanitize`):
+
+- Phần tử không phải cặp số hữu hạn bị bỏ qua (điểm hỏng không làm mất các điểm
+  khác); toạ độ ngoài `[0,1]` bị kẹp.
+- Sắp xếp ổn định theo `x` tăng dần; hai điểm trùng `x` giữ điểm **sau**.
+- Dưới 2 điểm → đường thẳng. Tối đa **8** điểm: nhiều hơn thì giữ 7 điểm đầu và
+  điểm cuối (để đường cong vẫn phủ điểm cuối).
+- Đường thẳng đúng nghĩa (`y = x` tại mọi điểm, có cả `(0,0)` và `(1,1)`) được
+  chuẩn hoá thành rỗng, nên phép áp dụng bỏ qua hoàn toàn: ảnh không đổi một bit.
+
+**Kiểm tra chặt cho preset và màu buổi chụp** (`preset.CreateLook`,
+`look.Check`, `adjust.ValidateToneCurve`, `adjust.StrictCurveValue`): đường rỗng
+hợp lệ; nếu gửi thì phải có 2..8 điểm, mỗi toạ độ là số trong `[0,1]` và `x`
+tăng dần — giá trị lạ bị từ chối (`invalid_input`) thay vì kẹp êm. Preset chỉnh
+màu có thể gồm thanh `basic` và/hoặc đường cong; khoá `toneCurve*` nằm thẳng
+trong JSON của preset (`presets.body`, không cần migration) và trong overrides,
+nên đi cùng lịch sử, đồng bộ, chép/dán look và áp preset.
+
+### Nội suy — PCHIP (Fritsch–Carlson)
+
+Chọn **monotone cubic Hermite kiểu Fritsch–Carlson** thay vì Catmull–Rom hay
+spline tự nhiên: điểm điều khiển kéo lên/xuống không tạo vọt (overshoot) làm gãy
+tông ở vùng tối/sáng hay viền solarize; đường cong đơn điệu giữa các điểm nên
+giá trị trong `[0,1]` vẫn trong `[0,1]`; độ dốc chỉ phụ thuộc điểm kề nên kéo
+một điểm không làm xô cả đường. Cùng công thức ở Go (`curve.go`), TS
+(`color/toneCurve.ts`) và SkSL (`adjust.ts` + `toneCurve.ts`).
+
+Với các điểm đã chuẩn hoá `x_0 < … < x_{n-1}`, `y_i`, đặt
+`h_i = x_{i+1} − x_i`, `d_i = (y_{i+1} − y_i) / h_i` (cát tuyến):
+
+- `n = 2`: `m_0 = m_1 = d_0`.
+- Điểm giữa `i = 1..n−2`: nếu `d_{i-1} = 0`, `d_i = 0` hoặc trái dấu thì
+  `m_i = 0`; ngược lại trung bình điều hoà có trọng số
+  `w_1 = 2h_i + h_{i-1}`, `w_2 = h_i + 2h_{i-1}`,
+  `m_i = (w_1 + w_2) / (w_1/d_{i-1} + w_2/d_i)`.
+- Hai đầu mút (công thức ba điểm một phía, có chặn dấu và chặn độ lớn):
+  `m = ((2h_0 + h_1)d_0 − h_0 d_1) / (h_0 + h_1)`; nếu `d_0 = 0` hoặc `m` trái
+  dấu với `d_0` thì `m = 0`; nếu `d_0` và `d_1` trái dấu (kể cả `d_1 = 0`) và
+  `|m| > 3|d_0|` thì `m = 3d_0` (đối xứng ở đầu cuối).
+- Trên đoạn `[x_i, x_{i+1}]`, `t = (x − x_i)/h_i`, `y` là Hermite bậc ba:
+  `y = (2t³ − 3t² + 1)y_i + (t³ − 2t² + t)h_i m_i + (−2t³ + 3t²)y_{i+1} + (t³ − t²)h_i m_{i+1}`.
+
+Ngoài khoảng `[x_0, x_{n-1}]` thì kẹp về `y_0` / `y_{n-1}`; ra khỏi bước này
+luôn kẹp `[0,1]`. Ba bản viết đúng các phép tính trên theo cùng thứ tự. Đường
+cong được chuẩn hoá ở trên: rỗng hoặc `y = x` → bỏ qua, không chạm vào giá trị.
+
+### Thứ tự áp dụng
+
+Toàn bộ pipeline màu của một pixel:
+
+1. Phơi sáng và cân bằng trắng (tuyến tính)
+2. Vùng sáng / vùng tối
+3. Tương phản
+4. Bão hoà, kẹp `[0,1]`
+5. Bộ pha màu HSL
+6. clamp `[0,1]`
+7. **Đường cong tông màu**: đường tổng lên cả ba kênh `r, g, b`, rồi đường đỏ
+   lên `r`, đường lục lên `g`, đường lam lên `b`; clamp `[0,1]`
+8. LUT: `mix(c, lut(c), amount)`
+9. **Tối góc** (TN-03): hệ số nhân theo toạ độ khung sau cắt
+10. **Hạt phim** (TN-03): hệ số nhân từ mẫu hạt cố định của ảnh, rồi clamp `[0,1]`
+
+Không có bước nào trước bước 7 bị đổi công thức hay thứ tự. Hai bước 9–10 của
+TN-03 đứng sau LUT (server: `applyVignetteGrain` chạy trên `dst` sau bước LUT;
+shader: `vignetteGrainColor` gọi sau `mix(c, lut, amount)`), chi tiết ở mục
+“Tối góc và hạt phim (TN-03)”. Trong SkSL, đường
+cong đứng ngay sau khối HSL, trước `return` của `adjustColor`; shader `GRADE_SKSL`
+vẫn tra LUT sau `adjustColor` như cũ. Bản xuất server dùng cùng `adjust.Tone`
+(mà `grader.at` gọi) rồi mới tra LUT, nên ảnh xuất theo đúng thứ tự này.
+
+Ràng buộc shader: tối đa 8 điểm/kênh, bốn điểm đầu trong một `float4`, bốn điểm
+sau trong `float4` thứ hai; `x`, `y`, độ dốc `m` tách riêng và một `float4`
+`tcMeta` mang số điểm từng kênh. Không dùng mảng uniform có index động (cùng lý
+do với bộ HSL ở trên); chuỗi `if` do `toneCurve.ts` sinh cố định. Kênh có dưới 2
+điểm (`tcMeta` < 2) bị bỏ qua ngay trong shader.
+
+### Kiểm tra trôi lệch đường cong
+
+`backend/internal/imaging/adjust/testdata/tone_curve_golden.json` được sinh từ
+bản Go và **không** thay `testdata/golden.json` của công thức cũ:
+
+```
+cd backend && go test ./internal/imaging/adjust -run TestToneCurveGolden -update-curve
+```
+
+| Bản | Test | Ngưỡng |
+|---|---|---|
+| Go | `go test ./internal/imaging/adjust` (golden riêng) | 1e-6 |
+| TypeScript | `cd preview && npx tsx tone-curve-test.ts` | 1e-6 |
+| SkSL | cùng lệnh trên; CanvasKit biên dịch và chạy thật | 0,25 mức 8-bit |
+
+Cùng file test kiểm: đường thẳng (rỗng, hai điểm `(0,0),(1,1)`, nhiều điểm trên
+`y = x`) cho kết quả **giống hệt từng bit** ở Go, TS và SkSL so với khi không có
+đường cong; kẹp/sắp xếp/trùng x/giới hạn điểm/NaN-vô cực; tính đơn điệu và không
+vọt; thứ tự sau các bước khác và trước LUT; `GRADE_SKSL` với đường cong khớp bản
+CPU; và các thao tác thêm/kéo/xoá/đặt lại điểm + state look/preset/lịch sử/chép
+dán. `preview/adjust-test.ts` vẫn kiểm `golden.json` cũ.
+
+### Giới hạn
+
+- Bản xem trước trên trình duyệt (`GradedImage.web.tsx`) dùng CSS filter và bỏ
+  qua đường cong; giá trị vẫn được lưu và đi vào shader trên máy thật cũng như
+  bản xuất server.
+- Sidecar XMP/CSV chưa ghi `crs:ToneCurve*`: bảng curve của Adobe không cùng
+  định dạng điểm (0..255 trên cả hai trục, có điểm cố định khác) nên không quy
+  đổi trực tiếp; ảnh xuất, album và đồng bộ vẫn có đủ bốn đường.
+- Nguồn JPEG 8-bit: đường cong dốc mạnh làm lộ banding giống các bước còn lại.
+- Đường cong chỉ có tối đa 8 điểm mỗi kênh (đủ cho chữ S, dải tông, chỉnh màu
+  kênh); điểm điều khiển lưu trong JSON chứ không phải file riêng.
 
 ## Tối góc và hạt phim (TN-03)
 
@@ -286,14 +421,14 @@ dung file:
 ### Thứ tự áp dụng
 
 ```
-màu (bước 1–6) → LUT mix → tối góc → hạt phim → clamp [0,1]
+màu (bước 1–6) → đường cong tông màu (bước 7) → LUT mix → tối góc → hạt phim → clamp [0,1]
 ```
 
-Trên server: `export.Render` dựng ảnh đã cắt/xoay và đã chỉnh màu + LUT vào `dst`,
-rồi `applyVignetteGrain` chạy một lượt trên `dst` (trước khi vẽ logo/chữ đóng dấu,
-để dấu không bị hạt). Trên shader: `vignetteGrainColor(graded, xy)` gọi sau
-`adjustColor` và `mix(c, lut, amount)`, trước khi nhân alpha (màu trong suốt ở lại
-0). Tối góc và hạt đều là phép nhân nên thứ tự giữa chúng không đổi kết quả; đặt
+Trên server: `export.Render` dựng ảnh đã cắt/xoay và đã chỉnh màu (bước 1–7) + LUT
+vào `dst`, rồi `applyVignetteGrain` chạy một lượt trên `dst` (trước khi vẽ logo/chữ
+đóng dấu, để dấu không bị hạt). Trên shader: `vignetteGrainColor(graded, xy)` gọi
+sau `adjustColor` (đã gồm đường cong bước 7) và `mix(c, lut, amount)`, trước khi
+nhân alpha (màu trong suốt ở lại 0). Tối góc và hạt đều là phép nhân nên thứ tự giữa chúng không đổi kết quả; đặt
 sau LUT để LUT không khuếch đại hạt và tối góc tác động đều lên màu cuối.
 
 ### Kiểm tra trôi lệch

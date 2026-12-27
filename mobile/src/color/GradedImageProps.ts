@@ -1,9 +1,10 @@
 import type { StyleProp, ViewStyle } from 'react-native';
 import type { Adjustments } from './adjust';
 import type { Crop } from './crop';
+import type { ToneCurveFields } from './toneCurve';
 
 /** Một preset màu, ở dạng mà cả hai nền tảng đều dùng được. */
-export interface PresetVisual {
+export interface PresetVisual extends ToneCurveFields {
   /** Bộ chỉnh màu người dùng tự lưu. Có nó thì preset không mang LUT: chọn preset là
    *  chép các giá trị này sang ảnh. */
   basic?: Readonly<Record<string, number>>;

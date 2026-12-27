@@ -28,6 +28,7 @@ import {
   toUniforms,
   type Adjustments,
 } from '@app/color/adjust';
+import { TONE_CURVE_KEYS } from '@app/color/toneCurve';
 import { flatUniforms, GRADE_SKSL, gradeUniforms, HALD_DIM, HALD_SIZE, HALD_TILES } from '@app/color/gradeShader';
 import { VIGNETTE_GRAIN_KEYS } from '@app/color/vignetteGrain';
 
@@ -86,7 +87,10 @@ for (const c of golden.cases) {
 check('sanitize nhận null, chuỗi, NaN', [null, 'x', undefined, { exposure: NaN, tint: Infinity }].every(
   (v) => isNeutral(sanitize(v)) && sanitize(v).amount === 1,
 ));
-check('mọi khoá trừ amount đều có slider', ADJUST_KEYS.length === Object.keys(NEUTRAL).length - 1);
+check(
+  'mọi khoá trừ amount đều có slider hoặc là đường cong',
+  ADJUST_KEYS.length + TONE_CURVE_KEYS.length === Object.keys(NEUTRAL).length - 1,
+);
 check('chỉ đổi amount vẫn trung tính', isNeutral({ ...NEUTRAL, amount: 0 }));
 
 console.log('\nBản CPU so với Go');

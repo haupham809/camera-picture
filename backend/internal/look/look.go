@@ -38,6 +38,12 @@ func HasColor(e protocol.EditRecord) bool {
 		return true
 	}
 	for k, v := range e.Overrides {
+		if isCurveKey(k) {
+			if isCurveValue(v) {
+				return true
+			}
+			continue
+		}
 		if _, _, ok := limits(k); !ok {
 			continue
 		}
@@ -45,6 +51,22 @@ func HasColor(e protocol.EditRecord) bool {
 		if _, ok := v.(float64); ok {
 			return true
 		}
+	}
+	return false
+}
+
+func isCurveKey(k string) bool {
+	switch k {
+	case "toneCurve", "toneCurveRed", "toneCurveGreen", "toneCurveBlue":
+		return true
+	}
+	return false
+}
+
+func isCurveValue(v any) bool {
+	switch v.(type) {
+	case []any, [][2]float64:
+		return true
 	}
 	return false
 }
@@ -76,6 +98,13 @@ func Check(l protocol.Look) error {
 		return fmt.Errorf("%w: chưa có preset hay chỉnh màu nào — muốn tắt thì dùng DELETE", ErrInvalid)
 	}
 	for k, v := range l.Overrides {
+		if isCurveKey(k) {
+			if _, err := adjust.StrictCurveValue(v); err != nil {
+				return fmt.Errorf("%w: %s phải gồm 2..%d điểm (x, y) trong [0,1], x tăng dần",
+					ErrInvalid, k, adjust.MaxToneCurvePoints)
+			}
+			continue
+		}
 		min, max, ok := limits(k)
 		if !ok {
 			return fmt.Errorf("%w: không có thanh chỉnh %.40q", ErrInvalid, k)

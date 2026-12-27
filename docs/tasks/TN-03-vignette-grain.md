@@ -27,6 +27,39 @@ Hai hiệu ứng làm nên chất phim, bán được preset.
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
+### Gộp TN-02 — 2026-12-27
+
+- Gộp `origin/develop` (PR #29 đường cong tông màu, `20327f1`, có fix CI `-timeout 20m`)
+  vào nhánh; giữ **cả hai** tính năng, không bỏ phía nào.
+- Năm file xung đột, cách xử lý:
+  - `backend/internal/imaging/adjust/adjust.go`: giữ 4 trường `ToneCurve*` của TN-02 và
+    nhúng `VignetteGrain`; `FromOverrides`/`Tone`/`IsNeutral`/`Limit` phục vụ cả hai
+    (đường cong trong `Tone` trước LUT, tối góc/hạt sau `dst`).
+  - `mobile/src/color/adjust.ts`: import cả `toneCurve` và `vignetteGrain`; `NEUTRAL`
+    có 4 đường cong rỗng và 7 khoá mới; `isNeutral` xét cả `vignetteGrainKeyInactive`
+    lẫn đường cong danh tính; giữ `sameAdjustments` của TN-02 (so `ADJUST_KEYS` đã có
+    nhóm khoá mới cộng `TONE_CURVE_KEYS`).
+  - `mobile/src/features/adjust/AdjustPanel.tsx`: sau HSL giữ cả `ToneCurveSection`
+    và `VignetteGrainSection`; hai bảng đặt lại riêng và "Đặt lại hết" dùng
+    `sameAdjustments`.
+  - `preview/package.json`: `scripts.test` nối cả `tone-curve-test.ts` lẫn
+    `vignette-grain-test.ts` sau toàn bộ bộ test cũ (16 bộ).
+  - `docs/adjustments.md`: giữ cả mục “Đường cong tông màu” và “Tối góc và hạt phim
+    (TN-03)” ở cuối; sửa thứ tự tổng thể cho khớp code: màu bước 1–6 → đường cong
+    tông màu (bước 7) → LUT mix → tối góc → hạt phim → clamp `[0,1]` (bước 9–10 thêm
+    vào bảng thứ tự của TN-02).
+  - `preview/vignette-grain-test.ts`: đếm khoá đối chiếu NEUTRAL gồm cả
+    `TONE_CURVE_KEYS`; `preview/itest.ts` auto-merge giữ cả check đường cong của TN-02
+    và 2 check xuất tối góc/hạt của TN-03.
+- Kiểm lại trên cây đã gộp: `check.sh --full` ĐẠT; `gofmt -l .` rỗng, `go vet ./...`
+  sạch; `go test -p 2 -count=1 -race -v ./...` với Postgres/MinIO thật — **38 gói `ok`,
+  0 FAIL, 0 SKIP, 0 DATA RACE**, exit 0 (log `t10/test-tn03-merge-tn02.log`, có cả
+  `TestToneCurve*` và `TestVignette*`/`TestGrain*`); `mobile` `npx tsc --noEmit` sạch;
+  `preview` `npm test` 16/16 bộ `0 hỏng` (tone-curve 109, adjust 123, vignette-grain
+  65, app 290…), `npm run typecheck` sạch, `vite build` exit 0 (đã xoá `dist`);
+  `ITEST_STRICT=1` trên server dựng lại từ cây đã gộp (cổng 8440): **234 đạt, 0 hỏng,
+  0 bỏ qua**.
+
 ### 2026-12-27
 
 **Quyết định**
@@ -95,12 +128,10 @@ Hai hiệu ứng làm nên chất phim, bán được preset.
 
 **Việc còn lại / ghi chú cho lead**
 
-- Hai file dùng chung đáng ghép tay khi merge với TN-02: `adjust.go`/`adjust.ts`
-  (thêm khoá vào struct/interface, `FromOverrides`/`sanitize`, `IsNeutral`),
-  `gradeShader.ts` (chèn `VIGNETTE_GRAIN_SKSL` và uniform sau `amount`),
-  `AdjustPanel.tsx`, `preview/adjust-test.ts` (đếm khoá; khoá mới vắng trong
-  `golden.json` cũ coi là 0), `preview/package.json` (nối `tsx vignette-grain-test.ts`
-  ở cuối `test`), `preview/itest.ts` (3 dòng kiểm xuất tối góc/hạt).
+- Đã gộp TN-02 trong nhánh (xem mục “Gộp TN-02” ở trên), các file dùng chung giữ cả
+  hai tính năng: `adjust.go`/`adjust.ts`, `gradeShader.ts`, `AdjustPanel.tsx`,
+  `preview/adjust-test.ts`, `preview/package.json` (cả `tone-curve-test.ts` và
+  `vignette-grain-test.ts`), `preview/itest.ts`, `docs/adjustments.md`.
 - `go test ./internal/imaging/adjust -update` hiện sinh cả hai file golden vì
   `Adjustments` nhúng thêm trường; PR này không đụng `golden.json` (đã trả nguyên trạng).
 - `README.md` không sửa; `docs/adjustments.md` là nơi mô tả công thức.

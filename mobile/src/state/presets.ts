@@ -1,6 +1,14 @@
 import { toApiError, type ApiClient, type ApiError, type PresetBasic, type PresetRecord } from '../api/client';
 import { ADJUST_KEYS, sanitize, type Adjustments } from '../color/adjust';
 import type { PresetVisual } from '../color/GradedImageProps';
+import {
+  TONE_CURVE_KEYS,
+  sanitizeCurve,
+  sameCurve,
+  type CurvePoint,
+  type ToneCurveFields,
+  type ToneCurveKey,
+} from '../color/toneCurve';
 import { ORIGINAL_PRESET_ID } from './look';
 import { Observable } from './observable';
 
@@ -49,7 +57,7 @@ export class PresetStore extends Observable<PresetsState> {
 
   /** Lưu bộ chỉnh màu đang có trên một tấm ảnh để dùng cho tấm khác. */
   async createFrom(name: string, a: Adjustments): Promise<PresetRecord> {
-    return this.add(await this.client.createBasicPreset(name.trim(), toBasic(a)));
+    return this.add(await this.client.createBasicPreset(name.trim(), toBasic(a), toToneCurveFields(a)));
   }
 
   private add(rec: PresetRecord): PresetRecord {
@@ -82,7 +90,7 @@ export class PresetStore extends Observable<PresetsState> {
   private async loadLuts(mine: number): Promise<void> {
     for (const r of this.records) {
       if (mine !== this.generation) return;
-      if (r.basic || this.luts.has(r.id)) continue;
+      if (isLookRecord(r) || this.luts.has(r.id)) continue;
       try {
         this.luts.set(r.id, await this.client.presetLutDataUri(r.id));
         this.publish({});
@@ -102,7 +110,8 @@ export class PresetStore extends Observable<PresetsState> {
           id: r.id,
           name: r.name,
           lutUri: this.luts.get(r.id) ?? null,
-          ...(r.basic ? { basic: r.basic } : {}),
+          ...(isLookRecord(r) ? { basic: r.basic ?? {} } : {}),
+          ...recordCurves(r),
         })),
       ],
     });
@@ -116,18 +125,59 @@ export function toBasic(a: Adjustments): PresetBasic {
   return out;
 }
 
+/** Chỉ gửi đường cong đã chuẩn hoá và khác y = x; đường thẳng thì bỏ hẳn khỏi JSON. */
+export function toToneCurveFields(a: Pick<Adjustments, ToneCurveKey>): ToneCurveFields {
+  const out: Partial<Record<ToneCurveKey, CurvePoint[]>> = {};
+  for (const key of TONE_CURVE_KEYS) {
+    const pts = sanitizeCurve(a[key]);
+    if (pts.length > 0) out[key] = pts;
+  }
+  return out;
+}
+
+function hasAnyCurve(r: PresetRecord | PresetVisual): boolean {
+  return TONE_CURVE_KEYS.some(k => {
+    const v = r[k];
+    return Array.isArray(v) && v.length > 0;
+  });
+}
+
+function isLookRecord(r: PresetRecord): boolean {
+  return r.basic !== undefined || hasAnyCurve(r);
+}
+
+function recordCurves(r: PresetRecord): ToneCurveFields {
+  const out: Partial<Record<ToneCurveKey, CurvePoint[]>> = {};
+  for (const key of TONE_CURVE_KEYS) {
+    const pts = sanitizeCurve(r[key]);
+    if (pts.length > 0) out[key] = pts;
+  }
+  return out;
+}
+
 /**
  * Các giá trị mà preset này đặt lên ảnh. Khoá vắng mặt là 0, KHÔNG phải "giữ nguyên":
  * nếu không, cùng một preset cho ra hai màu tuỳ ảnh trước đó đã chỉnh gì.
  */
-export function basicAdjustments(basic: Readonly<Record<string, number>>): Omit<Adjustments, 'amount'> {
+export function basicAdjustments(
+  basic: Readonly<Record<string, number>>,
+  curves?: ToneCurveFields,
+): Omit<Adjustments, 'amount'> {
   const { amount: _lutOnly, ...rest } = sanitize(basic);
+  for (const key of TONE_CURVE_KEYS) rest[key] = sanitizeCurve(curves?.[key]);
   return rest;
 }
 
-export function matchesBasic(a: Adjustments, basic: Readonly<Record<string, number>>): boolean {
-  const want = basicAdjustments(basic);
-  return ADJUST_KEYS.every(({ key }) => a[key] === want[key]);
+export function matchesBasic(
+  a: Adjustments,
+  basic: Readonly<Record<string, number>>,
+  curves?: ToneCurveFields,
+): boolean {
+  const want = basicAdjustments(basic, curves);
+  return (
+    ADJUST_KEYS.every(({ key }) => a[key] === want[key]) &&
+    TONE_CURVE_KEYS.every(key => sameCurve(a[key], want[key]))
+  );
 }
 
 /** Bắt lỗi rõ ràng trước khi gửi vài MB lên mạng. Server vẫn là bên phán quyết. */

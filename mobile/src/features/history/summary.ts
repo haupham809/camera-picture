@@ -1,5 +1,6 @@
 import type { EditHistoryEntry } from '../../api/client';
 import { ADJUST_KEYS, NEUTRAL, sanitize, type Adjustments } from '../../color/adjust';
+import { TONE_CURVE_KEYS, sameCurve } from '../../color/toneCurve';
 
 /** Đủ để hiện tên preset; đúng hình dạng PresetView nên truyền thẳng danh sách preset được. */
 export interface PresetName {
@@ -60,6 +61,9 @@ export function summarizeVersion(
   }
   for (const { key, label } of ADJUST_KEYS) {
     if (now[key] !== before[key]) changes.push(`${label} ${signed(now[key])}`);
+  }
+  if (TONE_CURVE_KEYS.some(k => !sameCurve(now[k], before[k]))) {
+    changes.push('Đường cong tông màu');
   }
 
   return {

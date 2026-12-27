@@ -233,6 +233,11 @@ export interface PresetRecord {
   version: number;
   /** Có khi đây là bộ chỉnh màu người dùng tự lưu; khi đó preset không có LUT. */
   basic?: PresetBasic;
+  /** Đường cong tông màu của preset chỉnh màu (xem color/toneCurve.ts). */
+  toneCurve?: [number, number][];
+  toneCurveRed?: [number, number][];
+  toneCurveGreen?: [number, number][];
+  toneCurveBlue?: [number, number][];
   createdAt: string;
   updatedAt: string;
 }
@@ -823,9 +828,13 @@ export class ApiClient {
     return this.request<PresetRecord>('POST', '/v1/presets', { name, cube });
   }
 
-  /** Lưu một bộ chỉnh màu thành preset, không kèm LUT. */
-  createBasicPreset(name: string, basic: PresetBasic): Promise<PresetRecord> {
-    return this.request<PresetRecord>('POST', '/v1/presets', { name, basic });
+  /** Lưu một bộ chỉnh màu thành preset, không kèm LUT. Đường cong vắng nghĩa là y = x. */
+  createBasicPreset(
+    name: string,
+    basic: PresetBasic,
+    curves: Partial<Record<'toneCurve' | 'toneCurveRed' | 'toneCurveGreen' | 'toneCurveBlue', readonly [number, number][]>> = {},
+  ): Promise<PresetRecord> {
+    return this.request<PresetRecord>('POST', '/v1/presets', { name, basic, ...curves });
   }
 
   renamePreset(id: string, name: string): Promise<PresetRecord> {

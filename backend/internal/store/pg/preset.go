@@ -24,11 +24,15 @@ func NewPresetRepo(pool *pgxpool.Pool) *PresetRepo {
 }
 
 // presetCols cố ý không có hald_png. Xem preset.Preset.
-const presetCols = `id, user_id, name, version, body->'basic', created_at, updated_at`
+const presetCols = `id, user_id, name, version, body->'basic',
+	body->'toneCurve', body->'toneCurveRed', body->'toneCurveGreen', body->'toneCurveBlue',
+	created_at, updated_at`
 
 func scanPreset(row pgx.Row) (preset.Preset, error) {
 	var p preset.Preset
-	err := row.Scan(&p.ID, &p.UserID, &p.Name, &p.Version, &p.Basic, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.UserID, &p.Name, &p.Version, &p.Basic,
+		&p.ToneCurve, &p.ToneCurveRed, &p.ToneCurveGreen, &p.ToneCurveBlue,
+		&p.CreatedAt, &p.UpdatedAt)
 	// pgx trả giờ theo múi giờ của tiến trình; JSON phải giống nhau trên mọi máy.
 	p.CreatedAt, p.UpdatedAt = p.CreatedAt.UTC(), p.UpdatedAt.UTC()
 	return p, err
@@ -62,14 +66,21 @@ func (r *PresetRepo) Create(ctx context.Context, p preset.Preset, l preset.LUT, 
 	// Phiên bản nằm trong chính JSON và nhân bản ra cột — xem migration 0001. Tên
 	// thì KHÔNG lặp lại trong body, vì đổi tên sẽ khiến hai chỗ lệch nhau.
 	var lut *protocol.PresetLUT
-	if p.Basic == nil {
+	if !p.IsLook() {
 		lut = &protocol.PresetLUT{ID: p.ID, Amount: 1}
+	} else {
+		// Preset chỉnh màu không mang LUT; bỏ mọi thứ bên gọi lỡ đưa vào.
+		l = preset.LUT{}
 	}
 	body, err := json.Marshal(struct {
-		Version int                 `json:"version"`
-		LUT     *protocol.PresetLUT `json:"lut,omitempty"`
-		Basic   map[string]float64  `json:"basic,omitempty"`
-	}{p.Version, lut, p.Basic})
+		Version        int                 `json:"version"`
+		LUT            *protocol.PresetLUT `json:"lut,omitempty"`
+		Basic          map[string]float64  `json:"basic,omitempty"`
+		ToneCurve      [][2]float64        `json:"toneCurve,omitempty"`
+		ToneCurveRed   [][2]float64        `json:"toneCurveRed,omitempty"`
+		ToneCurveGreen [][2]float64        `json:"toneCurveGreen,omitempty"`
+		ToneCurveBlue  [][2]float64        `json:"toneCurveBlue,omitempty"`
+	}{p.Version, lut, p.Basic, p.ToneCurve, p.ToneCurveRed, p.ToneCurveGreen, p.ToneCurveBlue})
 	if err != nil {
 		return fmt.Errorf("mã hoá preset: %w", err)
 	}
@@ -140,7 +151,7 @@ func (r *PresetRepo) LUTTag(ctx context.Context, userID, id string) (string, err
 	var sum *string
 	var basic bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT hald_sha256, body ? 'basic' FROM presets
+		SELECT hald_sha256, (body ? 'basic' OR body ? 'toneCurve' OR body ? 'toneCurveRed' OR body ? 'toneCurveGreen' OR body ? 'toneCurveBlue') FROM presets
 		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
 		id, userID).Scan(&sum, &basic)
 	if err != nil {
@@ -160,7 +171,7 @@ func (r *PresetRepo) LUT(ctx context.Context, userID, id string) (preset.LUT, er
 	var sum *string
 	var basic bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT hald_png, hald_sha256, body ? 'basic' FROM presets
+		SELECT hald_png, hald_sha256, (body ? 'basic' OR body ? 'toneCurve' OR body ? 'toneCurveRed' OR body ? 'toneCurveGreen' OR body ? 'toneCurveBlue') FROM presets
 		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
 		id, userID).Scan(&png, &sum, &basic)
 	if err != nil {
@@ -172,10 +183,10 @@ func (r *PresetRepo) LUT(ctx context.Context, userID, id string) (preset.LUT, er
 	return preset.LUT{PNG: png, SHA256: *sum}, nil
 }
 
-// missingLUT: dòng không có PNG hoặc là preset thanh chỉnh, hoặc là dòng cũ từ trước
-// migration 0003 — cái sau coi như không tồn tại.
-func missingLUT(basic bool) error {
-	if basic {
+// missingLUT: dòng không có PNG hoặc là preset chỉnh màu (thanh và/hoặc đường
+// cong), hoặc là dòng cũ từ trước migration 0003 — cái sau coi như không tồn tại.
+func missingLUT(isLook bool) error {
+	if isLook {
 		return preset.ErrNoLUT
 	}
 	return preset.ErrNotFound
