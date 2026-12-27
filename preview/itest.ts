@@ -886,13 +886,17 @@ async function main() {
     flagged: true,
     rejected: false,
     deviceId: 'itest',
-    overrides: { exposure: 0.2 },
+    overrides: { exposure: 0.2, toneCurve: [[0, 0], [0.5, 0.65], [1, 1]] },
   });
   check('ghi chỉnh sửa trả về bản ghi', edit.imageId === firstId && edit.rating === 5);
 
   const afterEdit = await pullAllChanges(c, session.ID, empty.revision);
   check('chỉnh sửa xuất hiện trong delta', afterEdit.edits.length === 1);
   check('overrides đi qua nguyên vẹn', afterEdit.edits[0]?.overrides?.exposure === 0.2);
+  check(
+    'đường cong trong overrides đi qua nguyên vẹn',
+    Array.isArray(afterEdit.edits[0]?.overrides?.toneCurve) && (afterEdit.edits[0]!.overrides!.toneCurve as unknown[]).length === 3,
+  );
 
   // Đúng lỗi mất dữ liệu từng có: mở lại buổi chụp rồi chỉ gắn cờ.
   const reopened = new SessionSync(c, session.ID);
@@ -1001,6 +1005,27 @@ async function main() {
   await c.renamePreset(own.id, 'Cưới ấm 2');
   const renamedOwn = (await c.listPresets()).find(p => p.id === own.id);
   check('đổi tên không làm mất bộ chỉnh màu', renamedOwn?.name === 'Cưới ấm 2' && renamedOwn.basic?.exposure === 1.5);
+
+  // Preset có đường cong tông màu, kể cả chỉ có đường cong.
+  const curvePreset = await c.createBasicPreset('Đường cong', { exposure: 0.2 }, {
+    toneCurve: [[0, 0], [0.5, 0.65], [1, 1]],
+    toneCurveRed: [[0, 0.05], [1, 0.95]],
+  });
+  check(
+    'lưu preset có đường cong',
+    !!curvePreset.id && curvePreset.toneCurve?.length === 3 && curvePreset.toneCurveRed?.length === 2,
+    JSON.stringify(curvePreset),
+  );
+  const curveOnly = await c.createBasicPreset('Chỉ cong', {}, { toneCurveBlue: [[0, 0], [0.4, 0.6], [1, 1]] });
+  check('preset chỉ có đường cong', !!curveOnly.id && curveOnly.toneCurveBlue?.length === 3, JSON.stringify(curveOnly));
+  await expectError('đường cong một điểm bị từ chối', () => c.createBasicPreset('Hỏng', { exposure: 0.1 }, { toneCurve: [[0, 0]] }), 'invalid_input');
+  const listedCurve = (await c.listPresets()).find(p => p.id === curvePreset.id);
+  check('danh sách giữ đường cong', listedCurve?.toneCurve?.[1]?.[1] === 0.65 && listedCurve?.toneCurveRed?.length === 2);
+  await c.renamePreset(curvePreset.id, 'Đường cong 2');
+  const renamedCurve = (await c.listPresets()).find(p => p.id === curvePreset.id);
+  check('đổi tên giữ đường cong', renamedCurve?.name === 'Đường cong 2' && renamedCurve?.toneCurve?.length === 3);
+  await c.deletePreset(curvePreset.id);
+  await c.deletePreset(curveOnly.id);
 
   const beforeAsset = await pullAllChanges(c, session.ID, afterEdit.revision);
 

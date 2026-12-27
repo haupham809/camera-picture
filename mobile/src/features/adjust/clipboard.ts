@@ -7,9 +7,8 @@
  */
 
 import type { EditRecord } from '../../api/client';
-import { sanitize, type Adjustments } from '../../color/adjust';
+import { sameAdjustments, sanitize, type Adjustments } from '../../color/adjust';
 import { toRequest, type PlannedEdit } from '../cull/selection';
-import { shallowEqual } from './history';
 
 export interface Look {
   /** Chuỗi rỗng là "không preset", và khi dán nó GỠ preset của ảnh đích. */
@@ -59,8 +58,9 @@ export function planPaste(
     // "đã chọn Gốc" dù mọi giá trị đọc ra như nhau. Bỏ qua ở đây là ảnh đích giữ
     // nguyên màu cũ thay vì nhận look vừa dán.
     const explicit = typeof before.overrides?.amount === 'number' || !parts.adjustments;
-    const sameColor =
-      explicit && shallowEqual(sanitize(before.overrides), sanitize(after.overrides));
+    const bAdj = sanitize(before.overrides);
+    const aAdj = sanitize(after.overrides);
+    const sameColor = explicit && bAdj.amount === aAdj.amount && sameAdjustments(bAdj, aAdj);
     if (after.presetId === before.presetId && sameColor) continue;
     plan.push({ imageId, before, after });
   }

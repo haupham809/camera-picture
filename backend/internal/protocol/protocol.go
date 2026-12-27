@@ -103,13 +103,18 @@ const (
 const PresetVersion = 1
 
 type Preset struct {
-	Version   int                           `json:"version"`
-	ID        string                        `json:"id"`
-	Name      string                        `json:"name"`
-	LUT       *PresetLUT                    `json:"lut,omitempty"`
-	Basic     map[string]float64            `json:"basic,omitempty"`
-	ToneCurve [][2]float64                  `json:"toneCurve,omitempty"`
-	HSL       map[string]map[string]float64 `json:"hsl,omitempty"`
+	Version int                `json:"version"`
+	ID      string             `json:"id"`
+	Name    string             `json:"name"`
+	LUT     *PresetLUT         `json:"lut,omitempty"`
+	Basic   map[string]float64 `json:"basic,omitempty"`
+	// ToneCurve là đường tổng; ba trường sau là đường kênh R, G, B. Mỗi đường là
+	// các điểm điều khiển (x, y) trong [0,1], id công thức trong Edit.overrides.
+	ToneCurve      [][2]float64                  `json:"toneCurve,omitempty"`
+	ToneCurveRed   [][2]float64                  `json:"toneCurveRed,omitempty"`
+	ToneCurveGreen [][2]float64                  `json:"toneCurveGreen,omitempty"`
+	ToneCurveBlue  [][2]float64                  `json:"toneCurveBlue,omitempty"`
+	HSL            map[string]map[string]float64 `json:"hsl,omitempty"`
 }
 
 type PresetLUT struct {

@@ -100,7 +100,7 @@ func (m *MemRepo) LUT(_ context.Context, userID, id string) (LUT, error) {
 	if err != nil {
 		return LUT{}, err
 	}
-	if r.p.Basic != nil {
+	if r.p.IsLook() {
 		return LUT{}, ErrNoLUT
 	}
 	return r.lut, nil
