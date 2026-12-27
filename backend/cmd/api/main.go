@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -205,12 +206,21 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 
 	// Đọc khoá mã hoá trước, vì quyết định có bật Drive hay không phụ thuộc nó.
 	var cipher *secrets.Cipher
-	if os.Getenv("STORAGE_SECRET_KEY") != "" {
+	var traceKey []byte
+	if raw := os.Getenv("STORAGE_SECRET_KEY"); raw != "" {
 		c, err := secrets.FromEnv("STORAGE_SECRET_KEY")
 		if err != nil {
 			return a, err
 		}
 		cipher = c
+		// Dùng chung khoá với mã hoá lưu trữ, tách miền bằng nhãn trong trace.Derive:
+		// không cần thêm biến môi trường phải cấu hình, nhưng xoay khoá này sẽ làm
+		// ảnh cũ không còn đối chiếu được.
+		if k, err := base64.StdEncoding.DecodeString(raw); err != nil || len(k) < 16 {
+			return a, errors.New("STORAGE_SECRET_KEY không dùng được cho dấu chìm truy vết")
+		} else {
+			traceKey = k
+		}
 	}
 
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
@@ -463,10 +473,14 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 
 	// --- album cho khách ---
 	if base := env("PUBLIC_BASE_URL", ""); base != "" && managed != nil {
+		if len(traceKey) == 0 {
+			log.Warn("thiếu STORAGE_SECRET_KEY — dấu chìm truy vết ảnh album bị tắt")
+		}
 		d := gallery.Deps{
 			Repo:          gallery.NewPGRepo(pool),
 			PublicBaseURL: base,
 			ImageOrigins:  []string{managed.PublicOrigin()},
+			TraceKey:      traceKey,
 			Now:           time.Now,
 			ClientIP:      fromHeader,
 		}

@@ -154,6 +154,9 @@ type Repo interface {
 	// trong cùng một giao dịch với lệnh chèn.
 	CreateShare(ctx context.Context, s Share, maxActive int) error
 	SharesOfSession(ctx context.Context, ownerID, sessionID string) ([]ShareSummary, error)
+	// SharesOfOwner trả MỌI link của một chủ tài khoản, kể cả đã thu hồi hay hết hạn,
+	// để xác minh ảnh nghi rò rỉ chỉ đối chiếu trong link của chính người đó.
+	SharesOfOwner(ctx context.Context, ownerID string) ([]Share, error)
 	// RevokeShare idempotent: thu hồi lần hai giữ nguyên thời điểm lần đầu.
 	RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error
 	Feedback(ctx context.Context, ownerID, shareID string) (Feedback, error)

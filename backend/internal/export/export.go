@@ -72,6 +72,9 @@ type Payload struct {
 	// chỉ dùng cho album, và ảnh logo có thể tới vài MB — không chỗ nào cần nhét nó
 	// vào payload lưu trong hàng đợi.
 	WatermarkLogo *Logo `json:"-"`
+	// Trace là mã truy vết vô hình của album cho khách (trace.Code, 5 byte). Cũng
+	// ngoài JSON vì chỉ đường dựng ảnh album dùng; hàng đợi xuất của chủ ảnh không.
+	Trace []byte `json:"-"`
 }
 
 // Logo là logo đã chuẩn hoá (PNG) kèm vị trí đóng lên ảnh album.

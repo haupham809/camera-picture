@@ -55,6 +55,10 @@ type Deps struct {
 	// đó. Hàm này là nil thì link cho tải ảnh bị từ chối lúc tạo.
 	Open func(ctx context.Context, ownerID, imageID string, tier protocol.AssetTier) (io.ReadCloser, error)
 
+	// TraceKey là khoá HMAC để suy ra mã truy vết vô hình cho từng link. Rỗng là tắt
+	// nhúng dấu và tắt luôn endpoint xác minh. Đặt tối thiểu 16 byte.
+	TraceKey []byte
+
 	// PublicBaseURL là địa chỉ khách mở, ví dụ "https://anh.example.com". Lấy từ cấu
 	// hình chứ KHÔNG suy ra từ header Host: Host do người gọi đặt, suy ra từ nó là
 	// cho phép tạo link trỏ về tên miền của kẻ khác.
@@ -83,8 +87,10 @@ type RenderRequest struct {
 	Watermark string
 	// Logo là logo đã chụp vào link, chỉ có thông tin định vị (PNG để trống). Bên
 	// dựng đọc ảnh qua Repo.ShareLogo lúc thật sự dựng, để ảnh trong cache không
-	// phải kéo bytea từ cơ sở dữ liệu. ShareID là link chứa ảnh logo đó.
-	Logo    *ShareLogo
+	// phải kéo bytea từ cơ sở dữ liệu.
+	Logo *ShareLogo
+	// ShareID là link đang xem: có logo thì để đọc logo đã chụp vào link, còn khi
+	// bật truy vết thì luôn có để bên dựng suy ra mã chìm của đúng link đó.
 	ShareID string
 	// Bulk: dựng hàng loạt cho ZIP, không được chiếm chỗ của khách đang xem.
 	Bulk bool
@@ -99,6 +105,10 @@ type Handler struct {
 	csrf    *http.CrossOriginProtection
 	zips    zipSlots
 	stall   time.Duration
+	// Truy vết ảnh rò rỉ: trần lượt theo chủ tài khoản và trần giải mã đồng thời để
+	// một tài khoản không đốt hết CPU của máy chủ bằng ảnh lớn.
+	trace      traceLimiter
+	traceSlots chan struct{}
 }
 
 // New kiểm tra cấu hình ngay lúc khởi động: một origin sai chính tả sẽ chỉ hiện ra
@@ -112,8 +122,12 @@ func New(d Deps) (*Handler, error) {
 		base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 		return nil, fmt.Errorf("gallery: PublicBaseURL không hợp lệ: %q", d.PublicBaseURL)
 	}
+	if len(d.TraceKey) > 0 && len(d.TraceKey) < 16 {
+		return nil, errors.New("gallery: TraceKey cần ít nhất 16 byte")
+	}
 	h := &Handler{d: d, base: base, origins: map[string]bool{}, csrf: http.NewCrossOriginProtection(),
-		zips: zipSlots{byShare: map[string]int{}}, stall: writeStall}
+		zips: zipSlots{byShare: map[string]int{}}, stall: writeStall,
+		trace: traceLimiter{hits: map[string]traceHit{}}, traceSlots: make(chan struct{}, traceConcurrency)}
 	var list []string
 	for _, o := range d.ImageOrigins {
 		n, err := normalizeOrigin(o)
@@ -171,6 +185,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(h.getLogo))
 	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(h.putLogo))
 	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(h.deleteLogo))
+	mux.HandleFunc("POST /v1/leak-trace", h.owner(h.traceImage))
 
 	mux.HandleFunc("GET /g/{token}", h.public(h.page))
 	mux.HandleFunc("GET /g/{token}/info", h.public(h.info))
@@ -526,23 +541,29 @@ func (h *Handler) image(w http.ResponseWriter, r *http.Request) error {
 // để áp. Xem và tải đều đi qua đây để hai đường không bao giờ cho ra ảnh khác nhau.
 func (h *Handler) rendered(ctx context.Context, sh Share, p Photo, tier protocol.AssetTier, bulk bool) ([]byte, error) {
 	marked := sh.Watermark != "" || sh.Logo != nil
-	if !sh.Graded && !marked {
+	// Chỉ ảnh preview mang dấu chìm; thumbnail bỏ qua vì lưới album tải hàng trăm
+	// ảnh nhỏ và dấu cần ảnh đủ lớn mới đọc chắc. Bản tải về cũng dùng tier preview.
+	traced := len(h.d.TraceKey) > 0 && tier == protocol.TierPreview
+	if !sh.Graded && !marked && !traced {
 		return nil, nil
 	}
 	if h.d.Render == nil {
-		// Link tạo từ lúc server còn bật tính năng. Trả ảnh gốc ở đây là phát ảnh
-		// chưa đóng dấu cho khách.
+		// Link tạo từ lúc server còn bật tính năng, hoặc đang bật truy vết mà thiếu
+		// đường dựng. Trả ảnh gốc ở đây là phát ảnh chưa đóng dấu cho khách.
 		return nil, ErrUnavailable
 	}
 	req := RenderRequest{
 		OwnerID: sh.OwnerID, ImageID: p.ID, Tier: tier, Graded: sh.Graded, Watermark: sh.Watermark, Bulk: bulk,
 	}
 	if sh.Logo != nil {
-		req.Logo, req.ShareID = sh.Logo, sh.ID
+		req.Logo = sh.Logo
+	}
+	if traced || sh.Logo != nil {
+		req.ShareID = sh.ID
 	}
 	data, err := h.d.Render(ctx, req)
-	if err == nil && data == nil && marked {
-		return nil, errors.New("Render không trả ảnh nào cho link có đóng dấu")
+	if err == nil && data == nil && (marked || traced) {
+		return nil, errors.New("Render không trả ảnh nào cho link có đóng dấu hoặc truy vết")
 	}
 	return data, err
 }
@@ -716,6 +737,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 	case errors.Is(err, ErrStorageOffline):
 		fail(w, http.StatusServiceUnavailable, codeStorageOffline, ErrStorageOffline.Error())
+	case errors.Is(err, errTraceOff):
+		fail(w, http.StatusNotImplemented, protocol.ErrCodeNotConfigured, errTraceOff.Error())
 	case errors.Is(err, ErrLocked):
 		fail(w, http.StatusUnauthorized, codePasswordRequired, ErrLocked.Error())
 	case errors.Is(err, ErrWrongPassword):
