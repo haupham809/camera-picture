@@ -252,6 +252,14 @@ func (s *MemSelection) Select(userID string, p ProviderID) error {
 	return nil
 }
 
+// DeleteUser là phần của lựa chọn lưu trữ khi xoá tài khoản.
+func (s *MemSelection) DeleteUser(_ context.Context, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.m, userID)
+	return nil
+}
+
 // warningFor trả cảnh báo cho các lựa chọn có rủi ro mất dữ liệu.
 //
 // Đây là yêu cầu sản phẩm, không phải trang trí: với Drive và iCloud, dữ liệu

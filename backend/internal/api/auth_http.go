@@ -293,6 +293,13 @@ func (s *Server) failAuth(w http.ResponseWriter, err error) {
 			"mã xác thực không đúng hoặc phiên đăng nhập đã hết hạn")
 	case errors.Is(err, auth.ErrWrongPassword):
 		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "mật khẩu hiện tại không đúng")
+	case errors.Is(err, auth.ErrReauthIdentity):
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, err.Error())
+	case errors.Is(err, auth.ErrReauthInput):
+		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
+	case errors.Is(err, auth.ErrUserNotFound):
+		// Tài khoản biến mất giữa chừng: vừa bị xoá từ một máy khác.
+		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 	case errors.Is(err, auth.ErrTOTPEnabled):
 		fail(w, http.StatusConflict, protocol.ErrCodeConflict, "xác thực hai lớp đã được bật")
 	case errors.Is(err, auth.ErrTOTPNotEnabled):

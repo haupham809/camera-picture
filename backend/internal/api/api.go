@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hauph/camera/backend/internal/account"
 	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/culling"
@@ -43,6 +44,10 @@ type Server struct {
 	presets preset.Repo
 	// profiles là hồ sơ giao ảnh được nhúng vào bản xuất; nil thì route trả 501.
 	profiles delivery.Repo
+	// accounts và accountData: xem account_http.go; nil thì route trả 501.
+	accounts    account.Repo
+	accountData account.Exporter
+	exports     exportGate
 	// audit ghi lại hoạt động tài khoản; nil thì thao tác vẫn chạy, chỉ cảnh báo.
 	audit *audit.Service
 	// clientIP lấy địa chỉ người gọi để giới hạn lượt đăng nhập.
@@ -125,6 +130,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/totp/disable", s.requireAuth(s.totpDisable))
 	mux.HandleFunc("POST /v1/auth/totp/backup-codes", s.requireAuth(s.totpBackupCodes))
 	mux.HandleFunc("GET /v1/me", s.requireAuth(s.me))
+	mux.HandleFunc("GET /v1/me/deletion", s.requireAuth(s.deletionInfo))
+	mux.HandleFunc("POST /v1/me/delete", s.requireAuth(s.deleteAccount))
+	mux.HandleFunc("GET /v1/me/export", s.requireAuth(s.exportAccount))
 	mux.HandleFunc("GET /v1/audit", s.requireAuth(s.listAudit))
 	mux.HandleFunc("GET /v1/me/delivery-profile", s.requireAuth(s.getDeliveryProfile))
 	mux.HandleFunc("PUT /v1/me/delivery-profile", s.requireAuth(s.putDeliveryProfile))

@@ -44,6 +44,8 @@ type IdentityRecord struct {
 	Provider Provider
 	Subject  string
 	Email    string
+	// CreatedAt do tầng lưu trữ ghi ở lần liên kết đầu tiên; LinkIdentity bỏ qua trường này.
+	CreatedAt time.Time
 }
 
 type SessionRecord struct {
@@ -128,6 +130,16 @@ func NewService(repo Repo, verifiers map[Provider]*Verifier, now func() time.Tim
 // phần cứng hiện đại). Đừng hạ xuống để "đăng nhập nhanh hơn" — chi phí đó chính
 // là thứ bảo vệ mật khẩu khi cơ sở dữ liệu bị lộ.
 const bcryptCost = 12
+
+// WithHashCost cho bộ test HTTP hạ chi phí bcrypt dưới -race: hàng chục lần đăng ký
+// thật ở chi phí 12 vượt hạn 10 phút của go test trên máy chậm. Không bao giờ gọi
+// ngoài test — quên gọi thì vẫn giữ bcryptCost.
+func (s *Service) WithHashCost(cost int) *Service {
+	if cost >= bcrypt.MinCost && cost <= bcryptCost {
+		s.hashes.cost = cost
+	}
+	return s
+}
 
 // dummyHash dùng cho phòng thủ chống dò tài khoản qua thời gian phản hồi. Xem
 // checkPassword.

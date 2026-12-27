@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/account"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/auth/memrepo"
 	"github.com/hauph/camera/backend/internal/events"
@@ -37,8 +38,10 @@ func newEventServer(t *testing.T, tune func(*eventTimings), config ...func(*http
 	mem.OnRevision(func(id string, n int64) {
 		hub.Publish(events.Event{Kind: events.KindRevision, SessionID: id, Revision: n})
 	})
-	srv := New(mem, auth.NewService(memrepo.New(time.Now), nil, time.Now), StorageDeps{},
+	users := memrepo.New(time.Now)
+	srv := New(mem, auth.NewService(users, nil, time.Now), StorageDeps{},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv.SetAccounts(account.NewMemRepo(users.DeleteUser, mem.DeleteUser), nil)
 	srv.SetEvents(hub)
 	srv.eventTimings.settle = time.Millisecond
 	if tune != nil {

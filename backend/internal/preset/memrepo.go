@@ -113,4 +113,16 @@ func (m *MemRepo) Owns(_ context.Context, userID, id string) (bool, error) {
 	return ok && r.p.UserID == userID, nil
 }
 
+// DeleteUser là phần của preset khi xoá tài khoản.
+func (m *MemRepo) DeleteUser(_ context.Context, userID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, r := range m.rows {
+		if r.p.UserID == userID {
+			delete(m.rows, id)
+		}
+	}
+	return nil
+}
+
 var _ Repo = (*MemRepo)(nil)

@@ -1,0 +1,450 @@
+package pg_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/hauph/camera/backend/internal/account"
+	"github.com/hauph/camera/backend/internal/account/accounttest"
+	"github.com/hauph/camera/backend/internal/events"
+	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/storage"
+	"github.com/hauph/camera/backend/internal/store"
+	"github.com/hauph/camera/backend/internal/store/pg"
+)
+
+func TestAccountConformance(t *testing.T) {
+	accounttest.Run(t, func(t *testing.T) accounttest.Env {
+		pool := newPool(t)
+		var ahead time.Duration
+		return accounttest.Env{
+			Accounts: pg.NewAccountRepo(pool, time.Now),
+			Auth:     pg.NewAuthRepo(pool, time.Now),
+			Store:    pg.NewStore(pool, func() time.Time { return time.Now().Add(ahead) }),
+			Billing:  pg.NewBillingRepo(pool, time.Now),
+			Presets:  pg.NewPresetRepo(pool),
+			Delivery: pg.NewDeliveryRepo(pool),
+			NewID:    ids.New,
+			Advance:  func(d time.Duration) { ahead += d },
+		}
+	})
+}
+
+// keptTables là các bảng ĐƯỢC PHÉP không đi theo tài khoản, kèm lý do.
+var keptTables = map[string]string{
+	"schema_migrations":  "không phải dữ liệu người dùng",
+	"storage_gc":         "hàng đợi dọn file; dòng tự mất khi file đã bị xoá",
+	"retired_purchases":  "chỉ có hash của mã giao dịch, chặn dùng lại một lần mua",
+	"auth_known_clients": "hash của email và địa chỉ, không tra ngược được; tự hết hạn sau 90 ngày",
+}
+
+// seedEverything đặt ít nhất một dòng của người dùng vào MỌI bảng.
+//
+// Test đỏ vì bảng mới của bạn? Thêm một câu INSERT ở đây, rồi xem khoá ngoại của bảng đó có
+// ON DELETE CASCADE và mục tương ứng trong exportSections chưa.
+func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID string) {
+	t.Helper()
+	ctx := context.Background()
+	id := map[string]string{}
+	for _, k := range []string{"user", "session", "camera", "image", "preset", "share", "row", "submission"} {
+		id[k] = ids.New()
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, email, name) VALUES (:user, 'NAME@example.test', 'NAME')`,
+		`INSERT INTO identities (provider, subject, user_id, email) VALUES ('google', 'sub-NAME', :user, 'NAME@example.test')`,
+		`INSERT INTO user_passwords (user_id, password_hash) VALUES (:user, 'BIMAT-matkhau-NAME')`,
+		`INSERT INTO sessions_auth (token_hash, user_id, expires_at, user_agent) VALUES ('BIMAT-phien-NAME', :user, now() + interval '1 day', 'iPhone')`,
+		`INSERT INTO auth_totp (user_id, secret_enc, confirmed_at) VALUES (:user, 'BIMAT-totp', now())`,
+		`INSERT INTO auth_totp_backup_codes (user_id, salt, hash) VALUES (:user, 'BIMAT-salt', 'BIMAT-hash')`,
+		`INSERT INTO auth_totp_challenges (ticket_hash, user_id, expires_at) VALUES ('BIMAT-phieu-NAME', :user, now())`,
+		`INSERT INTO storage_links (user_id, provider, refresh_token_enc) VALUES (:user, 'google_drive', 'BIMAT-drive')`,
+		`INSERT INTO entitlements (platform, transaction_id, user_id, product_id, storage_bytes, expires_at)
+		 VALUES ('apple', 'tx-NAME', :user, 'goi', 1, now())`,
+		`INSERT INTO storage_usage (user_id, used_bytes) VALUES (:user, 10)`,
+		`INSERT INTO delivery_profiles (user_id, profile) VALUES (:user, '{"creator": "NAME"}')`,
+		`INSERT INTO user_watermark_logos (user_id, png, sha256, width, height, updated_at)
+		 VALUES (:user, 'png', sha256('png'), 1, 1, now())`,
+		`INSERT INTO cameras (id, user_id, manufacturer, model, transport) VALUES (:camera, :user, 'Nikon', 'Z8', 'usb')`,
+		`INSERT INTO presets (id, user_id, name, version, body) VALUES (:preset, :user, 'Ấm', 1, '{"version": 1}')`,
+		`INSERT INTO sessions (id, user_id, name, started_at) VALUES (:session, :user, 'Cưới của NAME', now())`,
+		`INSERT INTO images (id, session_id, client_id, filename, format, byte_size, captured_at, is_raw, camera_id, revision)
+		 VALUES (:image, :session, 'c', 'NAME.NEF', 'NEF', 1, now(), true, :camera, 1)`,
+		`INSERT INTO image_assets (image_id, tier, storage_key, byte_size, provider) VALUES
+		 (:image, 'preview', 'users/' || :user || '/preview.jpg', 10, 'managed'),
+		 (:image, 'export', 'drive-NAME', 10, 'google_drive')`,
+		`INSERT INTO image_edits (image_id, preset_id, rating, revision) VALUES (:image, :preset, 5, 2)`,
+		`INSERT INTO image_edit_history (id, image_id, revision, preset_id) VALUES (:row, :image, 2, :preset)`,
+		`INSERT INTO ai_results (id, image_id, kind) VALUES (:row, :image, 'culling')`,
+		`INSERT INTO jobs (id, kind, status, session_id, image_id) VALUES (:row, 'export', 'running', :session, :image)`,
+		`INSERT INTO gallery_shares (id, session_id, owner_id, title, token_hash, password_hash, expires_at, created_at)
+		 VALUES (:share, :session, :user, 'Album NAME', 'BIMAT-link-NAME', 'BIMAT-album', now() + interval '1 day', now())`,
+		`INSERT INTO share_watermarks (share_id, png, sha256, position, scale, opacity)
+		 VALUES (:share, 'png', sha256('png'), 'center', 0.2, 0.5)`,
+		`INSERT INTO gallery_viewer_sessions (token_hash, share_id, expires_at) VALUES ('BIMAT-xem-NAME', :share, now())`,
+		`INSERT INTO gallery_favourites (share_id, image_id, viewer, created_at) VALUES (:share, :image, 'BIMAT-nguoixem', now())`,
+		`INSERT INTO gallery_comments (id, share_id, image_id, author, body, created_at)
+		 VALUES (:row, :share, :image, 'Cô dâu', 'Đẹp quá', now())`,
+		`INSERT INTO gallery_hits (share_id, key, window_start, count) VALUES (:share, 'BIMAT-diachi', now(), 1)`,
+		`INSERT INTO gallery_submissions (id, share_id, viewer, name, note, submitted_at)
+		 VALUES (:submission, :share, 'BIMAT-nguoichot', 'Cô dâu NAME', 'Chọn giúp', now())`,
+		`INSERT INTO gallery_submission_photos (submission_id, image_id, position, filename)
+		 VALUES (:submission, :image, 1, 'NAME.NEF')`,
+		`INSERT INTO audit_events (id, user_id, action, target_kind, target_id, metadata, created_at)
+		 VALUES (:row, :user, 'auth.signin', 'user', :user, '{}'::jsonb, now())`,
+	} {
+		q = strings.ReplaceAll(q, "NAME", name)
+		for k, v := range id {
+			q = strings.ReplaceAll(q, ":"+k, "'"+v+"'")
+		}
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatalf("dữ liệu mẫu: %v\n%s", err, q)
+		}
+	}
+	return id["user"]
+}
+
+func queryStrings(t *testing.T, pool *pgxpool.Pool, q string, args ...any) []string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), q, args...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, q)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func allTables(t *testing.T, pool *pgxpool.Pool) []string {
+	return queryStrings(t, pool, `
+		SELECT table_name::text FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY 1`)
+}
+
+func contents(t *testing.T, pool *pgxpool.Pool) map[string][]string {
+	out := map[string][]string{}
+	for _, table := range allTables(t, pool) {
+		out[table] = queryStrings(t, pool, `SELECT t::text FROM "`+table+`" t ORDER BY 1`)
+	}
+	return out
+}
+
+// foreignKeysToUsers trả "bảng (quy tắc xoá)" của mọi khoá ngoại tới users, kể cả đi vòng qua
+// bảng khác, đọc từ chính lược đồ chứ không từ một danh sách viết tay.
+func foreignKeysToUsers(t *testing.T, pool *pgxpool.Pool) (tables []string, badRules []string) {
+	t.Helper()
+	edges := queryStrings(t, pool, `
+		SELECT DISTINCT c.table_name || '|' || u.table_name || '|' || r.delete_rule || '|' || k.column_name
+		FROM information_schema.referential_constraints r
+		JOIN information_schema.table_constraints c
+		  ON c.constraint_schema = r.constraint_schema AND c.constraint_name = r.constraint_name
+		JOIN information_schema.key_column_usage k
+		  ON k.constraint_schema = r.constraint_schema AND k.constraint_name = r.constraint_name
+		JOIN information_schema.constraint_column_usage u
+		  ON u.constraint_schema = r.constraint_schema AND u.constraint_name = r.constraint_name
+		WHERE r.constraint_schema = current_schema()`)
+	if len(edges) < 20 {
+		t.Fatalf("chỉ đọc được %d khoá ngoại — truy vấn lược đồ hỏng?", len(edges))
+	}
+	reach := map[string]bool{"users": true}
+	for grew := true; grew; {
+		grew = false
+		for _, e := range edges {
+			f := strings.Split(e, "|")
+			// SET NULL không xoá dòng con, nên không được tính là một đường xoá.
+			if f[2] == "CASCADE" && reach[f[1]] && !reach[f[0]] {
+				reach[f[0]], grew = true, true
+			}
+			if f[1] == "users" && f[2] != "CASCADE" && !slices.Contains(badRules, f[0]+"."+f[3]) {
+				badRules = append(badRules, f[0]+"."+f[3])
+			}
+		}
+	}
+	for table := range reach {
+		tables = append(tables, table)
+	}
+	slices.Sort(tables)
+	return tables, badRules
+}
+
+// TestNoRowSurvivesAccountDeletion: mọi bảng phải trở lại ĐÚNG như trước khi người này đăng
+// ký. So nội dung chứ không đếm theo user_id, nên bắt được cả bảng không có khoá ngoại,
+// dòng con mồ côi sau SET NULL, và việc sửa nhầm dữ liệu của người khác.
+func TestNoRowSurvivesAccountDeletion(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+
+	reachable, badRules := foreignKeysToUsers(t, pool)
+	if len(badRules) > 0 {
+		t.Errorf("khoá ngoại tới users thiếu ON DELETE CASCADE, xoá tài khoản sẽ hỏng: %v", badRules)
+	}
+	for _, table := range allTables(t, pool) {
+		if _, kept := keptTables[table]; !kept && !slices.Contains(reachable, table) {
+			t.Errorf("bảng %s không đi theo users khi xoá tài khoản — thêm khoá ngoại ON DELETE CASCADE, "+
+				"hoặc ghi lý do được giữ lại vào keptTables", table)
+		}
+	}
+
+	seedEverything(t, pool, "binh")
+	before := contents(t, pool)
+	victim := seedEverything(t, pool, "an")
+	for table, rows := range contents(t, pool) {
+		if _, kept := keptTables[table]; !kept && len(rows) <= len(before[table]) {
+			t.Errorf("bảng %s chưa có dữ liệu mẫu nên không chứng minh được gì — thêm vào seedEverything", table)
+		}
+	}
+
+	if err := pg.NewAccountRepo(pool, time.Now).Delete(ctx, victim); err != nil {
+		t.Fatal(err)
+	}
+	after := contents(t, pool)
+	for table := range before {
+		if _, kept := keptTables[table]; !kept && !slices.Equal(before[table], after[table]) {
+			t.Errorf("bảng %s khác lúc chưa có người này:\n trước %v\n sau   %v", table, before[table], after[table])
+		}
+	}
+	// Bảng được giữ lại cũng không được mang thứ nhận ra người đó.
+	for table, rows := range after {
+		for _, row := range rows {
+			if strings.Contains(row, "tx-an") || strings.Contains(row, "an@example.test") ||
+				(table != "storage_gc" && strings.Contains(row, victim)) {
+				t.Errorf("bảng %s còn dấu vết: %s", table, row)
+			}
+		}
+	}
+	if got := after["storage_gc"]; len(got) != 1 || !strings.Contains(got[0], "users/"+victim+"/preview.jpg") {
+		t.Errorf("hàng đợi dọn file = %v, muốn đúng một file managed", got)
+	}
+}
+
+// exportExcluded là các bảng cố ý không có trong file dữ liệu cá nhân.
+var exportExcluded = map[string]string{
+	"user_passwords":          "chỉ có hash",
+	"auth_totp_backup_codes":  "chỉ có hash",
+	"auth_totp_challenges":    "phiếu đăng nhập sống vài phút",
+	"gallery_viewer_sessions": "phiên của khách xem",
+	"gallery_hits":            "bộ đếm chống dò, khoá là hash địa chỉ của khách",
+}
+
+func TestExportCoversEveryTable(t *testing.T) {
+	pool := newPool(t)
+	reachable, _ := foreignKeysToUsers(t, pool)
+	covered := pg.ExportSQL()
+	for _, table := range reachable {
+		_, excluded := exportExcluded[table]
+		if in := strings.Contains(covered, " "+table+" "); in == excluded {
+			t.Errorf("bảng %s: có trong file tải về = %v, nằm trong exportExcluded = %v — phải đúng một",
+				table, in, excluded)
+		}
+	}
+}
+
+func TestExportIsOwnCompleteAndHasNoSecrets(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	repo := pg.NewAccountRepo(pool, time.Now)
+	mine := seedEverything(t, pool, "an")
+	other := seedEverything(t, pool, "binh")
+
+	var buf bytes.Buffer
+	if err := repo.Export(ctx, mine, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+		t.Fatalf("không phải JSON: %v\n%s", err, buf.String())
+	}
+	if out["complete"] != true || out["format"] != "hfoto-account" {
+		t.Errorf("phần đầu/cuối: %v %v", out["format"], out["complete"])
+	}
+	for name, v := range out {
+		if list, ok := v.([]any); ok && len(list) != 1 {
+			t.Errorf("mục %s có %d dòng, muốn 1", name, len(list))
+		}
+		if v == nil {
+			t.Errorf("mục %s rỗng", name)
+		}
+	}
+	text := buf.String()
+	for _, leak := range []string{"BIMAT", hexOf("BIMAT"), "binh", other} {
+		if strings.Contains(text, leak) {
+			t.Errorf("file tải về chứa %q", leak)
+		}
+	}
+	for _, want := range []string{"an@example.test", "an.NEF", "Đẹp quá", "drive-an", "tx-an", `"rating":5`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("file tải về thiếu %q", want)
+		}
+	}
+
+	if err := repo.Export(ctx, ids.New(), io.Discard); !errors.Is(err, account.ErrNotFound) {
+		t.Errorf("người không tồn tại: %v", err)
+	}
+	boom := errors.New("client đã ngắt")
+	if err := repo.Export(ctx, mine, failingWriter{boom}); !errors.Is(err, boom) {
+		t.Errorf("lỗi ghi bị nuốt: %v", err)
+	}
+	// Tài khoản chưa có gì vẫn phải ra JSON hợp lệ.
+	bare := (&pgStore{Store: pg.NewStore(pool, time.Now), pool: pool}).TestUserID(t)
+	buf.Reset()
+	if err := repo.Export(ctx, bare, &buf); err != nil || !json.Valid(buf.Bytes()) {
+		t.Errorf("tài khoản trống: %v\n%s", err, buf.String())
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func hexOf(s string) string { return fmt.Sprintf("%x", s) }
+
+// TestDeletionReachesOtherServers: kết nối nhận lời nhắc ở một tiến trình KHÁC cũng phải đứt
+// ngay, và của người khác thì không.
+func TestDeletionReachesOtherServers(t *testing.T) {
+	pool := newPool(t)
+	gone, stays := seedEverything(t, pool, "an"), seedEverything(t, pool, "binh")
+
+	hub := events.NewHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		events.Listen(ctx, pool.Config().ConnConfig, hub, slog.New(slog.DiscardHandler))
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+
+	var subs []*events.Sub
+	for _, user := range []string{gone, gone, stays} {
+		sub, err := hub.Subscribe(user, ids.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		subs = append(subs, sub)
+	}
+	select { // Resync đầu tiên: đã nghe được Postgres.
+	case <-subs[0].Wake():
+	case <-time.After(10 * time.Second):
+		t.Fatal("không nghe được Postgres")
+	}
+	if err := pg.NewAccountRepo(pool, time.Now).Delete(context.Background(), gone); err != nil {
+		t.Fatal(err)
+	}
+	for i, sub := range subs[:2] {
+		select {
+		case <-sub.Done():
+		case <-time.After(5 * time.Second):
+			t.Errorf("kết nối %d vẫn mở sau khi tài khoản đã xoá", i)
+		}
+	}
+	select {
+	case <-subs[2].Done():
+		t.Error("ngắt nhầm kết nối của người khác")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// TestDeleteRacesWithUploads: app đang xác nhận ảnh dồn dập lúc tài khoản bị xoá. File nào
+// đã được ghi nhận thì cũng phải nằm trong hàng đợi dọn, và việc xoá không được chết vì
+// khoá chéo.
+func TestDeleteRacesWithUploads(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	st := &pgStore{Store: pg.NewStore(pool, time.Now), pool: pool}
+	repo := pg.NewAccountRepo(pool, time.Now)
+
+	for round := range 8 {
+		user := st.TestUserID(t)
+		var images []string
+		for s := range 4 {
+			sess, err := st.CreateSession(ctx, user, "x", "", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := []protocol.ImageInput{}
+			for i := range 5 {
+				in = append(in, protocol.ImageInput{ClientID: fmt.Sprint(s, "-", i), Filename: "a.NEF", Format: "NEF"})
+			}
+			res, err := st.BatchUpsertImages(ctx, sess.ID, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range res.IDs {
+				images = append(images, id)
+			}
+		}
+
+		var mu sync.Mutex
+		var confirmed []string
+		var wg sync.WaitGroup
+		for _, img := range images {
+			wg.Go(func() {
+				key := "users/" + user + "/" + img
+				if st.ConfirmAsset(ctx, img, store.AssetCommit{Tier: protocol.TierPreview,
+					Provider: storage.ProviderManaged, StorageKey: key, ByteSize: 1, QuotaBytes: -1}) == nil {
+					mu.Lock()
+					confirmed = append(confirmed, key)
+					mu.Unlock()
+				}
+			})
+		}
+		time.Sleep(time.Duration(round) * time.Millisecond)
+		if err := repo.Delete(ctx, user); err != nil {
+			t.Fatalf("lượt %d: %v", round, err)
+		}
+		wg.Wait()
+
+		queued := queryStrings(t, pool, `SELECT storage_key FROM storage_gc WHERE user_id = $1`, user)
+		for _, key := range confirmed {
+			if !slices.Contains(queued, key) {
+				t.Errorf("lượt %d: file %s đã ghi nhận mà không ai dọn", round, key)
+			}
+		}
+		if n := queryStrings(t, pool, `SELECT id::text FROM users WHERE id = $1`, user); len(n) != 0 {
+			t.Errorf("lượt %d: người dùng còn đó", round)
+		}
+	}
+}
+
+// TestFailedDeletionChangesNothing: hỏng ở bước cuối thì tài khoản phải còn NGUYÊN, không mất
+// file nào và không khoá giao dịch mua nào.
+func TestFailedDeletionChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	user := seedEverything(t, pool, "an")
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'hỏng'; END $$;
+		CREATE TRIGGER refuse BEFORE DELETE ON gallery_comments FOR EACH ROW EXECUTE FUNCTION refuse()`); err != nil {
+		t.Fatal(err)
+	}
+	before := contents(t, pool)
+	if err := pg.NewAccountRepo(pool, time.Now).Delete(ctx, user); err == nil {
+		t.Fatal("muốn có lỗi")
+	}
+	for table, rows := range contents(t, pool) {
+		if !slices.Equal(rows, before[table]) {
+			t.Errorf("bảng %s đã đổi dù việc xoá hỏng", table)
+		}
+	}
+}
