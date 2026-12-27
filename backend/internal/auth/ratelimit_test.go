@@ -362,7 +362,7 @@ func TestLimiterMemoryIsBounded(t *testing.T) {
 	l := newLimiter(func() time.Time { return clock })
 	l.size = 100
 	take := func(i int) {
-		if _, err := l.take([]limit{{keyOf("k", fmt.Sprint(i)), 1}}); err != nil {
+		if _, err := l.take([]limit{{key: keyOf("k", fmt.Sprint(i)), max: 1}}); err != nil {
 			t.Fatalf("khoá mới %d bị từ chối: %v", i, err)
 		}
 	}

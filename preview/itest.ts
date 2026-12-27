@@ -12,6 +12,10 @@
  *
  * Phần tải file thật cần MinIO (MINIO_* trong .env). Thiếu thì phần đó được BỎ QUA
  * và in rõ ra; đặt ITEST_STRICT=1 để coi việc bỏ qua là hỏng.
+ *
+ * Phần gửi email chỉ chạy khi có ITEST_SMTP_PORT: file này tự mở một hộp thư giả ở cổng
+ * đó, và server phải chạy với SMTP_HOST=127.0.0.1 SMTP_PORT=<cổng đó> SMTP_TLS=none
+ * SMTP_FROM=... Không đặt thì KHÔNG gửi gì: server có thể đang nối với hộp thư thật.
  */
 
 import { ApiClient, pullAllChanges, toApiError, type ImageInput } from '@app/api/client';
@@ -31,6 +35,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as http from 'node:http';
 import * as https from 'node:https';
+import * as net from 'node:net';
 
 const BASE = process.env.API_BASE ?? 'http://127.0.0.1:8420';
 
@@ -728,6 +733,119 @@ async function totpTests() {
   check('đăng nhập mật khẩu thường trở lại bình thường', !isMfaChallenge(normal) && !!normal.token);
 }
 
+/** Hộp thư giả: đủ SMTP để nhận thư, giữ nguyên văn từng lá theo người nhận. */
+async function openMailbox(port: number) {
+  const mails: { to: string; raw: string }[] = [];
+  const server = net.createServer(sock => {
+    let buf = '';
+    let to = '';
+    let inData = false;
+    sock.on('error', () => {});
+    sock.write('220 itest\r\n');
+    sock.on('data', chunk => {
+      buf += chunk.toString('latin1');
+      for (;;) {
+        const mark = inData ? '\r\n.\r\n' : '\r\n';
+        const at = buf.indexOf(mark);
+        if (at < 0) return;
+        const part = buf.slice(0, at);
+        buf = buf.slice(at + mark.length);
+        if (inData) {
+          inData = false;
+          mails.push({ to, raw: part });
+          sock.write('250 ok\r\n');
+        } else if (/^DATA/i.test(part)) {
+          inData = true;
+          sock.write('354 ok\r\n');
+        } else if (/^QUIT/i.test(part)) {
+          sock.end('221 ok\r\n');
+        } else {
+          to = /^RCPT TO:<(.*)>/i.exec(part)?.[1] ?? to;
+          sock.write('250 ok\r\n');
+        }
+      }
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  return {
+    close: () => server.close(),
+    /** Lá thứ n (từ 1) gửi tới địa chỉ này. */
+    async wait(address: string, n: number): Promise<string> {
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        const got = mails.filter(m => m.to === address);
+        if (got.length >= n) return got[n - 1]!.raw;
+        if (Date.now() > deadline) throw new Error(`chờ thư thứ ${n}, mới có ${got.length}`);
+        await new Promise(r => setTimeout(r, 50));
+      }
+    },
+    count: (address: string) => mails.filter(m => m.to === address).length,
+  };
+}
+
+function mailCode(raw: string): string {
+  const code = /^(\d{8})$/m.exec(raw.replace(/\r/g, ''))?.[1];
+  if (!code) throw new Error('thư không có mã');
+  return code;
+}
+
+async function recoveryTests(mailEnabled: boolean) {
+  console.log('\nQuên mật khẩu và xác minh email');
+  const oldPassword = 'mat-khau-du-dai-12';
+  const newPassword = 'mat-khau-moi-du-dai';
+  const c = newClient();
+  const email = uniqueEmail();
+  await c.signUp(email, oldPassword);
+
+  // Đổi mật khẩu không cần email.
+  const elsewhere = newClient();
+  await elsewhere.signIn(email, oldPassword);
+  await expectError('đổi mật khẩu cần đúng mật khẩu hiện tại', () => c.changePassword('sai-mat-khau-dai', newPassword), 'unauthorized');
+  check('/v1/me nói tài khoản có mật khẩu', (await c.me()).hasPassword === true);
+
+  const port = Number(process.env.ITEST_SMTP_PORT ?? 0);
+  if (!port) {
+    if (mailEnabled) console.log('  (server có gửi email thật, thiếu ITEST_SMTP_PORT nên không thử)');
+    else await expectError('chưa cấu hình email trả not_configured', () => newClient().forgotPassword(email), 'not_configured');
+    await c.changePassword(oldPassword, newPassword);
+  } else {
+    check('server báo gửi được email', mailEnabled);
+    if (!mailEnabled) return;
+    const box = await openMailbox(port);
+    try {
+      await c.sendVerifyEmail();
+      const verified = await c.verifyEmail(mailCode(await box.wait(email, 1)));
+      check('xác minh email bằng mã trong thư', verified.emailVerified && (await c.me()).emailVerified);
+      await expectError('xin mã khi đã xác minh', () => c.sendVerifyEmail(), 'conflict');
+
+      await c.changePassword(oldPassword, newPassword);
+      await box.wait(email, 2);
+      check('đổi mật khẩu có thư báo', true);
+
+      const stranger = uniqueEmail();
+      await newClient().forgotPassword(stranger);
+      await newClient().forgotPassword(email);
+      const code = mailCode(await box.wait(email, 3));
+      check('email không có tài khoản: trả lời như nhau, không gửi thư', box.count(stranger) === 0);
+      const wrong = code === '00000000' ? '00000001' : '00000000';
+      await expectError('mã sai', () => newClient().resetPassword(email, wrong, oldPassword), 'unauthorized');
+      await newClient().resetPassword(email, code, oldPassword);
+      await expectError('mã chỉ dùng một lần', () => newClient().resetPassword(email, code, oldPassword), 'unauthorized');
+      await expectError('đặt lại mật khẩu thu hồi mọi phiên', () => c.me(), 'unauthorized');
+      const back = await newClient().signIn(email, oldPassword);
+      check('đăng nhập được bằng mật khẩu vừa đặt', !isMfaChallenge(back) && back.user.emailVerified);
+      return;
+    } finally {
+      box.close();
+    }
+  }
+  check('phiên đang dùng còn sống sau khi đổi mật khẩu', (await c.me()).id !== '');
+  await expectError('phiên ở máy khác bị thu hồi', () => elsewhere.me(), 'unauthorized');
+}
+
 async function main() {
   console.log(`Kiểm thử tích hợp ApiClient với ${BASE}\n`);
 
@@ -784,6 +902,9 @@ async function main() {
 
   // --- xác thực hai lớp ---
   await totpTests();
+
+  // --- quên mật khẩu, xác minh email ---
+  await recoveryTests(providers.email === true);
 
   // --- buổi chụp và đồng bộ ---
   console.log('\nBuổi chụp và đồng bộ');
