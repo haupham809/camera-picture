@@ -63,6 +63,9 @@ func add(t *testing.T, e Env, name string) person {
 	must(t, e.Auth.LinkIdentity(ctx, auth.IdentityRecord{
 		UserID: p.id, Provider: auth.ProviderGoogle, Subject: "sub-" + name, Email: p.email}))
 	must(t, e.Auth.CreateSession(ctx, p.id, p.token, now.Add(time.Hour)))
+	must(t, e.Auth.SaveEmailCode(ctx, auth.EmailCode{
+		UserID: p.id, Purpose: auth.PurposeReset, Email: p.email,
+		Hash: []byte("hash-ma-" + name), ExpiresAt: now.Add(auth.EmailCodeTTL)}))
 
 	p.presetID = e.NewID()
 	must(t, e.Presets.Create(ctx, preset.Preset{ID: p.presetID, UserID: p.id, Name: "Ấm", Version: 1,
@@ -102,6 +105,8 @@ func (p person) mismatches(e Env, want bool) []string {
 	check("tra theo email", err == nil)
 	_, err = e.Auth.SessionByTokenHash(ctx, p.token)
 	check("phiên đăng nhập", err == nil)
+	_, err = e.Auth.ClaimEmailCode(ctx, auth.PurposeReset, p.email, time.Now())
+	check("mã email đang chờ", err == nil)
 	_, err = e.Auth.PasswordHash(ctx, p.id)
 	check("mật khẩu", err == nil)
 	ids, _ := e.Auth.IdentitiesOf(ctx, p.id)

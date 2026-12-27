@@ -5,7 +5,7 @@
 | Trạng thái | Chờ duyệt |
 | Nhánh | `feature/account-deletion` |
 | Đợt | 1 |
-| Migration được cấp | `0030_account_deletion.sql` |
+| Migration được cấp | `0035_account_deletion.sql` (gốc `0030`, đánh lại khi gộp sau `0034` của TM-04) |
 | Vùng file chính | backend/internal/auth, api/auth_http.go, store; màn hình Cài đặt |
 | Pull request | #30 |
 
@@ -30,6 +30,49 @@ App Store 5.1.1(v): app cho tạo tài khoản thì phải cho xoá ngay trong a
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
+### 2026-12-27 — gộp TM-04 (quên mật khẩu/xác minh email), đánh lại số migration
+
+**Quyết định**
+
+- Gộp develop `a865416` (TM-04) giữ cả hai phía: xác nhận/xoá/export của TM-01 nằm cạnh đăng
+  nhập lại, hạn mức mới, gửi email và đặt lại mật khẩu của TM-04. Xung đột thật ở README,
+  `StorageScreen.tsx`, `preview/app-test.ts`, `preview/itest.ts` (ghép cả hai bộ màn hình/test).
+  Các file auto-merge đã rà lại: `reauth.go` dùng literal có tên của `limit` mới, bỏ
+  `const testPassword` trùng, `admitSignIn` mới của TM-04 vẫn dùng cho xác nhận mật khẩu.
+- Đánh lại migration thành `0035_account_deletion.sql` (nội dung giữ nguyên) vì develop đã có
+  `0034_email_tokens.sql`; TM-01 gốc được cấp `0030`. `docs/tasks/README.md` vẫn ghi 0030 (bảng
+  việc của lead, không sửa theo ràng buộc) — nhờ lead cập nhật cùng lúc merge.
+- Bảng `auth_email_codes` của TM-04 đã có khoá ngoại `ON DELETE CASCADE`; bổ sung phủ vào test:
+  `seedEverything` gieo mã đặt lại (kèm dấu `BIMAT` để test export bắt nếu lọt) cho
+  `TestNoRowSurvivesAccountDeletion`; `exportExcluded` khai `auth_email_codes` nên
+  `TestExportCoversEveryTable` chặn lọt và test export không thấy hash; `accounttest` gieo/kiểm
+  mã ở cả bản bộ nhớ lẫn Postgres; `memrepo.DeleteUser` xoá cả mã reset và verify. Chính sách
+  quyền riêng tư đã có câu của TM-04, thêm mã email đang chờ vào mục xoá tài khoản.
+- Test HTTP của TM-01 vẫn dùng bcrypt rẻ (`WithHashCost(bcrypt.MinCost)`) để `internal/api` dưới
+  hạn 10 phút khi bật `-race`; production giữ cost 12, test recovery của TM-04 vẫn băm mã và
+  mật khẩu mới ở mức production.
+
+**Đã thử sau khi gộp**
+
+- `check.sh --full`: ĐẠT (gofmt, go vet, `tsc` mobile, typecheck preview, luật Cascable, file
+  cấm, HALD, Conventional Commit, migration 0035 đúng số liên tục sau 0034).
+- Backend: `TEST_DATABASE_URL=... TEST_MINIO_ENDPOINT=... go test -p 2 -count=1 -race -v ./...`
+  với Postgres và MinIO thật: **39 gói `ok`, 0 FAIL, 0 SKIP, 0 data race, EXIT=0**
+  (`internal/api` 507s, `internal/auth/memrepo` 183s, `internal/store/pg` 233s).
+- `mobile`: `npx tsc --noEmit` sạch. `preview`: `npm test` cả 14 bộ 0 hỏng (app-test 312)
+  và `npm run typecheck` sạch; `npx vite build` xong rồi xoá `preview/dist`.
+- `ITEST_STRICT=1 ITEST_SMTP_PORT=2531 npx tsx itest.ts` với server thật dựng lại từ cây
+  đã gộp (cổng 8431, DB `cam_1`, bucket `cam-1`, SMTP giả trong tiến trình, 22 migration):
+  **248 đạt, 0 hỏng, 0 bỏ qua** — gồm cả luồng đặt lại mật khẩu/xác minh email của TM-04 và
+  luồng tải dữ liệu/xoá tài khoản của TM-01; server đã dừng theo pid sau khi xong.
+- Swift không đổi trong lần gộp (không có xung đột ở `mobile/ios`), nên không build lại
+  `xcodebuild`; bản build simulator của vòng trước vẫn áp dụng.
+
+**Chưa kiểm chứng sau khi gộp**
+
+- Gửi thư thật qua nhà cung cấp SMTP thật vẫn chưa thử (itest dùng hộp thư giả):
+  xem TM-04. Các mục "Chưa kiểm chứng" của bản đầu bên dưới vẫn nguyên.
+
 ### 2026-12-27 — bản đầu, chờ duyệt
 
 **Quyết định**
@@ -42,7 +85,8 @@ App Store 5.1.1(v): app cho tạo tài khoản thì phải cho xoá ngay trong a
 - Xoá là MỘT giao dịch Postgres: khoá dòng `users`, lên lịch xoá file `managed` vào `storage_gc`
   (rút ngắn cả upload còn dở), bỏ lịch xoá file Drive, ghi bản băm mã giao dịch vào
   `retired_purchases` để không chuyền được một lần mua sang tài khoản khác, rồi xoá `users` và
-  để khoá ngoại cascade dọn mọi bảng con (kể cả `audit_events`, `gallery_submissions`). Server
+  để khoá ngoại cascade dọn mọi bảng con (kể cả `audit_events`, `gallery_submissions`,
+  `auth_email_codes`). Server
   chết giữa chừng thì giao dịch huỷ, tài khoản còn nguyên; xong rồi mà worker dọn file chết thì
   `storage_gc` còn đó cho lượt sau.
 - Mọi phiên và link album mất hiệu lực ngay vì dòng của chúng bị xoá trong cùng giao dịch.
@@ -54,13 +98,15 @@ App Store 5.1.1(v): app cho tạo tài khoản thì phải cho xoá ngay trong a
 - Gói App Store không tự huỷ: màn hình Cài đặt nói rõ và có nút mở trang quản lý gói đăng ký.
 - Tải dữ liệu của tôi: `GET /v1/me/export` ghi JSON dòng tới đâu gửi tới đó trong giao dịch chỉ
   đọc; gồm mọi bảng đi theo người dùng, trừ hash mật khẩu/mã dự phòng, phiếu đăng nhập, phiên
-  khách xem và bộ đếm địa chỉ. Đứt giữa chừng thì kết nối bị cắt, không kết thúc như file đủ.
+  khách xem, mã email đang chờ (chỉ có hash) và bộ đếm địa chỉ. Đứt giữa chừng thì kết nối bị
+  cắt, không kết thúc như file đủ.
   Giới hạn một lượt mỗi người, hai lượt mỗi server.
 - Chính sách quyền riêng tư (`backend/internal/legal/web/privacy.html`) cập nhật theo đúng hành
   vi: bảng `retired_purchases` chỉ còn bản băm mã giao dịch; xoá tài khoản gỡ Drive mà không xoá
   file; gói App Store không tự huỷ; có bước xác nhận và tải dữ liệu. `TestPrivacyCoversEveryTable`
   khớp lại.
-- Migration duy nhất `0030_account_deletion.sql`: bảng `retired_purchases` và chỉ mục cho các
+- Migration duy nhất `0035_account_deletion.sql` (gốc `0030`, đánh lại khi gộp sau `0034` của TM-04;
+  nội dung giữ nguyên): bảng `retired_purchases` và chỉ mục cho các
   khoá ngoại để xoá tài khoản lớn không quét cả bảng con.
 
 **Thu hồi token Apple — CHƯA làm, có chủ đích**
