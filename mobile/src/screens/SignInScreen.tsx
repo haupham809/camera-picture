@@ -8,6 +8,7 @@ import { mfaFactorBody, mfaFactorProblem, shouldAutoSubmitTotp } from '../state/
 import { Button, Divider, Field, Input, Notice } from '../ui/components';
 import { colors, spacing, typography } from '../ui/theme';
 import { useAction } from '../ui/useAction';
+import { ForgotPassword, type RecoveryActions } from './ForgotPassword';
 
 /**
  * Màn hình đăng nhập.
@@ -34,6 +35,7 @@ export function SignInScreen({
   onEmail,
   onOidc,
   onMfa,
+  recovery,
   onRetryProviders,
   notice,
   onOpenLegal,
@@ -48,6 +50,8 @@ export function SignInScreen({
   onOidc: (provider: 'apple' | 'google') => Promise<void>;
   /** Hoàn tất đăng nhập hai lớp. Ném lỗi thì màn hình hiện lỗi và ở lại bước mã. */
   onMfa: (ticket: string, factor: MfaFactorBody) => Promise<void>;
+  /** null khi máy chủ không gửi được email: ẩn "Quên mật khẩu?". */
+  recovery?: RecoveryActions | null;
   /** Hỏi lại máy chủ có những cách đăng nhập nào, khi lần trước mất mạng. */
   onRetryProviders?: () => void;
   /** Ví dụ: vì sao người dùng bị đưa về đây giữa chừng. */
@@ -55,7 +59,7 @@ export function SignInScreen({
   /** Mở trang pháp lý trên máy chủ. */
   onOpenLegal: (page: LegalPage) => Promise<unknown>;
 }) {
-  const [mode, setMode] = useState<'choose' | 'email' | 'mfa'>('choose');
+  const [mode, setMode] = useState<'choose' | 'email' | 'mfa' | 'forgot'>('choose');
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -77,8 +81,12 @@ export function SignInScreen({
       setError(problem);
       return;
     }
+    signIn(email.trim(), password, isSignUp);
+  };
+
+  const signIn = (address: string, secret: string, signUp: boolean) => {
     void run(async () => {
-      const next = await onEmail(email.trim(), password, isSignUp);
+      const next = await onEmail(address, secret, signUp);
       if (!next) return;
       // Mật khẩu đã đúng nhưng chưa có phiên: xoá mật khẩu khỏi bộ nhớ màn hình.
       setPassword('');
@@ -87,7 +95,7 @@ export function SignInScreen({
       setCode('');
       setMfaError(null);
       setMode('mfa');
-    }, isSignUp ? 'signup' : 'signin');
+    }, signUp ? 'signup' : 'signin');
   };
 
   const sendMfa = (input: string) => {
@@ -121,7 +129,7 @@ export function SignInScreen({
     setMfaError(null);
   };
 
-  const goto = (next: 'choose' | 'email') => {
+  const goto = (next: 'choose' | 'email' | 'forgot') => {
     setError(null);
     setMfaError(null);
     setMfa(null);
@@ -209,6 +217,21 @@ export function SignInScreen({
               onPress={() => goto('email')}
             />
           </>
+        ) : mode === 'forgot' && recovery ? (
+          <ForgotPassword
+            initialEmail={email}
+            actions={recovery}
+            onDone={(address, secret) => {
+              // Về mẫu đăng nhập trước: lượt đăng nhập tiếp theo hỏng (mất mạng) thì người
+              // dùng thấy lỗi ngay cạnh mẫu đã điền sẵn, không phải xin mã lại.
+              setEmail(address);
+              setPassword(secret);
+              setIsSignUp(false);
+              goto('email');
+              signIn(address, secret, false);
+            }}
+            onBack={() => goto('email')}
+          />
         ) : mode === 'choose' ? (
           <>
             {apple.visible ? (
@@ -290,6 +313,12 @@ export function SignInScreen({
               loading={busy}
               onPress={submit}
             />
+
+            {recovery && !isSignUp ? (
+              <Pressable onPress={() => goto('forgot')} style={s.switchRow}>
+                <Text style={s.switchText}>Quên mật khẩu?</Text>
+              </Pressable>
+            ) : null}
 
             <Pressable
               onPress={() => {
