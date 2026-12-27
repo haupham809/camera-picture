@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -62,12 +63,26 @@ func (s *Service) Create(ctx context.Context, userID, name, cube string) (Preset
 	if err != nil {
 		return Preset{}, err
 	}
-	return s.create(ctx, userID, name, nil, l)
+	return s.create(ctx, userID, name, nil, ToneCurves{}, l)
+}
+
+// ToneCurves là bốn đường cong của một preset. Kiểu riêng để chữ ký CreateLook
+// không phải nhận bốn tham số cùng kiểu.
+type ToneCurves struct {
+	Master, Red, Green, Blue [][2]float64
 }
 
 // CreateBasic lưu bộ thanh chỉnh người dùng vừa kéo thành preset dùng lại được.
 func (s *Service) CreateBasic(ctx context.Context, userID, name string, basic map[string]float64) (Preset, error) {
-	if len(basic) == 0 {
+	return s.CreateLook(ctx, userID, name, basic, ToneCurves{})
+}
+
+// CreateLook lưu bộ thanh chỉnh và/hoặc đường cong tông màu. Chặt hơn đường đọc
+// overrides: giá trị lạ bị từ chối thay vì kẹp êm, để app và server không hiểu
+// khác nhau về cái người dùng tưởng đã lưu.
+func (s *Service) CreateLook(ctx context.Context, userID, name string, basic map[string]float64, curves ToneCurves) (Preset, error) {
+	if len(basic) == 0 && len(curves.Master) == 0 && len(curves.Red) == 0 &&
+		len(curves.Green) == 0 && len(curves.Blue) == 0 {
 		return Preset{}, fmt.Errorf("%w: chưa có chỉnh màu nào để lưu", ErrInvalid)
 	}
 	for k, v := range basic {
@@ -81,10 +96,22 @@ func (s *Service) CreateBasic(ctx context.Context, userID, name string, basic ma
 			return Preset{}, fmt.Errorf("%w: %s phải nằm trong khoảng ±%g", ErrInvalid, k, limit)
 		}
 	}
-	return s.create(ctx, userID, name, maps.Clone(basic), LUT{})
+	for label, pts := range map[string][][2]float64{
+		"toneCurve": curves.Master, "toneCurveRed": curves.Red,
+		"toneCurveGreen": curves.Green, "toneCurveBlue": curves.Blue,
+	} {
+		if err := adjust.ValidateToneCurve(pts); err != nil {
+			return Preset{}, fmt.Errorf("%w: %s không hợp lệ (cần 2..%d điểm trong [0,1], x tăng dần)",
+				ErrInvalid, label, adjust.MaxToneCurvePoints)
+		}
+	}
+	return s.create(ctx, userID, name, maps.Clone(basic), ToneCurves{
+		Master: slices.Clone(curves.Master), Red: slices.Clone(curves.Red),
+		Green: slices.Clone(curves.Green), Blue: slices.Clone(curves.Blue),
+	}, LUT{})
 }
 
-func (s *Service) create(ctx context.Context, userID, name string, basic map[string]float64, l LUT) (Preset, error) {
+func (s *Service) create(ctx context.Context, userID, name string, basic map[string]float64, c ToneCurves, l LUT) (Preset, error) {
 	name, err := cleanName(name)
 	if err != nil {
 		return Preset{}, err
@@ -92,6 +119,7 @@ func (s *Service) create(ctx context.Context, userID, name string, basic map[str
 	now := s.clock()
 	p := Preset{
 		ID: ids.New(), UserID: userID, Name: name, Basic: basic,
+		ToneCurve: c.Master, ToneCurveRed: c.Red, ToneCurveGreen: c.Green, ToneCurveBlue: c.Blue,
 		Version: protocol.PresetVersion, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.repo.Create(ctx, p, l, MaxPerUser); err != nil {

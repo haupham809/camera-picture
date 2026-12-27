@@ -62,7 +62,10 @@ jobs:
           # Ghi ra file thay vì nối ống: nối ống làm mất mã thoát của go test.
           # -count=1: có test đọc file ngoài module (mobile/), mà cache của go không
           # theo dõi những file đó nên sẽ báo "ok" cho một lần chạy cũ.
-          go test -count=1 -race -v ./... > test.log 2>&1 || { cat test.log; exit 1; }
+          # Gói internal/api chạy hàng trăm lượt băm bcrypt với -race: trên runner
+          # chậm đã chạm trần mặc định 10 phút dù mọi test đều đạt. Nới trần, không
+          # bỏ test nào.
+          go test -count=1 -race -v -timeout 20m ./... > test.log 2>&1 || { cat test.log; exit 1; }
           grep '^ok' test.log
           # Test tích hợp tự bỏ qua khi thiếu Postgres/MinIO, và `go test` vẫn báo
           # ok. Ở CI hai thứ đó phải có, nên một SKIP nghĩa là test đã không chạy.
