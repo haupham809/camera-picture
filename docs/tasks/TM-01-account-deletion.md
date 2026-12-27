@@ -7,7 +7,7 @@
 | Đợt | 1 |
 | Migration được cấp | `0030_account_deletion.sql` |
 | Vùng file chính | backend/internal/auth, api/auth_http.go, store; màn hình Cài đặt |
-| Pull request | — |
+| Pull request | #30 |
 
 ## Vì sao
 
