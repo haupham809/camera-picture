@@ -29,6 +29,7 @@ import {
   type Adjustments,
 } from '@app/color/adjust';
 import { flatUniforms, GRADE_SKSL, gradeUniforms, HALD_DIM, HALD_SIZE, HALD_TILES } from '@app/color/gradeShader';
+import { VIGNETTE_GRAIN_KEYS } from '@app/color/vignetteGrain';
 
 type RGB = [number, number, number];
 interface GoldenCase {
@@ -76,8 +77,10 @@ console.log('\nĐọc overrides');
 check('golden có dữ liệu', golden.cases.length > 10 && golden.cases.every((c) => c.in.length > 50));
 for (const c of golden.cases) {
   const got = sanitize(c.overrides);
+  // golden.json của bộ chỉnh màu cũ chưa có khoá tối góc/hạt phim: vắng = 0.
   const same =
-    got.amount === c.sanitized.amount && ADJUST_KEYS.every(({ key }) => got[key] === c.sanitized[key]);
+    got.amount === c.sanitized.amount &&
+    ADJUST_KEYS.every(({ key }) => got[key] === (c.sanitized[key] ?? 0));
   check(`sanitize: ${c.name}`, same, JSON.stringify(got));
 }
 check('sanitize nhận null, chuỗi, NaN', [null, 'x', undefined, { exposure: NaN, tint: Infinity }].every(
@@ -95,7 +98,7 @@ for (const c of golden.cases) {
 
 console.log('\nBộ pha màu HSL (bản CPU)');
 {
-  check('8 dải, mỗi dải 3 thanh', HSL_BANDS.length === 8 && ADJUST_KEYS.length === 7 + 24);
+  check('8 dải, mỗi dải 3 thanh', HSL_BANDS.length === 8 && ADJUST_KEYS.length === 7 + 24 + VIGNETTE_GRAIN_KEYS.length);
   const allZero = sanitize(Object.fromEntries(HSL_BANDS.flatMap(b => [b.keys.hue, b.keys.sat, b.keys.lum].map(k => [k, 0]))));
   const sample: RGB = [0.83, 0.37, 0.19];
   check('HSL bằng 0 là không đổi một bit',

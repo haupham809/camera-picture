@@ -314,6 +314,14 @@ async function featureTests(c: ApiClient) {
   const edited = await renderOf(id(0));
   check('bản xuất mang chỉnh màu vừa lưu', edited.job.status === 'done' && !edited.bytes.equals(plain.bytes));
 
+  // Tối góc và hạt phim đi hết đường xuất server; cùng ảnh, cùng chỉnh sửa thì
+  // xuất lại phải ra đúng từng byte (seed hạt theo id ảnh, không theo thời gian).
+  const vgEdit = await sync.putEdit(id(0), photoLookPatch({ ...NEUTRAL, presetId: '', vignetteAmount: 0.7, grainAmount: 0.5 }));
+  check('lưu tối góc và hạt phim', vgEdit === null, vgEdit?.message);
+  const vg = await renderOf(id(0));
+  const vgAgain = await renderOf(id(0));
+  check('bản xuất mang tối góc/hạt và xuất lại ra đúng ảnh cũ', vg.job.status === 'done' && !vg.bytes.equals(plain.bytes) && vg.bytes.equals(vgAgain.bytes));
+
   await expectError('ảnh chỉ có RAW báo conflict', () => api.exportImage(id(2)), 'conflict');
 
   const cube = ['LUT_3D_SIZE 2'];
