@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -96,6 +97,29 @@ type Repo interface {
 	// thao tác, để nhiều request song song không cùng lọt qua trần lượt thử.
 	ClaimSignInChallenge(ctx context.Context, ticketHash []byte, now time.Time) (SignInChallenge, error)
 	ConsumeSignInChallenge(ctx context.Context, ticketHash []byte, at time.Time) (bool, error)
+
+	// SaveEmailCode thay mã cũ cùng mục đích của người đó và đếm lại lượt thử từ đầu.
+	SaveEmailCode(ctx context.Context, code EmailCode) error
+	// ClaimEmailCode tìm mã còn hạn, còn lượt theo địa chỉ nhận thư và tính một lượt thử
+	// trong cùng một thao tác. Không có thì ErrEmailCodeInvalid. Hai nhánh phải tốn thời
+	// gian như nhau.
+	ClaimEmailCode(ctx context.Context, purpose CodePurpose, email string, now time.Time) (EmailCode, error)
+	// ResetPassword dùng mã và đổi mật khẩu trong MỘT giao dịch; false khi mã đã bị dùng,
+	// bị thay hay hết hạn. Cùng giao dịch đó:
+	//   - xoá mọi phiên, phiếu đăng nhập đang chờ và mã email khác;
+	//   - email chưa xác minh mà tài khoản không bật TOTP thì thành đã xác minh, và gỡ
+	//     mọi danh tính Apple/Google. Người đăng ký trước bằng email của người khác có
+	//     thể đã gắn Google của họ vào để giữ đường quay lại. Google của chính chủ thì
+	//     tự ghép lại ở lần đăng nhập sau, vì lúc đó cả hai phía đều đã xác minh.
+	//   - bật TOTP thì giữ nguyên cả hai: hộp thư không được một mình mở ra con đường
+	//     đăng nhập Apple/Google, vốn không hỏi mã TOTP.
+	ResetPassword(ctx context.Context, code EmailCode, newHash []byte, at time.Time) (bool, error)
+	// ChangePassword chỉ ghi khi hash hiện tại đúng là oldHash, rồi xoá mọi phiên trừ
+	// keepSession, phiếu đăng nhập và mã đặt lại đang chờ.
+	ChangePassword(ctx context.Context, userID string, oldHash, newHash, keepSession []byte, at time.Time) (bool, error)
+	// ConfirmEmail dùng mã và đánh dấu đã xác minh, nếu email tài khoản vẫn là địa chỉ
+	// mã đã gửi tới.
+	ConfirmEmail(ctx context.Context, code EmailCode, at time.Time) (bool, error)
 }
 
 type Service struct {
@@ -108,6 +132,8 @@ type Service struct {
 
 	limits *limiter
 	hashes *hashGate
+	// mailer nil: các tính năng cần gửi email trả ErrMailNotConfigured.
+	mailer Mailer
 }
 
 func NewService(repo Repo, verifiers map[Provider]*Verifier, now func() time.Time) *Service {
@@ -176,6 +202,15 @@ func (s *Service) SignInWithOIDC(ctx context.Context, p Provider, idToken, nonce
 	if err != nil {
 		return "", User{}, err
 	}
+	// Đặt lại mật khẩu có thể vừa gỡ danh tính này (xem Repo.ResetPassword) sau lúc tra
+	// ở trên; cùng lý do với issuePasswordSession.
+	if owner, err := s.repo.UserByIdentity(ctx, id.Provider, id.Subject); err != nil || owner.ID != user.ID {
+		_ = s.repo.DeleteSession(ctx, hashToken(token))
+		if err == nil || errors.Is(err, ErrUserNotFound) {
+			err = ErrLinkRequiresSignIn
+		}
+		return "", User{}, err
+	}
 	return token, user, nil
 }
 
@@ -234,6 +269,16 @@ func (s *Service) resolveUser(ctx context.Context, id Identity) (User, error) {
 			if !id.EmailVerified || !existing.EmailVerified {
 				return User{}, ErrLinkRequiresSignIn
 			}
+			// Đường Apple/Google không hỏi mã TOTP, nên tự ghép ở đây là để ai đọc được
+			// hộp thư (đủ để lập một tài khoản Google bằng email đó) đi vòng qua lớp thứ
+			// hai. Chủ tài khoản vẫn liên kết được từ trong Cài đặt.
+			rec, err := s.repo.TOTP(ctx, existing.ID)
+			if err != nil && !errors.Is(err, ErrTOTPNotFound) {
+				return User{}, err
+			}
+			if rec.Confirmed {
+				return User{}, ErrLinkRequiresSignIn
+			}
 			if err := s.repo.LinkIdentity(ctx, IdentityRecord{
 				UserID: existing.ID, Provider: id.Provider, Subject: id.Subject, Email: id.Email,
 			}); err != nil {
@@ -264,20 +309,26 @@ func (s *Service) resolveUser(ctx context.Context, id Identity) (User, error) {
 // yếu tố quyết định thực sự. Đây cũng là khuyến nghị hiện hành của NIST.
 const minPasswordLength = 12
 
+func checkNewPassword(password string) error {
+	if len([]rune(password)) < minPasswordLength {
+		return fmt.Errorf("%w: cần ít nhất %d ký tự", ErrWeakPassword, minPasswordLength)
+	}
+	// bcrypt không nhận quá 72 byte. Chặn ở đây để người dùng thấy lý do thay vì một
+	// lỗi máy chủ; tự cắt bớt thì phần đuôi mật khẩu trở nên vô nghĩa mà họ không biết.
+	if len(password) > 72 {
+		return ErrPasswordTooLong
+	}
+	return nil
+}
+
 // clientIP là địa chỉ người gọi, dùng để giới hạn tốc độ; xem ratelimit.go.
 func (s *Service) SignUpWithPassword(ctx context.Context, email, password, name, clientIP string) (string, User, error) {
 	email = normalizeEmail(email)
 	if email == "" || !strings.Contains(email, "@") {
 		return "", User{}, ErrInvalidEmail
 	}
-	if len([]rune(password)) < minPasswordLength {
-		return "", User{}, fmt.Errorf("%w: cần ít nhất %d ký tự", ErrWeakPassword, minPasswordLength)
-	}
-
-	// bcrypt không nhận quá 72 byte. Chặn ở đây để người dùng thấy lý do thay vì một
-	// lỗi máy chủ; tự cắt bớt thì phần đuôi mật khẩu trở nên vô nghĩa mà họ không biết.
-	if len(password) > 72 {
-		return "", User{}, ErrPasswordTooLong
+	if err := checkNewPassword(password); err != nil {
+		return "", User{}, err
 	}
 
 	attempt, err := s.limits.take(signUpLimits(clientIP))
@@ -348,7 +399,7 @@ func (s *Service) SignIn(ctx context.Context, email, password, clientIP string) 
 	if err != nil {
 		return SignInResult{}, err
 	}
-	user, err := s.checkPassword(ctx, email, password)
+	user, hash, err := s.checkPassword(ctx, email, password)
 	if errors.Is(err, ErrWrongCredentials) {
 		return SignInResult{}, err
 	}
@@ -364,6 +415,11 @@ func (s *Service) SignIn(ctx context.Context, email, password, clientIP string) 
 		if err != nil {
 			return SignInResult{}, err
 		}
+		// Phiếu tạo sau khi mật khẩu cũ bị thu hồi thì không được sống.
+		if err := s.passwordUnchanged(ctx, user.ID, hash); err != nil {
+			_, _ = s.repo.ConsumeSignInChallenge(ctx, hashToken(ticket), s.now())
+			return SignInResult{}, err
+		}
 		return SignInResult{User: user, MFA: &MFAChallenge{
 			Ticket: ticket, Methods: []string{"totp", "backup_code"},
 		}}, nil
@@ -374,7 +430,7 @@ func (s *Service) SignIn(ctx context.Context, email, password, clientIP string) 
 		return SignInResult{}, terr
 	}
 
-	token, err := s.issueSession(ctx, user.ID)
+	token, err := s.issuePasswordSession(ctx, user.ID, hash)
 	if err != nil {
 		return SignInResult{}, err
 	}
@@ -402,17 +458,17 @@ const noUserID = "00000000-0000-0000-0000-000000000000"
 // checkPassword làm ĐÚNG những bước như nhau dù tài khoản có tồn tại hay không: hai
 // lượt đọc rồi một lần bcrypt. Bỏ bớt bước nào ở nhánh "không tồn tại" thì kẻ tấn công
 // dò được email nào đã đăng ký chỉ bằng cách đo thời gian phản hồi.
-func (s *Service) checkPassword(ctx context.Context, email, password string) (User, error) {
+func (s *Service) checkPassword(ctx context.Context, email, password string) (User, []byte, error) {
 	user, err := s.repo.UserByEmail(ctx, email)
 	if errors.Is(err, ErrUserNotFound) {
 		user = User{ID: noUserID}
 	} else if err != nil {
-		return User{}, err
+		return User{}, nil, err
 	}
 
 	hash, err := s.repo.PasswordHash(ctx, user.ID)
 	if err != nil && !errors.Is(err, ErrUserNotFound) {
-		return User{}, err
+		return User{}, nil, err
 	}
 	// Không có mật khẩu: email chưa đăng ký, hoặc tài khoản chỉ dùng Apple/Google. Cả hai
 	// trả lỗi chung chung: nói "tài khoản này dùng Google" là tiết lộ thông tin.
@@ -422,12 +478,12 @@ func (s *Service) checkPassword(ctx context.Context, email, password string) (Us
 	}
 	match, err := s.hashes.compare(ctx, hash, password)
 	if err != nil {
-		return User{}, err
+		return User{}, nil, err
 	}
 	if !real || !match {
-		return User{}, ErrWrongCredentials
+		return User{}, nil, ErrWrongCredentials
 	}
-	return user, nil
+	return user, hash, nil
 }
 
 // issueSession sinh token phiên dạng mờ (opaque).
@@ -451,6 +507,35 @@ func (s *Service) issueSession(ctx context.Context, userID string) (string, erro
 		return "", err
 	}
 	return token, nil
+}
+
+// issuePasswordSession cấp phiên cho người vừa chứng minh mật khẩu có hash là hash.
+//
+// So mật khẩu mất cả trăm mili giây, có khi vài giây lúc hàng đợi đông. Mật khẩu bị đổi
+// trong lúc đó thì phiên này ra đời SAU khi mọi phiên đã bị thu hồi, và kẻ biết mật khẩu
+// cũ vẫn ở trong. Tạo phiên rồi mới đọc lại: xem ResetPassword ở tầng lưu trữ, nơi giữ
+// khoá trên dòng người dùng khiến không có thứ tự nào lọt qua.
+func (s *Service) issuePasswordSession(ctx context.Context, userID string, hash []byte) (string, error) {
+	token, err := s.issueSession(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.passwordUnchanged(ctx, userID, hash); err != nil {
+		_ = s.repo.DeleteSession(ctx, hashToken(token))
+		return "", err
+	}
+	return token, nil
+}
+
+func (s *Service) passwordUnchanged(ctx context.Context, userID string, hash []byte) error {
+	current, err := s.repo.PasswordHash(ctx, userID)
+	if err != nil && !errors.Is(err, ErrUserNotFound) {
+		return err
+	}
+	if !bytes.Equal(current, hash) {
+		return ErrWrongCredentials
+	}
+	return nil
 }
 
 // Authenticate đổi token phiên lấy người dùng.
