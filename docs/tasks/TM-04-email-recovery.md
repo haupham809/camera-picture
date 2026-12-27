@@ -5,7 +5,7 @@
 | Trạng thái | Chờ duyệt |
 | Nhánh | `feature/email-recovery` |
 | Đợt | 1 |
-| Migration được cấp | `0031_email_tokens.sql` |
+| Migration được cấp | `0034_email_tokens.sql` (gốc `0031`, đánh lại khi gộp sau 0032/0033) |
 | Vùng file chính | backend/internal/mail (mới), backend/internal/auth, SignInScreen |
 | Pull request | [#28](https://github.com/haupham809/camera-picture/pull/28) |
 
@@ -111,10 +111,8 @@ Khách trả tiền mà quên mật khẩu hiện không có cách nào vào l�
 - Gửi thử một thư thật tới Gmail/Outlook và tài khoản Apple ẩn email, xác nhận không vào thư
   rác, trước khi phát hành.
 - Luật sư duyệt đoạn mới trong chính sách quyền riêng tư (mã email, dịch vụ gửi email).
-- Quyết định về số migration: task được cấp `0031_email_tokens.sql` nhưng develop đã có
-  0032/0033 nên `check.sh --full` báo số không liên tục từ 0034. Giữ 0031 theo hợp đồng task;
-  runner áp dụng theo tên file nên vẫn chạy sau 0032/0033. Lead quyết định có đổi tên trước
-  khi merge hay không.
+- Số migration: task được cấp `0031_email_tokens.sql` nhưng develop đã có 0032/0033 nên lead
+  đánh lại thành `0034_email_tokens.sql` trước khi gộp (không đổi nội dung).
 - Duyệt mục mới trong ADR 0002 (quy tắc đặt lại, gỡ danh tính, ngoại lệ TOTP).
 
 **Việc còn lại cho task khác**
