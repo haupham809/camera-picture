@@ -85,3 +85,5 @@ desktop.ini
 # --- Triển khai ---
 # Kho sao lưu cục bộ: đã mã hoá, nhưng vẫn là ảnh của khách.
 /deploy/backups/
+
+graphify-out
