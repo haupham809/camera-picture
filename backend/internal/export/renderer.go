@@ -43,6 +43,7 @@ func (r Renderer) render(ctx context.Context, userID string, p Payload, read fun
 		Quality:       p.Quality,
 		Watermark:     p.Watermark,
 		WatermarkLogo: p.WatermarkLogo,
+		Trace:         p.Trace,
 		ImageID:       p.ImageID,
 	}
 	if p.PresetID != "" && opt.Adjust.Amount > 0 {
@@ -122,6 +123,6 @@ func (r Renderer) readAll(rc io.Reader) ([]byte, error) {
 // Changes báo payload có làm ảnh khác bản gốc không. Không thì khỏi kết xuất.
 func (p Payload) Changes() bool {
 	a := adjust.FromOverrides(p.Overrides)
-	return p.Watermark != "" || p.WatermarkLogo != nil || !a.IsNeutral() || (p.PresetID != "" && a.Amount > 0) ||
+	return p.Watermark != "" || p.WatermarkLogo != nil || len(p.Trace) > 0 || !a.IsNeutral() || (p.PresetID != "" && a.Amount > 0) ||
 		!geometry.FromOverrides(p.Overrides).IsNeutral()
 }

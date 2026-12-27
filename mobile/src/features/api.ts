@@ -178,6 +178,23 @@ export interface ShareFeedback {
   comments: ShareComment[];
 }
 
+/** Link khớp khi xác minh ảnh nghi rò rỉ. `status` thuộc `active`, `revoked`, `expired`. */
+export interface LeakTraceShare {
+  id: string;
+  sessionId: string;
+  title: string;
+  status: 'active' | 'revoked' | 'expired' | string;
+  expiresAt: string;
+  revokedAt?: string;
+}
+
+export interface LeakTraceResult {
+  found: boolean;
+  /** Câu giải thích khi không tìm thấy dấu. */
+  message?: string;
+  share?: LeakTraceShare | null;
+}
+
 const seg = encodeURIComponent;
 
 /** Bỏ trường rỗng: server giải mã nghiêm ngặt, và `password: ""` có nghĩa khác
@@ -287,5 +304,9 @@ export function createFeaturesApi(request: FeatureRequest) {
       }>('GET', `/v1/shares/${seg(shareId)}/feedback`);
       return { favourites: res.favourites ?? [], comments: res.comments ?? [] };
     },
+
+    /** Gửi ảnh nghi rò rỉ (base64 thuần, JPEG hoặc PNG) để máy chủ đọc dấu chìm. Ảnh không được lưu. */
+    verifyLeak: (imageBase64: string) =>
+      request<LeakTraceResult>('POST', '/v1/leak-trace', { imageBase64 }),
   };
 }

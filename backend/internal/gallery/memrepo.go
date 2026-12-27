@@ -155,6 +155,27 @@ func (m *MemRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string
 	return out, nil
 }
 
+func (m *MemRepo) SharesOfOwner(_ context.Context, ownerID string) ([]Share, error) {
+	if !validID(ownerID) {
+		return nil, ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Share{}
+	for _, s := range m.shares {
+		if s.OwnerID != ownerID {
+			continue
+		}
+		cp := s.Share
+		cp.Logo = metaShareLogo(s.Logo)
+		out = append(out, cp)
+	}
+	slices.SortFunc(out, func(a, b Share) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(b.ID, a.ID))
+	})
+	return out, nil
+}
+
 func (m *MemRepo) RevokeShare(_ context.Context, ownerID, shareID string, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

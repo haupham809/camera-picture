@@ -178,6 +178,32 @@ func (r *PGRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string)
 	return list, r.attachSubmissions(ctx, sessionID, list)
 }
 
+func (r *PGRepo) SharesOfOwner(ctx context.Context, ownerID string) ([]Share, error) {
+	if !validID(ownerID) {
+		return nil, ErrNotFound
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT `+shareCols+` FROM gallery_shares s`+shareLeftJoin+`
+		WHERE s.owner_id = $1
+		ORDER BY s.created_at DESC, s.id DESC`, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("liệt kê link của chủ album: %w", err)
+	}
+	list, err := collect(rows, "liệt kê link của chủ album", func(v *Share) error {
+		var row shareRow
+		if err := rows.Scan(row.dest()...); err != nil {
+			return err
+		}
+		row.done()
+		*v = row.Share
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
 func (r *PGRepo) RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error {
 	if !validID(ownerID) || !validID(shareID) {
 		return ErrNotFound

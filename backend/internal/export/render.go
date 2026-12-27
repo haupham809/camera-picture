@@ -15,6 +15,7 @@ import (
 	"github.com/hauph/camera/backend/internal/imaging/adjust"
 	"github.com/hauph/camera/backend/internal/imaging/geometry"
 	"github.com/hauph/camera/backend/internal/imaging/lut"
+	"github.com/hauph/camera/backend/internal/imaging/trace"
 	"github.com/hauph/camera/backend/internal/imaging/watermark"
 )
 
@@ -48,6 +49,8 @@ type RenderOptions struct {
 	Orientation int
 	// Crop là vùng cắt và góc xoay thẳng. Zero value (W=H=0) được coi như không cắt.
 	Crop geometry.Crop
+	// Trace là mã truy vết vô hình nhúng lên ảnh album; rỗng là không nhúng.
+	Trace []byte
 	// ImageID là id ổn định của ảnh, làm seed hạt phim. Rỗng vẫn cho seed cố định
 	// (không phụ thuộc thời gian) nhưng bản xem trước trên máy cần cùng id này.
 	ImageID string
@@ -141,6 +144,16 @@ func Render(ctx context.Context, src []byte, opt RenderOptions, lim Limits) (Ren
 	}
 	if err := watermark.Draw(dst, opt.Watermark); err != nil {
 		return Rendered{}, err
+	}
+	// Nhúng sau khi vẽ chữ/logo để chữ và logo giữ nguyên nét; hoa văn chỉ 3 mức
+	// nên không làm hỏng chúng, và nằm trong cùng lần mã hoá JPEG nên không nén hai lần.
+	if len(opt.Trace) > 0 {
+		if len(opt.Trace) != trace.CodeBytes {
+			return Rendered{}, Permanent("mã truy vết không hợp lệ", nil)
+		}
+		var code trace.Code
+		copy(code[:], opt.Trace)
+		trace.Embed(dst, code)
 	}
 
 	var buf bytes.Buffer

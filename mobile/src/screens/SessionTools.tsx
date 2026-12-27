@@ -10,6 +10,8 @@ import {
 } from '../features/export/ExportPanel';
 import type { TrackedJob } from '../features/export/jobs';
 import { SharePanel } from '../features/share/SharePanel';
+import { tracePicker } from '../features/share/tracePicker';
+import { LeakTraceController } from '../state/leakTrace';
 import type { CullingWatcher } from '../state/cullingReport';
 import { matchesExport, type ExportTracker } from '../state/exportTracker';
 import { errorText } from '../state/messages';
@@ -124,6 +126,11 @@ export function ShareScreen({
   const [logo, setLogo] = useState<WatermarkLogoInfo | null>(null);
   const [logoLoaded, setLogoLoaded] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const leakTrace = useMemo(
+    () => new LeakTraceController(api.verifyLeak, tracePicker ?? (async () => null)),
+    [api],
+  );
+  const leakTraceState = useObservable(leakTrace, leakTrace.getSnapshot());
 
   useEffect(() => void inbox.reload(), [inbox]);
   // Bản chốt tới lúc bảng này đang mở thì thẻ của link đã hiện nó rồi.
@@ -198,6 +205,11 @@ export function ShareScreen({
         onRemoveLogo={async () => {
           await api.deleteWatermarkLogo();
           setLogo(null);
+        }}
+        leakTrace={{
+          state: leakTraceState,
+          canPick: !!tracePicker,
+          onRun: () => void leakTrace.run(),
         }}
       />
     </Frame>

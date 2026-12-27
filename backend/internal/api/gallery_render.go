@@ -14,6 +14,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
+	"github.com/hauph/camera/backend/internal/imaging/trace"
 	"github.com/hauph/camera/backend/internal/look"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
@@ -44,7 +45,9 @@ type galleryRenderer struct {
 	draw  func(ctx context.Context, userID, key string, p export.Payload) (export.Rendered, error)
 	// logo đọc ảnh logo đã chụp vào link; chỉ gọi khi ảnh phải dựng thật, không gọi
 	// cho ảnh đã nằm trong cache.
-	logo     func(ctx context.Context, shareID string) (gallery.ShareLogo, error)
+	logo func(ctx context.Context, shareID string) (gallery.ShareLogo, error)
+	// traceKey bật dấu chìm vô hình theo link cho ảnh preview; rỗng là tắt.
+	traceKey []byte
 	slots    chan struct{} // dựng ảnh: tốn CPU
 	fetches  chan struct{} // chỉ đọc file: chờ mạng
 	bulk     chan struct{} // xem onceBulk
@@ -105,6 +108,16 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 		color := look.Effective(im, e)
 		p.PresetID, p.Overrides = color.PresetID, color.Overrides
 	}
+	// Dấu chìm chỉ nhúng vào bản preview (bản tải về cũng dùng tier này); thumbnail
+	// bỏ qua để lưới album không phải giải mã lại hàng trăm ảnh nhỏ.
+	var tracePart string
+	if len(g.traceKey) > 0 && req.Tier == protocol.TierPreview && req.ShareID != "" {
+		code := trace.Derive(g.traceKey, req.ShareID)
+		p.Trace = code[:]
+		// Mã chìm nằm ngoài JSON của payload (trường json:"-"), nên khoá cache phải
+		// mang riêng mã: hai link khác nhau không được dùng chung ảnh đã đóng dấu.
+		tracePart = "|trace:" + code.String()
+	}
 	if !p.Changes() {
 		return nil, nil
 	}
@@ -120,7 +133,7 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 	}
 	// Revision của ảnh đổi khi file bị thay, kể cả khi thay vào đúng khoá cũ. Logo
 	// nằm ngoài JSON của payload nên khoá phải mang riêng SHA và tham số của nó.
-	key := fmt.Sprintf("%s|%s|%d|%s|%s", src, req.Tier, im.Revision, raw, logoKey(req.Logo))
+	key := fmt.Sprintf("%s|%s|%d|%s|%s%s", src, req.Tier, im.Revision, raw, logoKey(req.Logo), tracePart)
 	once := g.once
 	if req.Bulk {
 		once = g.onceBulk

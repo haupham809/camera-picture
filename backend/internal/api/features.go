@@ -63,7 +63,8 @@ func (s *Server) featureRoutes(mux *http.ServeMux) {
 		off("chia sẻ album",
 			"POST /v1/sessions/{sessionID}/shares", "GET /v1/sessions/{sessionID}/shares",
 			"DELETE /v1/shares/{shareID}", "GET /v1/shares/{shareID}/feedback",
-			"GET /v1/me/watermark-logo", "PUT /v1/me/watermark-logo", "DELETE /v1/me/watermark-logo")
+			"GET /v1/me/watermark-logo", "PUT /v1/me/watermark-logo", "DELETE /v1/me/watermark-logo",
+			"POST /v1/leak-trace")
 	}
 }
 
@@ -125,6 +126,7 @@ func (s *Server) SetGallery(d gallery.Deps, objects ObjectStore) error {
 	if objects != nil {
 		files := s.Files(objects)
 		g := newGalleryRenderer(s.store, files.Ref, files, exportLUTs{s.presets})
+		g.traceKey = d.TraceKey
 		g.logo = func(ctx context.Context, shareID string) (gallery.ShareLogo, error) {
 			return d.Repo.ShareLogo(ctx, shareID)
 		}

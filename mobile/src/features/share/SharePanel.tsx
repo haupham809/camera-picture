@@ -9,6 +9,7 @@ import type {
   CreatedShare, CreateShareOptions, ShareFeedback, ShareSummary, WatermarkLogoInfo, WatermarkLogoOptions,
 } from '../api';
 import { ChipGroup, ErrorText, PanelHeader, Thumb, ToggleRow, WatermarkField } from '../widgets';
+import { LeakTraceSection, type LeakTraceActions } from './LeakTraceSection';
 import { logoPicker } from './logoPicker';
 import { SubmissionBlock, type SubmissionActions } from './SubmissionBlock';
 import {
@@ -55,6 +56,7 @@ export function SharePanel({
   logoError,
   onUploadLogo,
   onRemoveLogo,
+  leakTrace,
   now = Date.now(),
 }: {
   shares: ShareSummary[];
@@ -80,6 +82,8 @@ export function SharePanel({
   logoError?: string | null;
   onUploadLogo?: (pngBase64: string) => Promise<WatermarkLogoInfo>;
   onRemoveLogo?: () => Promise<void>;
+  /** Truy vết ảnh rò rỉ; vắng là ẩn phần này (ví dụ máy chủ chưa bật). */
+  leakTrace?: LeakTraceActions;
   now?: number;
 }) {
   const [title, setTitle] = useState(defaultTitle);
@@ -268,6 +272,8 @@ export function SharePanel({
           />
         ))}
       </View>
+
+      <LeakTraceSection trace={leakTrace} />
     </ScrollView>
   );
 }

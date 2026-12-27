@@ -1,0 +1,38 @@
+{
+  "note": "Sinh bởi go test ./internal/imaging/trace -update. Đừng sửa tay.",
+  "cases": [
+    {
+      "name": "gradient 400x400",
+      "kind": "gradient",
+      "width": 400,
+      "height": 400,
+      "seed": 1,
+      "shareId": "share-0001",
+      "code": "eece589df3",
+      "sha256": "cfe1b713704208b15e1a2be60b43b7f89a5a1274db1906f1c31f5f64742e7a14",
+      "psnr": 44.34
+    },
+    {
+      "name": "photo 800x600",
+      "kind": "photo",
+      "width": 800,
+      "height": 600,
+      "seed": 2,
+      "shareId": "share-0002",
+      "code": "be1894ce51",
+      "sha256": "fda983fc281f4c8137a19484a1205a5ac1e6ea433b513bcbff1ae88349fae71d",
+      "psnr": 44.05
+    },
+    {
+      "name": "noise 640x480",
+      "kind": "noise",
+      "width": 640,
+      "height": 480,
+      "seed": 3,
+      "shareId": "share-0003",
+      "code": "6b62237d15",
+      "sha256": "98c2a46c053826031a971d7473f36550f66eb309fdb3eda7ea931544a6f5f435",
+      "psnr": 40.77
+    }
+  ]
+}

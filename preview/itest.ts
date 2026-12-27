@@ -521,6 +521,15 @@ async function featureTests(c: ApiClient) {
   check('tải một ảnh ra đúng ảnh đang xem', Buffer.from(await one.arrayBuffer()).equals(shown.bytes) &&
     (one.headers.get('content-disposition') ?? '').startsWith('attachment'));
   check('chưa thích ảnh nào thì không có ZIP yêu thích', (await zipOf(takeaway.token, '?favourites=1')).status === 400);
+  const leak = await api.verifyLeak(original.bytes.toString('base64'));
+  check('ảnh preview mang dấu chìm của đúng link',
+    leak.found === true && leak.share?.id === share.id && leak.share.sessionId === session.ID &&
+      leak.share.title === 'Album thử' && leak.share.status === 'active', JSON.stringify(leak));
+  const leakTake = await api.verifyLeak(shown.bytes.toString('base64'));
+  check('ảnh tải về mang dấu chìm của link tải về', leakTake.found === true && leakTake.share?.id === takeaway.id,
+    JSON.stringify(leakTake));
+  const leakNone = await api.verifyLeak(jpeg.toString('base64'));
+  check('ảnh không có dấu báo không tìm thấy', leakNone.found === false && !!leakNone.message, JSON.stringify(leakNone));
   await api.revokeShare(takeaway.id);
   check('thu hồi xong không tải được nữa', (await zipOf(takeaway.token)).status === 404);
 
