@@ -100,12 +100,15 @@ nhìn thấy được; dấu chìm theo từng link là năng lực riêng của
   (đạt): chữ đóng dấu còn nguyên, cache và mã theo từng link đúng.
 - `preview`: `npm test` (thêm `leak-trace-test.ts` 23/23), `npm run typecheck`, `npx vite build` (đã
   xoá `dist`); `mobile`: `npx tsc --noEmit`; `check.sh --full` đạt.
-- Toàn bộ backend `go test -p 2 -count=1 -race -v ./...` (chạy lại sau khi gộp `origin/develop` có
-  TM-04 và TN-02 đường cong tông màu) với Postgres `cam_12` + MinIO thật: 39 gói `ok`, 0 `--- SKIP`,
-  `gofmt`/`go vet` sạch.
-- E2E server thật cổng 8442 + `ITEST_STRICT=1 npx tsx itest.ts` (chạy lại sau khi gộp TN-02): 235 đạt,
-  0 hỏng, 0 bỏ qua; gồm kiểm ảnh preview và ảnh tải về mang dấu chìm đúng link, ảnh gốc không dấu
-  trả "không tìm thấy".
+- Đã gộp các đợt `origin/develop` mới (TM-04, TN-02, TN-03, live album, xoá tài khoản); conflict ở
+  `scripts.test` và `export.Payload`/`RenderOptions` đều giữ cả hai phía (hạt phim vẽ trước, dấu chìm
+  nhúng sau watermark/logo).
+- Toàn bộ backend `go test -p 2 -count=1 -race -timeout 20m -v ./...` (chạy lại sau khi gộp TN-03;
+  dùng `-timeout 20m` như CI vì bộ test vượt trần mặc định 10 phút khi máy nhiều việc) với Postgres
+  `cam_12` + MinIO thật: 40 gói `ok`, 0 `--- SKIP`, 0 FAIL, không `DATA RACE`, `gofmt`/`go vet` sạch.
+- E2E server thật cổng 8442 + `ITEST_STRICT=1 npx tsx itest.ts` (chạy lại sau khi gộp TN-03 và live
+  album): 269 đạt, 0 hỏng, 0 bỏ qua; gồm kiểm ảnh preview và ảnh tải về mang dấu chìm đúng link, ảnh
+  gốc không dấu trả "không tìm thấy".
 
 #### CHƯA kiểm chứng, giới hạn thật
 
