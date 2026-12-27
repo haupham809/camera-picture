@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Trạng thái | Chưa nhận |
+| Trạng thái | Chờ duyệt |
 | Nhánh | `feature/vignette-grain` |
 | Đợt | 2 |
 | Migration được cấp | — |
@@ -20,9 +20,85 @@ Hai hiệu ứng làm nên chất phim, bán được preset.
 
 ## Xong khi
 
-- [ ] Bản xuất và bản xem trước khớp nhau trong dung sai
-- [ ] Các mục chung trong [README](README.md#xong-nghĩa-là)
+- [x] Bản xuất và bản xem trước khớp nhau trong dung sai
+- [x] Các mục chung trong [README](README.md#xong-nghĩa-là)
 
 ## Nhật ký
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
+
+### 2026-12-27
+
+**Quyết định**
+
+- Bảy khoá phẳng trong `Edit.overrides`: `vignetteAmount`, `vignetteMidpoint`,
+  `vignetteRoundness`, `vignetteFeather` ([-1, 1]); `grainAmount` ([0, 1]); `grainSize`,
+  `grainRoughness` ([-1, 1]). Mặc định 0, kẹp ngoài khoảng, NaN/vô cực/sai kiểu về 0.
+  Thêm `adjust.Range` cho khoảng lệch; `look.Check` và preset Basic dùng nó.
+- Công thức ở `backend/internal/imaging/adjust/vignette_grain.go` (Go) và
+  `mobile/src/color/vignetteGrain.ts` (TS CPU + SkSL); đặc tả đầy đủ ở cuối
+  `docs/adjustments.md`. Tối góc là ellipse bám khung, `roundness = +1` là đường tròn
+  chạm cạnh dài; hạt là nhiễu giá trị hai octave, cộng theo phép nhân nên đen tuyệt
+  đối ở lại đen. Cả hai đặt SAU màu và LUT (server: sau `dst` đã cắt/xoay, trước logo/chữ;
+  shader: sau `mix(c, lut, amount)`, trước nhân alpha), kẹp [0,1] một lần cuối.
+- Toạ độ và tần số tính theo khung SAU cắt, chuẩn hoá theo cạnh ngắn; `1000px` và
+  `3000px` cùng tỉ lệ cho đúng một hệ số tại cùng `(u, v)`. Trên máy, `vgMapX/vgMapY`
+  đưa toạ độ pixel ảnh gốc (chỗ shader chạy) về toạ độ khung sau cắt cho cả đường
+  xuất (`render.ts`) lẫn xem (`GradedImage`, kể cả hộp hiển thị cover lệch tỉ lệ).
+- Seed hạt = FNV-1a 32-bit của **id ảnh** (không dùng thời gian, ngẫu nhiên hay nội
+  dung file vì preview/thumb và bản gốc server có thể khác byte). Server nhận id qua
+  `Payload.ImageID` (worker lấy `job.ImageID`, album lấy `RenderRequest.ImageID`),
+  thiết bị qua prop `imageId` của `GradedImage` và đối số của `renderGraded`; cùng một
+  id nên preview rồi export ra cùng mẫu hạt.
+- Hàm băm dùng số nguyên nhỏ (< 2²⁴) vì SkSL không có `uint`/bitwise và `sin` float32
+  lệch float64; nhờ vậy Go, JS và GPU cho cùng mẫu hạt từng bit, không chỉ gần đúng.
+- UI: mục "Tối góc" và "Hạt phim" trong `AdjustPanel` dùng `AdjustSlider` (mỗi thanh có
+  ↺ riêng, "Đặt lại hết" về `NEUTRAL`); đi qua hoàn tác, preset Basic, chép/dán look,
+  màu buổi chụp và lịch sử mà không cần thêm đường riêng. Bản xem trước web vẫn xấp xỉ
+  bằng CSS và bỏ qua hai hiệu ứng (đã ghi ở `docs/adjustments.md`).
+- Không sửa `testdata/golden.json`; số vàng riêng ở
+  `testdata/vignette_grain_golden.json`. Không migration, không thêm dependency.
+
+**Đã thử / kiểm chứng**
+
+- `bash .claude/skills/camera-code-check/scripts/check.sh --full`: ĐẠT (gofmt, go vet,
+  tsc mobile, typecheck preview, Cascable, file cấm, hằng HALD, migration).
+- Go: `go test -p 2 -count=1 -race -v ./...` với Postgres/MinIO thật — 37 gói `ok`,
+  0 FAIL, **0 SKIP**; chạy lại `-race` riêng `imaging/adjust`, `export`, `look`, `preset`
+  sau khi trả `golden.json` về nguyên trạng — `ok`.
+- Golden Go↔TS CPU: lệch < 1e-6 (cả hệ số vignette, grain và màu ra).
+- SkSL biên dịch và chạy thật bằng CanvasKit (`preview/vignette-grain-test.ts`):
+  mọi ca khớp Go < 1 mức 8-bit (đo được tối đa ~0,24 mức, do `half` 16-bit của đường
+  màu); đúng thứ tự màu → tối góc → hạt (< 1,5 mức); cắt + concat ma trận khớp CPU
+  (< 1 mức); alpha giữ nguyên; cả hai cường độ 0 giữ nguyên từng bit (< 0,01 mức).
+- Go export: tắt hết cho file giống từng byte; tối góc bám tâm khung sau cắt; xuất
+  lại cùng ảnh ra đúng từng byte, khác id khác hạt; ảnh xuất thật khớp công thức
+  trong 4 mức 8-bit (JPEG 100 + lượng tử 8-bit trước bước pha).
+- `preview`: `npm test` (gồm `vignette-grain-test.ts`, 65 ca) xanh; `npm run typecheck`
+  và `vite build` xong (đã xoá `dist`). `mobile`: `npx tsc --noEmit` sạch.
+- `itest.ts` với server thật cổng 8440 (`ITEST_STRICT=1`): 223 đạt, 0 hỏng, 0 bỏ qua,
+  gồm lưu tối góc/hạt rồi xuất server hai lần ra đúng từng byte.
+
+**CHƯA kiểm chứng**
+
+- Chưa chạy trên iPhone/Android thật: SkSL mới chạy qua CanvasKit trong Node; chưa
+  nhìn hạt/tối góc bằng mắt trên màn hình thiết bị, chưa thử cùng LUT màu và ảnh có
+  ICC/highlights mạnh.
+- Chưa so từng pixel JPEG xuất server với JPEG xuất trên máy (hai bộ mã hoá JPEG và
+  kích thước khác nhau); mới so công thức và ảnh phẳng.
+- Chưa đo thời gian thêm của lượt quét tối góc/hạt trên ảnh 45–61MP (thêm một phép
+  `sqrt` và tối đa 8 lần băm mỗi pixel, chỉ chạy khi bật hiệu ứng).
+- Chưa xem album/trang khách thật bằng mắt với ảnh có tối góc/hạt (chỉ kiểm qua test
+  `api`/`gallery` và Go export).
+
+**Việc còn lại / ghi chú cho lead**
+
+- Hai file dùng chung đáng ghép tay khi merge với TN-02: `adjust.go`/`adjust.ts`
+  (thêm khoá vào struct/interface, `FromOverrides`/`sanitize`, `IsNeutral`),
+  `gradeShader.ts` (chèn `VIGNETTE_GRAIN_SKSL` và uniform sau `amount`),
+  `AdjustPanel.tsx`, `preview/adjust-test.ts` (đếm khoá; khoá mới vắng trong
+  `golden.json` cũ coi là 0), `preview/package.json` (nối `tsx vignette-grain-test.ts`
+  ở cuối `test`), `preview/itest.ts` (3 dòng kiểm xuất tối góc/hạt).
+- `go test ./internal/imaging/adjust -update` hiện sinh cả hai file golden vì
+  `Adjustments` nhúng thêm trường; PR này không đụng `golden.json` (đã trả nguyên trạng).
+- `README.md` không sửa; `docs/adjustments.md` là nơi mô tả công thức.
