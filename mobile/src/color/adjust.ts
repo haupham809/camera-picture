@@ -10,6 +10,22 @@
  * File này cố ý KHÔNG import Skia để chạy được trong Node và trên web.
  */
 
+import {
+  TONE_CURVE_FUNCS_SKSL,
+  TONE_CURVE_KEYS,
+  TONE_CURVE_UNIFORMS_SKSL,
+  buildCurveSpec,
+  evalCurveSpec,
+  flatToneCurveUniforms,
+  isIdentityCurve,
+  sameCurve,
+  sanitizeCurve,
+  toneCurveUniforms,
+  type CurvePoint,
+  type ToneCurveKey,
+  type ToneCurveUniforms,
+} from './toneCurve';
+
 export type HslBand = 'Red' | 'Orange' | 'Yellow' | 'Green' | 'Aqua' | 'Blue' | 'Purple' | 'Magenta';
 export type HslChannel = 'hue' | 'sat' | 'lum';
 export type HslKey = `hsl${HslBand}${'Hue' | 'Sat' | 'Lum'}`;
@@ -52,9 +68,16 @@ export interface Adjustments {
   hslMagentaHue: number;
   hslMagentaSat: number;
   hslMagentaLum: number;
+
+  // Đường cong tông màu: tổng rồi R, G, B. Mảng rỗng là đường thẳng y = x.
+  toneCurve: CurvePoint[];
+  toneCurveRed: CurvePoint[];
+  toneCurveGreen: CurvePoint[];
+  toneCurveBlue: CurvePoint[];
 }
 
-export type AdjustKey = Exclude<keyof Adjustments, 'amount'>;
+export type { ToneCurveKey };
+export type AdjustKey = Exclude<keyof Adjustments, 'amount' | ToneCurveKey>;
 
 export interface AdjustKeyInfo {
   key: AdjustKey;
@@ -97,6 +120,8 @@ const ZERO_HSL = Object.fromEntries(
   HSL_BANDS.flatMap(b => [b.keys.hue, b.keys.sat, b.keys.lum].map(k => [k, 0])),
 ) as Record<HslKey, number>;
 
+const EMPTY_CURVE = Object.freeze([]) as unknown as CurvePoint[];
+
 export const NEUTRAL: Readonly<Adjustments> = Object.freeze({
   amount: 1,
   exposure: 0,
@@ -107,6 +132,10 @@ export const NEUTRAL: Readonly<Adjustments> = Object.freeze({
   highlights: 0,
   shadows: 0,
   ...ZERO_HSL,
+  toneCurve: EMPTY_CURVE,
+  toneCurveRed: EMPTY_CURVE,
+  toneCurveGreen: EMPTY_CURVE,
+  toneCurveBlue: EMPTY_CURVE,
 });
 
 /** Bảy thanh trượt chính, theo thứ tự nên hiển thị trên bảng chỉnh. */
@@ -161,12 +190,22 @@ export function sanitize(input: unknown): Adjustments {
   };
   const out: Adjustments = { ...NEUTRAL, amount: get('amount', 0, 1, 1) };
   for (const { key, min, max } of ADJUST_KEYS) out[key] = get(key, min, max, 0);
+  for (const key of TONE_CURVE_KEYS) out[key] = sanitizeCurve(src[key]);
   return out;
 }
 
 /** Không xét `amount`: cường độ LUT không khiến ảnh thành "đã chỉnh màu". */
 export function isNeutral(a: Adjustments): boolean {
-  return ADJUST_KEYS.every(({ key }) => a[key] === 0);
+  return ADJUST_KEYS.every(({ key }) => a[key] === 0) && TONE_CURVE_KEYS.every(key => isIdentityCurve(a[key]));
+}
+
+/** So sánh phần chỉnh màu kể cả đường cong (mảng nên shallowEqual không đủ).
+ *  Không xét `amount`; bên gọi tự xét theo luật của nó. */
+export function sameAdjustments(a: Adjustments, b: Adjustments): boolean {
+  return (
+    ADJUST_KEYS.every(({ key }) => a[key] === b[key]) &&
+    TONE_CURVE_KEYS.every(key => sameCurve(a[key], b[key]))
+  );
 }
 
 type RGB = [number, number, number];
@@ -199,7 +238,7 @@ export type AdjustUniforms = {
   hslBlue: RGB;
   hslPurple: RGB;
   hslMagenta: RGB;
-};
+} & ToneCurveUniforms;
 
 export function toUniforms(a: Adjustments): AdjustUniforms {
   return {
@@ -213,6 +252,12 @@ export function toUniforms(a: Adjustments): AdjustUniforms {
     hslBlue: [a.hslBlueHue, a.hslBlueSat, a.hslBlueLum],
     hslPurple: [a.hslPurpleHue, a.hslPurpleSat, a.hslPurpleLum],
     hslMagenta: [a.hslMagentaHue, a.hslMagentaSat, a.hslMagentaLum],
+    ...toneCurveUniforms({
+      master: a.toneCurve,
+      red: a.toneCurveRed,
+      green: a.toneCurveGreen,
+      blue: a.toneCurveBlue,
+    }),
   };
 }
 
@@ -232,6 +277,7 @@ export function flatAdjustUniforms(u: AdjustUniforms): number[] {
     ...u.hslBlue,
     ...u.hslPurple,
     ...u.hslMagenta,
+    ...flatToneCurveUniforms(u),
   ];
 }
 
@@ -258,6 +304,7 @@ uniform float3 hslAqua;
 uniform float3 hslBlue;
 uniform float3 hslPurple;
 uniform float3 hslMagenta;
+${TONE_CURVE_UNIFORMS_SKSL}
 
 const float3 ADJ_LUMA = float3(${LUMA_R}, ${LUMA_G}, ${LUMA_B});
 const float ADJ_HSL_HUE_RANGE = ${HSL_HUE_RANGE};
@@ -362,6 +409,7 @@ float3 adjApplyHsl(float3 c) {
     }
     return clamp(adjHslToRgb(h, s, l), 0.0, 1.0);
 }
+${TONE_CURVE_FUNCS_SKSL}
 
 float3 adjustColor(float3 c) {
     c = clamp(c, 0.0, 1.0);
@@ -388,7 +436,14 @@ float3 adjustColor(float3 c) {
     if (hslSum.r + hslSum.g + hslSum.b > 0.0) {
         c = adjApplyHsl(c);
     }
-    return c;
+    // Đường cong tông màu đứng sau HSL và trước LUT — xem docs/adjustments.md.
+    if (tcMeta.x >= 2.0) {
+        c = float3(tcEvalM(c.r), tcEvalM(c.g), tcEvalM(c.b));
+    }
+    if (tcMeta.y >= 2.0) { c.r = tcEvalR(c.r); }
+    if (tcMeta.z >= 2.0) { c.g = tcEvalG(c.g); }
+    if (tcMeta.w >= 2.0) { c.b = tcEvalB(c.b); }
+    return clamp(c, 0.0, 1.0);
 }
 `;
 
@@ -506,9 +561,27 @@ export function applyToRgb(a: Adjustments, rgb: readonly [number, number, number
 
   const y2 = luma(r, g, b);
   const sat = (v: number) => clamp01(v + (v - y2) * a.saturation);
-  const out: RGB = [sat(r), sat(g), sat(b)];
+  let out: RGB = [sat(r), sat(g), sat(b)];
   if (HSL_ADJUST_KEYS.some(({ key }) => a[key] !== 0)) {
-    return applyHsl(a, out[0], out[1], out[2]);
+    out = applyHsl(a, out[0], out[1], out[2]);
   }
-  return out;
+  return applyToneCurves(a, out);
+}
+
+/** Bước 7: master trước, rồi từng kênh R, G, B; bỏ qua đường thẳng y = x. */
+function applyToneCurves(a: Adjustments, rgb: RGB): RGB {
+  let [r, g, b] = rgb;
+  const master = buildCurveSpec(a.toneCurve);
+  if (master) {
+    r = evalCurveSpec(master, r);
+    g = evalCurveSpec(master, g);
+    b = evalCurveSpec(master, b);
+  }
+  const red = buildCurveSpec(a.toneCurveRed);
+  if (red) r = evalCurveSpec(red, r);
+  const green = buildCurveSpec(a.toneCurveGreen);
+  if (green) g = evalCurveSpec(green, g);
+  const blue = buildCurveSpec(a.toneCurveBlue);
+  if (blue) b = evalCurveSpec(blue, b);
+  return [clamp01(r), clamp01(g), clamp01(b)];
 }

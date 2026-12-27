@@ -8,7 +8,7 @@ import { PresetsScreen } from '@app/screens/PresetsScreen';
 import type { ShotView } from '@app/screens/types';
 import { applyCull, toRequest } from '@app/features/cull/selection';
 import { fromRecord, type PhotoLook } from '@app/state/look';
-import { toBasic } from '@app/state/presets';
+import { toBasic, toToneCurveFields } from '@app/state/presets';
 import { idleSnapshot } from '@app/state/tetherController';
 import type { Tether } from '@app/state/useTether';
 import { copyText, pickCubeFile, tabTokenStore } from './webAdapters';
@@ -238,7 +238,7 @@ export function Harness() {
             onExport={() => {}}
             onCopyLook={() => {}}
             onManagePresets={() => {}}
-            onSavePreset={async (name, a) => setPresets(p => [...p, { id: `own-${p.length}`, name, basic: toBasic(a) }])}
+            onSavePreset={async (name, a) => setPresets(p => [...p, { id: `own-${p.length}`, name, basic: toBasic(a), ...toToneCurveFields(a) }])}
             onBack={() => {}}
             onClientMode={() => {}}
             history={{

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Trạng thái | Chưa nhận |
+| Trạng thái | Đang làm |
 | Nhánh | `feature/tone-curve` |
 | Đợt | 2 |
 | Migration được cấp | — |

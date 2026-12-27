@@ -45,14 +45,24 @@ type presetPayload struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Version int    `json:"version"`
-	// Basic có mặt nghĩa là preset thanh chỉnh: app chép giá trị vào ảnh, không có LUT.
-	Basic     map[string]float64 `json:"basic,omitempty"`
-	CreatedAt time.Time          `json:"createdAt"`
-	UpdatedAt time.Time          `json:"updatedAt"`
+	// Basic và/hoặc đường cong có mặt nghĩa là preset chỉnh màu: app chép giá trị
+	// vào ảnh, không có LUT.
+	Basic          map[string]float64 `json:"basic,omitempty"`
+	ToneCurve      [][2]float64       `json:"toneCurve,omitempty"`
+	ToneCurveRed   [][2]float64       `json:"toneCurveRed,omitempty"`
+	ToneCurveGreen [][2]float64       `json:"toneCurveGreen,omitempty"`
+	ToneCurveBlue  [][2]float64       `json:"toneCurveBlue,omitempty"`
+	CreatedAt      time.Time          `json:"createdAt"`
+	UpdatedAt      time.Time          `json:"updatedAt"`
 }
 
 func toPresetPayload(p preset.Preset) presetPayload {
-	return presetPayload{p.ID, p.Name, p.Version, p.Basic, p.CreatedAt, p.UpdatedAt}
+	return presetPayload{
+		ID: p.ID, Name: p.Name, Version: p.Version, Basic: p.Basic,
+		ToneCurve: p.ToneCurve, ToneCurveRed: p.ToneCurveRed,
+		ToneCurveGreen: p.ToneCurveGreen, ToneCurveBlue: p.ToneCurveBlue,
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+	}
 }
 
 func (s *Server) listPresets(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
@@ -71,9 +81,18 @@ func (s *Server) listPresets(w http.ResponseWriter, r *http.Request, svc *preset
 
 type createPresetRequest struct {
 	Name string `json:"name"`
-	// Đúng một trong hai.
-	Cube  string             `json:"cube"`
-	Basic map[string]float64 `json:"basic"`
+	// Đúng một trong hai: cube, hoặc chỉnh màu (basic và/hoặc đường cong).
+	Cube           string             `json:"cube"`
+	Basic          map[string]float64 `json:"basic"`
+	ToneCurve      [][2]float64       `json:"toneCurve"`
+	ToneCurveRed   [][2]float64       `json:"toneCurveRed"`
+	ToneCurveGreen [][2]float64       `json:"toneCurveGreen"`
+	ToneCurveBlue  [][2]float64       `json:"toneCurveBlue"`
+}
+
+func (r createPresetRequest) hasToneCurve() bool {
+	return len(r.ToneCurve) > 0 || len(r.ToneCurveRed) > 0 ||
+		len(r.ToneCurveGreen) > 0 || len(r.ToneCurveBlue) > 0
 }
 
 func (s *Server) createPreset(w http.ResponseWriter, r *http.Request, svc *preset.Service, userID string) {
@@ -94,14 +113,18 @@ func (s *Server) createPreset(w http.ResponseWriter, r *http.Request, svc *prese
 		return
 	}
 
-	if req.Cube != "" && req.Basic != nil {
+	isLook := req.Basic != nil || req.hasToneCurve()
+	if req.Cube != "" && isLook {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "chỉ gửi một trong hai: cube hoặc basic")
 		return
 	}
 	var p preset.Preset
 	var err error
-	if req.Basic != nil {
-		p, err = svc.CreateBasic(r.Context(), userID, req.Name, req.Basic)
+	if isLook {
+		p, err = svc.CreateLook(r.Context(), userID, req.Name, req.Basic, preset.ToneCurves{
+			Master: req.ToneCurve, Red: req.ToneCurveRed,
+			Green: req.ToneCurveGreen, Blue: req.ToneCurveBlue,
+		})
 	} else {
 		p, err = svc.Create(r.Context(), userID, req.Name, req.Cube)
 	}
@@ -110,7 +133,7 @@ func (s *Server) createPreset(w http.ResponseWriter, r *http.Request, svc *prese
 		return
 	}
 	kind := "lut"
-	if req.Basic != nil {
+	if isLook {
 		kind = "basic"
 	}
 	s.record(r.Context(), userID, audit.ActionPresetCreate, "preset", p.ID, map[string]string{"kind": kind})
