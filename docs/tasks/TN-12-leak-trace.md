@@ -100,11 +100,12 @@ nhìn thấy được; dấu chìm theo từng link là năng lực riêng của
   (đạt): chữ đóng dấu còn nguyên, cache và mã theo từng link đúng.
 - `preview`: `npm test` (thêm `leak-trace-test.ts` 23/23), `npm run typecheck`, `npx vite build` (đã
   xoá `dist`); `mobile`: `npx tsc --noEmit`; `check.sh --full` đạt.
-- Toàn bộ backend `go test -p 2 -count=1 -race -v ./...` (sau merge `origin/develop`) với Postgres
-  `cam_12` + MinIO thật: 39 gói `ok`, 0 `--- SKIP`, `gofmt`/`go vet` sạch.
-- E2E server thật cổng 8442 + `ITEST_STRICT=1 npx tsx itest.ts` (chạy lại sau khi merge `origin/develop`
-  có TM-04): 229 đạt, 0 hỏng, 0 bỏ qua; gồm kiểm ảnh preview và ảnh tải về mang dấu chìm đúng link,
-  ảnh gốc không dấu trả "không tìm thấy".
+- Toàn bộ backend `go test -p 2 -count=1 -race -v ./...` (chạy lại sau khi gộp `origin/develop` có
+  TM-04 và TN-02 đường cong tông màu) với Postgres `cam_12` + MinIO thật: 39 gói `ok`, 0 `--- SKIP`,
+  `gofmt`/`go vet` sạch.
+- E2E server thật cổng 8442 + `ITEST_STRICT=1 npx tsx itest.ts` (chạy lại sau khi gộp TN-02): 235 đạt,
+  0 hỏng, 0 bỏ qua; gồm kiểm ảnh preview và ảnh tải về mang dấu chìm đúng link, ảnh gốc không dấu
+  trả "không tìm thấy".
 
 #### CHƯA kiểm chứng, giới hạn thật
 
