@@ -28,6 +28,7 @@ import { CullingWatcher } from '@app/state/cullingReport';
 import { probeFeatures } from '@app/state/features';
 import { effectiveLook, photoLookPatch, toSessionLook } from '@app/state/look';
 import { PresetStore } from '@app/state/presets';
+import { deleteAccount } from '@app/state/accountDeletion';
 import { ShareInbox } from '@app/state/shareInbox';
 import { EventFeed, type HintKind } from '@app/state/eventFeed';
 import { SessionSync } from '@app/state/sessionSync';
@@ -530,6 +531,91 @@ async function featureTests(c: ApiClient) {
   check('thu hồi xong khách không vào được', !(await fetch(base)).ok);
   check('link đã thu hồi hiện đúng trạng thái', !!(await api.listShares(session.ID)).find(x => x.id === share.id)?.revokedAt);
 
+  console.log('\nAlbum trực tiếp');
+  {
+    const liveLink = await api.createShare(session.ID, { live: true });
+    const plain = await api.createShare(session.ID, {});
+    const rows = await api.listShares(session.ID);
+    check('danh sách link hiện trạng thái live', rows.find(x => x.id === liveLink.id)?.live === true &&
+      rows.find(x => x.id === plain.id)?.live === false, JSON.stringify(rows.map(x => ({ id: x.id, live: x.live }))));
+    const liveBase = `${BASE}/g/${liveLink.token}`;
+    const infoLive = await (await fetch(`${liveBase}/info`)).json();
+    const infoPlain = await (await fetch(`${BASE}/g/${plain.token}/info`)).json();
+    check('info nói rõ link có live hay không', infoLive.live === true && infoPlain.live === false,
+      JSON.stringify({ infoLive, infoPlain }));
+    check('link thường không mở endpoint live', (await fetch(`${BASE}/g/${plain.token}/live`)).status === 404);
+
+    const snapRes = await fetch(`${liveBase}/live`);
+    const snap = await snapRes.json();
+    check('mốc ban đầu của album trực tiếp', snapRes.ok && snap.total === 2 && snap.photos.length === 0 &&
+      typeof snap.cursor === 'string' && snap.cursor.length > 0, JSON.stringify(snap));
+    const quiet = await (await fetch(`${liveBase}/live?after=${encodeURIComponent(snap.cursor)}`)).json();
+    check('chưa có gì mới thì không trả ảnh nào', quiet.total === 2 && quiet.photos.length === 0 && quiet.cursor === snap.cursor,
+      JSON.stringify(quiet));
+
+    const uploadPreview = async (imageId: string) => {
+      const t = await c.requestUpload(imageId, { tier: 'preview', byteSize: jpeg.length });
+      const put = await fetch(t.url, { method: t.method, headers: t.headers, body: new Uint8Array(jpeg) });
+      if (!put.ok) throw new Error(`tải preview lên hỏng: HTTP ${put.status}`);
+      await c.confirmAsset(imageId, { tier: 'preview', storageKey: t.storageKey, byteSize: jpeg.length, ...jpegSize(jpeg)! });
+    };
+    const lateShot = (n: number, name: string) => ({
+      ...shots(90 + n, 1)[0]!,
+      clientId: `LIVE_${n}`,
+      filename: name,
+      capturedAt: new Date(Date.UTC(2026, 8, 1, 9, n)).toISOString(),
+    });
+    const madeLive = await c.batchImages(session.ID, [lateShot(0, 'LIVE_NEW.NEF'), lateShot(1, 'LIVE_REJECT.NEF')]);
+    const freshId = madeLive.ids['LIVE_0']!;
+    const rejectedId = madeLive.ids['LIVE_1']!;
+    await uploadPreview(freshId);
+    await uploadPreview(rejectedId);
+    const rejErr = await sync.putEdit(rejectedId, { rejected: true });
+    check('ảnh mới bị loại để thử bộ lọc', rejErr === null, rejErr?.message);
+    const gotRes = await fetch(`${liveBase}/live?after=${encodeURIComponent(snap.cursor)}`);
+    const got = await gotRes.json();
+    check('ảnh vừa tải lên lọt vào album trực tiếp, ảnh bị loại thì không',
+      gotRes.ok && got.total === 3 && got.photos.length === 1 && got.photos[0]?.id === freshId && !got.photos[0]?.filename,
+      JSON.stringify(got));
+
+    const strict = await api.createShare(session.ID, { live: true, minRating: 5, showFilenames: true });
+    const strictBase = `${BASE}/g/${strict.token}`;
+    const sSnap = await (await fetch(`${strictBase}/live`)).json();
+    check('mốc ban đầu của link lọc 5 sao', sSnap.total === 1 && typeof sSnap.cursor === 'string' && sSnap.cursor.length > 0,
+      JSON.stringify(sSnap));
+    const beforeRate = await (await fetch(`${strictBase}/live?after=${encodeURIComponent(sSnap.cursor)}`)).json();
+    check('ảnh mới chưa đủ sao không lọt link lọc', beforeRate.total === 1 && beforeRate.photos.length === 0, JSON.stringify(beforeRate));
+    const rateErr = await sync.putEdit(freshId, { rating: 5 });
+    check('chấm sao cho ảnh mới', rateErr === null, rateErr?.message);
+    const afterRate = await (await fetch(`${strictBase}/live?after=${encodeURIComponent(sSnap.cursor)}`)).json();
+    check('ảnh vừa lọt bộ lọc hiện sau mốc, có tên file khi link cho',
+      afterRate.total === 2 && afterRate.photos.length === 1 && afterRate.photos[0].id === freshId &&
+        afterRate.photos[0].filename === 'LIVE_NEW.NEF', JSON.stringify(afterRate));
+
+    const pageRes = await fetch(liveBase);
+    const pageHtml = await pageRes.text();
+    const csp = pageRes.headers.get('content-security-policy') ?? '';
+    check('trang live có nút trình chiếu, chỉ báo ảnh mới và dialog trình chiếu',
+      pageHtml.includes('id="present"') && pageHtml.includes('id="present-photo"') &&
+        pageHtml.includes('id="live-new"') && pageHtml.includes('id="live-tools"'));
+    check('CSP vẫn bằng hash và Trusted Types, không unsafe',
+      csp.includes("script-src 'sha256-") && csp.includes("style-src 'sha256-") && !csp.includes('unsafe') &&
+        csp.includes("require-trusted-types-for 'script'") && csp.includes("trusted-types 'none'"), csp);
+
+    const pw = await api.createShare(session.ID, { live: true, password: 'mat-khau-live-1' });
+    const pwBase = `${BASE}/g/${pw.token}`;
+    check('album trực tiếp có mật khẩu đòi mở khoá', (await fetch(`${pwBase}/live`)).status === 401);
+    const unlock = await fetch(`${pwBase}/unlock`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'mat-khau-live-1' }),
+    });
+    const unlockCookie = unlock.headers.getSetCookie().map(x => x.split(';')[0]).join('; ');
+    const pwLive = await fetch(`${pwBase}/live`, { headers: { Cookie: unlockCookie } });
+    check('mở khoá xong mới hỏi được album trực tiếp', unlock.ok && pwLive.ok, `HTTP ${unlock.status}, ${pwLive.status}`);
+
+    await api.revokeShare(liveLink.id);
+    check('thu hồi link thì endpoint trực tiếp cũng đóng', (await fetch(`${liveBase}/live`)).status === 404);
+  }
+
   await c.deleteSession(session.ID);
   check('xoá buổi chụp thì link của khách cũng chết', (await photo(styled.token, id(0))).status === 404);
   await expectError('buổi đã xoá không còn đồng bộ được', () => c.changes(session.ID, 0), 'not_found');
@@ -655,6 +741,102 @@ async function totpTests() {
   check('sau khi tắt TOTP tắt hẳn', !after.enabled && !after.pending && after.backupCodesRemaining === 0);
   const normal = await newClient().signIn(email, password);
   check('đăng nhập mật khẩu thường trở lại bình thường', !isMfaChallenge(normal) && !!normal.token);
+}
+
+async function deletionTests() {
+  console.log('\nTải dữ liệu và xoá tài khoản');
+  const password = 'mat-khau-du-dai-12';
+  const email = uniqueEmail();
+  const c = newClient();
+  await c.signUp(email, password, 'Người Sắp Đi');
+  const s = await c.createSession('Buổi sẽ mất', 'Cô dâu');
+  await c.batchImages(s.ID, shots(91, 3));
+  const image = (await pullAllChanges(c, s.ID, 0)).images[0]!;
+  await c.putEdit(image.id, { rating: 5, flagged: true, rejected: false });
+
+  const src = c.accountExportSource();
+  const res = await fetch(src.url, { headers: src.headers });
+  const text = await res.text();
+  const data = JSON.parse(text) as {
+    complete: boolean;
+    account: { email: string };
+    sessions: { name: string }[];
+    images: { id: string; edit: { rating: number } | null }[];
+  };
+  check(
+    'file dữ liệu đủ và đúng của mình',
+    res.ok && data.complete && data.account.email === email.toLowerCase() && data.sessions[0]?.name === 'Buổi sẽ mất' &&
+      data.images.length === 3 && data.images.find(i => i.id === image.id)?.edit?.rating === 5,
+  );
+  check('file dữ liệu không có hash hay token', !/hash|\$2a\$|secret/i.test(text) && !text.includes(c.tokens.get()!));
+  const anon = await fetch(src.url);
+  check('thiếu token không tải được dữ liệu', anon.status === 401, `HTTP ${anon.status}`);
+  await anon.body?.cancel();
+
+  const info = await c.deletionInfo();
+  check('hỏi được cách xác nhận', info.password && !info.totp && !info.provider && !info.activePurchase);
+  await expectError('chỉ có token thì không xoá được', () => c.deleteAccount({ password: '' }), 'invalid_input');
+  await expectError('sai mật khẩu không xoá được', () => c.deleteAccount({ password: 'sai-mat-khau-dai' }), 'unauthorized');
+  check('… và tài khoản còn nguyên', (await c.me()).email === email.toLowerCase());
+
+  // Bật TOTP để đi đúng đường khó nhất.
+  const setup = await c.totpSetup(password);
+  const { backupCodes } = await c.totpConfirm(totpCode(setup.secret, Date.now()));
+  await expectError('đã bật hai lớp thì mật khẩu là chưa đủ', () => c.deleteAccount({ password }), 'invalid_input');
+
+  let link = '';
+  try {
+    link = (await createFeaturesApi((m, p, b) => c.request(m, p, b)).createShare(s.ID, { title: 'Album' })).url;
+  } catch (e) {
+    if (toApiError(e).code !== 'not_configured') throw e;
+    skip('link chia sẻ sau khi xoá tài khoản (máy chủ chưa bật album)');
+  }
+  const linkStatus = async () => {
+    const r = await fetch(link);
+    await r.body?.cancel();
+    return r.status;
+  };
+  if (link) check('link chia sẻ mở được trước khi xoá', (await linkStatus()) === 200);
+
+  const otherDevice = newClient();
+  const signedIn = await otherDevice.signIn(email, password);
+  const mfa = isMfaChallenge(signedIn) ? signedIn.ticket : '';
+  await otherDevice.signInWithTOTP(mfa, { backupCode: backupCodes[0]! });
+
+  const stream = c.sessionEvents(s.ID);
+  const feed = await fetch(stream.url, { headers: stream.headers });
+  const reader = feed.body!.getReader();
+  await reader.read();
+
+  const steps: string[] = [];
+  const done = await deleteAccount(
+    {
+      client: c,
+      oidc: null,
+      wipeFiles: async () => void steps.push('dọn'),
+      onDeleted: () => steps.push('xong'),
+    },
+    await c.deletionInfo(),
+    { password, code: backupCodes[1]!, useBackup: true },
+  );
+  check('xoá tài khoản xong, máy được dọn', done && steps.join() === 'dọn,xong' && c.tokens.get() === null, steps.join());
+
+  const ended = await Promise.race([
+    (async () => {
+      for (;;) if ((await reader.read()).done) return true;
+    })().catch(() => true),
+    new Promise<boolean>(r => setTimeout(() => r(false), 5_000)),
+  ]);
+  check('luồng sự kiện đang mở bị ngắt ngay', ended);
+  const old = new ApiClient({ baseUrl: BASE });
+  old.tokens.set(stream.headers.Authorization!.slice('Bearer '.length));
+  check('token cũ hết tác dụng', !(await old.sessionAlive()));
+  check('máy khác cũng bị đăng xuất', !(await otherDevice.sessionAlive()));
+  if (link) check('link chia sẻ chết ngay', (await linkStatus()) === 404, `HTTP ${await linkStatus()}`);
+  await expectError('không đăng nhập lại được', () => newClient().signIn(email, password), 'unauthorized');
+  const again = newClient();
+  await again.signUp(email, password);
+  check('đăng ký lại bằng email cũ là tài khoản trống', (await again.listSessions()).sessions.length === 0);
 }
 
 /** Hộp thư giả: đủ SMTP để nhận thư, giữ nguyên văn từng lá theo người nhận. */
@@ -1365,6 +1547,9 @@ async function main() {
     check('token đã thu hồi không mở được luồng', res.status === 401, `HTTP ${res.status}`);
     await res.body?.cancel();
   }
+
+  // --- xoá tài khoản ---
+  await deletionTests();
 
   // --- đăng xuất ---
   console.log('\nĐăng xuất');

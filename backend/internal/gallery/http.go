@@ -191,6 +191,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /g/{token}/info", h.public(h.info))
 	mux.HandleFunc("POST /g/{token}/unlock", h.public(h.unlock))
 	mux.HandleFunc("GET /g/{token}/photos", h.public(h.photos))
+	mux.HandleFunc("GET /g/{token}/live", h.public(h.live))
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/image/{tier}", h.public(h.image))
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/download", h.public(h.downloadPhoto))
 	mux.HandleFunc("GET /g/{token}/download", h.public(h.downloadZip))
@@ -233,6 +234,7 @@ type createRequest struct {
 	AllowDownload bool                  `json:"allowDownload"`
 	WatermarkLogo *watermarkLogoRequest `json:"watermarkLogo"`
 	Selection     *selectionRequest     `json:"selection"`
+	Live          bool                  `json:"live"`
 }
 
 type createResponse struct {
@@ -274,6 +276,7 @@ type sharePayload struct {
 	HasLogo        bool         `json:"hasLogo"`
 	WatermarkLogo  *logoPayload `json:"watermarkLogo,omitempty"`
 	AllowDownload  bool         `json:"allowDownload"`
+	Live           bool         `json:"live"`
 	PhotoCount     int          `json:"photoCount"`
 	FavouriteCount int          `json:"favouriteCount"`
 	CommentCount   int          `json:"commentCount"`
@@ -294,8 +297,8 @@ func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string)
 			Active: s.active(h.d.Now()), HasPassword: len(s.PasswordHash) > 0,
 			MinRating: s.MinRating, FlaggedOnly: s.FlaggedOnly, ShowFilenames: s.ShowFilenames,
 			Graded: s.Graded, Watermark: s.Watermark, HasLogo: s.Logo != nil, WatermarkLogo: toLogoPayload(s.Logo),
-			AllowDownload: s.AllowDownload,
-			PhotoCount:    s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
+			AllowDownload: s.AllowDownload, Live: s.Live,
+			PhotoCount: s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
 			Selection: toSelectionPayload(s.Share), Submission: toSubmissionSummary(s.Submission),
 		})
 	}
@@ -410,7 +413,7 @@ func (h *Handler) info(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := map[string]any{
 		"locked": false, "title": sh.Title, "expiresAt": sh.ExpiresAt,
-		"total": total, "favourites": favs, "download": sh.AllowDownload,
+		"total": total, "favourites": favs, "download": sh.AllowDownload, "live": sh.Live,
 	}
 	if err := h.selectionInfo(r.Context(), sh, viewer, out); err != nil {
 		return err
@@ -474,6 +477,11 @@ func (h *Handler) photos(w http.ResponseWriter, r *http.Request) error {
 		list = list[:limit]
 		next = encodeCursor(list[limit-1])
 	}
+	respond(w, http.StatusOK, map[string]any{"photos": photosPayload(sh, list), "next": next})
+	return nil
+}
+
+func photosPayload(sh Share, list []Photo) []photoPayload {
 	out := make([]photoPayload, 0, len(list))
 	for _, p := range list {
 		v := photoPayload{ID: p.ID, Width: p.Width, Height: p.Height, Favourite: p.Favourite, Submitted: p.Submitted, Comments: p.Comments}
@@ -482,7 +490,58 @@ func (h *Handler) photos(w http.ResponseWriter, r *http.Request) error {
 		}
 		out = append(out, v)
 	}
-	respond(w, http.StatusOK, map[string]any{"photos": out, "next": next})
+	return out
+}
+
+// live trả ảnh mới lọt qua bộ lọc cho trang khách ở chế độ trực tiếp. Không có ảnh
+// nào lọt bộ lọc thì nơi đây cũng rỗng: dùng chung Repo.Live với định nghĩa
+// "ảnh khách được thấy" của Photos.
+//
+// Thiếu `after` = chỉ hỏi mốc ban đầu (không kèm ảnh). Có `after` (kể cả rỗng) =
+// lấy ảnh sau mốc đó; cursor trả về là mốc cho lần hỏi kế tiếp.
+func (h *Handler) live(w http.ResponseWriter, r *http.Request) error {
+	sh, err := h.open(r)
+	if err != nil {
+		return err
+	}
+	// Link không bật trực tiếp hành xử như không tồn tại, không lộ ra là có cờ.
+	if !sh.Live {
+		return ErrNotFound
+	}
+	q := r.URL.Query()
+	snapshot := !q.Has("after")
+	var after *Cursor
+	if !snapshot {
+		if after, err = decodeCursor(q.Get("after")); err != nil {
+			return err
+		}
+	}
+	limit := 100
+	if v := q.Get("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 {
+			return fmt.Errorf("%w: limit phải là số nguyên dương", ErrInvalid)
+		}
+		limit = min(limit, maxPageSize)
+	}
+	page, err := h.d.Repo.Live(r.Context(), sh, viewerHash(r), LiveQuery{Snapshot: snapshot, After: after, Limit: limit + 1})
+	if err != nil {
+		return err
+	}
+	more := false
+	if len(page.Photos) > limit {
+		page.Photos = page.Photos[:limit]
+		more = true
+	}
+	cursor := page.Cursor
+	if !snapshot {
+		cursor = q.Get("after")
+		if len(page.Photos) > 0 {
+			cursor = encodeCursor(page.Photos[len(page.Photos)-1])
+		}
+	}
+	respond(w, http.StatusOK, map[string]any{
+		"photos": photosPayload(sh, page.Photos), "total": page.Total, "cursor": cursor, "more": more,
+	})
 	return nil
 }
 

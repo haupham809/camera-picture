@@ -336,7 +336,7 @@ func TestUniform404(t *testing.T) {
 		wrong, _ := newToken()
 		for _, rt := range []struct{ method, path, body, accept string }{
 			{"GET", "", "", "text/html"}, {"GET", "", "", "*/*"}, {"GET", "/info", "", "*/*"},
-			{"GET", "/photos", "", "*/*"}, {"POST", "/unlock", `{"password":"mat-khau-dai"}`, "*/*"},
+			{"GET", "/photos", "", "*/*"}, {"GET", "/live", "", "*/*"}, {"POST", "/unlock", `{"password":"mat-khau-dai"}`, "*/*"},
 			{"GET", "/photos/" + img + "/image/thumb", "", "image/*"},
 			{"GET", "/download", "", "text/html"}, {"GET", "/photos/" + img + "/download", "", "*/*"},
 			{"PUT", "/photos/" + img + "/favourite", "", "*/*"}, {"GET", "/photos/" + img + "/comments", "", "*/*"},
@@ -363,7 +363,7 @@ func TestPublicHeaders(t *testing.T) {
 		img := f.photo(t, e.sess, photoSpec{})
 		sh := e.share("")
 		for path, status := range map[string]int{
-			"": 200, "/info": 200, "/photos": 200, "/photos/" + img + "/image/thumb": 302, "/rac": 404, "/": 404,
+			"": 200, "/info": 200, "/photos": 200, "/live": 404, "/photos/" + img + "/image/thumb": 302, "/rac": 404, "/": 404,
 		} {
 			h := e.guest().want(status, "GET", sh.URL+path, "").header
 			for k, want := range map[string]string{
@@ -476,7 +476,7 @@ func TestPasswordGate(t *testing.T) {
 			t.Errorf("info khi khoá: %s", r.body)
 		}
 		locked := [][3]string{
-			{"GET", "/photos"}, {"GET", "/photos/" + img + "/image/thumb"}, {"PUT", "/photos/" + img + "/favourite"},
+			{"GET", "/photos"}, {"GET", "/live"}, {"GET", "/photos/" + img + "/image/thumb"}, {"PUT", "/photos/" + img + "/favourite"},
 			{"DELETE", "/photos/" + img + "/favourite"}, {"GET", "/photos/" + img + "/comments"},
 			{"POST", "/photos/" + img + "/comments", `{"text":"x"}`},
 		}

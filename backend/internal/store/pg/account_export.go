@@ -1,0 +1,196 @@
+package pg
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/hauph/camera/backend/internal/account"
+)
+
+// exportSection là một mục trong file dữ liệu cá nhân.
+//
+// Liệt kê TỪNG cột thay vì SELECT *: một cột bí mật thêm sau này không được tự lọt vào
+// file. Bảng nào chưa có mặt ở đây thì TestExportCoversEveryTable bắt phải quyết định.
+type exportSection struct {
+	name string
+	// single: một object (hoặc null) thay vì mảng.
+	single bool
+	// sql nhận $1 là userID và trả đúng một cột JSON dạng chữ.
+	sql string
+}
+
+// exportRow bọc một truy vấn để mỗi dòng thành một object JSON.
+func exportRow(q string) string { return `SELECT row_to_json(t)::text FROM (` + q + `) t` }
+
+// Không ORDER BY ở các bảng theo từng ảnh: sắp vài trăm nghìn dòng jsonb là ghi ra đĩa cả
+// một lượt trước khi gửi được byte đầu tiên.
+var exportSections = []exportSection{
+	{"account", true, exportRow(`
+		SELECT id, email, email_verified AS "emailVerified", name, created_at AS "createdAt"
+		FROM users WHERE id = $1`)},
+	{"signInMethods", false, exportRow(`
+		SELECT provider, subject, email, created_at AS "createdAt"
+		FROM identities WHERE user_id = $1 ORDER BY created_at`)},
+	{"twoFactor", true, exportRow(`
+		SELECT confirmed_at IS NOT NULL AS enabled, confirmed_at AS "enabledAt"
+		FROM auth_totp WHERE user_id = $1`)},
+	{"signedInDevices", false, exportRow(`
+		SELECT user_agent AS "userAgent", created_at AS "createdAt", expires_at AS "expiresAt"
+		FROM sessions_auth WHERE user_id = $1 ORDER BY created_at`)},
+	{"storage", false, exportRow(`
+		SELECT provider, root_folder_id AS "driveFolderId", linked_at AS "linkedAt", revoked_at AS "revokedAt"
+		FROM storage_links WHERE user_id = $1 ORDER BY linked_at`)},
+	{"storageUsage", true, exportRow(`
+		SELECT used_bytes AS "usedBytes" FROM storage_usage WHERE user_id = $1`)},
+	{"purchases", false, exportRow(`
+		SELECT platform, transaction_id AS "transactionId", product_id AS "productId",
+		       storage_bytes AS "storageBytes", expires_at AS "expiresAt", revoked, created_at AS "createdAt"
+		FROM entitlements WHERE user_id = $1 ORDER BY created_at`)},
+	{"deliveryProfile", true, `SELECT profile::text FROM delivery_profiles WHERE user_id = $1`},
+	{"watermarkLogo", true, exportRow(`
+		SELECT width, height, encode(png, 'base64') AS "pngBase64", updated_at AS "updatedAt"
+		FROM user_watermark_logos WHERE user_id = $1`)},
+	{"cameras", false, exportRow(`
+		SELECT id, manufacturer, model, firmware, transport, capabilities, last_seen_at AS "lastSeenAt"
+		FROM cameras WHERE user_id = $1 ORDER BY id`)},
+	{"presets", false, exportRow(`
+		SELECT id, name, version, body, hald_png IS NOT NULL AS "hasLut", created_at AS "createdAt",
+		       updated_at AS "updatedAt", deleted_at AS "deletedAt"
+		FROM presets WHERE user_id = $1 ORDER BY created_at, id`)},
+	{"sessions", false, exportRow(`
+		SELECT id, name, client_name AS "clientName", started_at AS "startedAt", ended_at AS "endedAt",
+		       look, created_at AS "createdAt", updated_at AS "updatedAt"
+		FROM sessions WHERE user_id = $1 ORDER BY started_at, id`)},
+	{"images", false, exportRow(`
+		SELECT i.id, i.session_id AS "sessionId", i.client_id AS "clientId", i.filename, i.format,
+		       i.byte_size AS "byteSize", i.captured_at AS "capturedAt", i.is_raw AS "isRaw",
+		       COALESCE(i.camera_id::text, i.camera_ref) AS "cameraId", i.exif, i.look,
+		       i.created_at AS "createdAt", i.deleted_at AS "deletedAt",
+		       (SELECT row_to_json(x) FROM (
+		           SELECT e.preset_id AS "presetId", e.overrides, e.rating, e.flagged, e.rejected,
+		                  e.updated_by_device AS "updatedByDevice", e.updated_at AS "updatedAt"
+		           FROM image_edits e WHERE e.image_id = i.id) x) AS edit,
+		       (SELECT COALESCE(json_agg(x), '[]') FROM (
+		           SELECT a.tier, a.provider, a.byte_size AS "byteSize", a.width, a.height,
+		                  CASE WHEN a.provider = 'google_drive' THEN a.storage_key END AS "driveFileId",
+		                  a.created_at AS "createdAt"
+		           FROM image_assets a WHERE a.image_id = i.id ORDER BY a.tier) x) AS files
+		FROM images i JOIN sessions s ON s.id = i.session_id WHERE s.user_id = $1`)},
+	{"editHistory", false, exportRow(`
+		SELECT h.image_id AS "imageId", h.revision, h.preset_id AS "presetId", h.overrides, h.rating,
+		       h.flagged, h.rejected, h.updated_by_device AS "updatedByDevice", h.recorded_at AS "recordedAt"
+		FROM image_edit_history h JOIN images i ON i.id = h.image_id JOIN sessions s ON s.id = i.session_id
+		WHERE s.user_id = $1`)},
+	{"photoAnalysis", false, exportRow(`
+		SELECT r.image_id AS "imageId", r.kind, r.status, r.params, r.updated_at AS "updatedAt"
+		FROM ai_results r JOIN images i ON i.id = r.image_id JOIN sessions s ON s.id = i.session_id
+		WHERE s.user_id = $1`)},
+	{"exportJobs", false, exportRow(`
+		SELECT j.kind, j.status, j.session_id AS "sessionId", j.image_id AS "imageId",
+		       j.payload AS options, j.created_at AS "createdAt"
+		FROM jobs j JOIN sessions s ON s.id = j.session_id WHERE s.user_id = $1`)},
+	{"shares", false, exportRow(`
+		SELECT g.id, g.session_id AS "sessionId", g.title, g.password_hash IS NOT NULL AS "hasPassword",
+		       g.min_rating AS "minRating", g.flagged_only AS "flaggedOnly", g.show_filenames AS "showFilenames",
+		       g.graded, g.watermark, g.allow_download AS "allowDownload", w.position AS "logoPosition",
+		       g.created_at AS "createdAt", g.expires_at AS "expiresAt", g.revoked_at AS "revokedAt"
+		FROM gallery_shares g LEFT JOIN share_watermarks w ON w.share_id = g.id
+		WHERE g.owner_id = $1 ORDER BY g.created_at, g.id`)},
+	{"clientFavourites", false, exportRow(`
+		SELECT f.share_id AS "shareId", f.image_id AS "imageId", f.created_at AS "createdAt"
+		FROM gallery_favourites f JOIN gallery_shares g ON g.id = f.share_id WHERE g.owner_id = $1`)},
+	{"clientComments", false, exportRow(`
+		SELECT c.share_id AS "shareId", c.image_id AS "imageId", c.author, c.body AS text, c.created_at AS "createdAt"
+		FROM gallery_comments c JOIN gallery_shares g ON g.id = c.share_id WHERE g.owner_id = $1`)},
+	{"clientSubmissions", false, exportRow(`
+		SELECT s.id, s.share_id AS "shareId", s.name, s.note, s.submitted_at AS "submittedAt",
+		       s.reopened_at AS "reopenedAt"
+		FROM gallery_submissions s JOIN gallery_shares g ON g.id = s.share_id
+		WHERE g.owner_id = $1 ORDER BY s.submitted_at, s.id`)},
+	{"clientSubmissionPhotos", false, exportRow(`
+		SELECT p.submission_id AS "submissionId", p.image_id AS "imageId", p.position, p.filename
+		FROM gallery_submission_photos p
+		JOIN gallery_submissions s ON s.id = p.submission_id
+		JOIN gallery_shares g ON g.id = s.share_id
+		WHERE g.owner_id = $1 ORDER BY p.submission_id, p.position`)},
+	{"auditEvents", false, exportRow(`
+		SELECT created_at AS "createdAt", action, target_kind AS "targetKind",
+		       target_id AS "targetId", metadata
+		FROM audit_events WHERE user_id = $1 ORDER BY created_at, id`)},
+}
+
+// Export đọc trong một giao dịch chỉ-đọc có ảnh chụp nhất quán: người dùng đang chụp dở thì
+// file vẫn không có chỉnh sửa nào trỏ tới một ảnh vắng mặt. Mỗi lúc chỉ giữ một dòng trong
+// bộ nhớ, nên tài khoản lớn không tốn RAM hơn tài khoản nhỏ.
+func (r *AccountRepo) Export(ctx context.Context, userID string, w io.Writer) error {
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	return pgx.BeginTxFunc(ctx, r.pool, opts, func(tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE id = $1`, userID).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
+			return account.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("đọc người dùng: %w", err)
+		}
+		at, err := json.Marshal(r.now().UTC())
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, `{"format":"hfoto-account","version":1,"exportedAt":%s`, at); err != nil {
+			return err
+		}
+		for _, sec := range exportSections {
+			if err := exportTo(ctx, tx, w, sec, userID); err != nil {
+				return fmt.Errorf("xuất mục %s: %w", sec.name, err)
+			}
+		}
+		// Có trường này nghĩa là file không bị cắt ngang.
+		_, err = io.WriteString(w, `,"complete":true}`+"\n")
+		return err
+	})
+}
+
+func exportTo(ctx context.Context, tx pgx.Tx, w io.Writer, sec exportSection, userID string) error {
+	rows, err := tx.Query(ctx, sec.sql, userID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	open, end := "[", "]"
+	if sec.single {
+		open, end = "", ""
+	}
+	if _, err := fmt.Fprintf(w, "\n,%q:%s", sec.name, open); err != nil {
+		return err
+	}
+	n := 0
+	for ; rows.Next(); n++ {
+		var row string
+		if err := rows.Scan(&row); err != nil {
+			return err
+		}
+		if n > 0 {
+			row = "\n," + row
+		}
+		if _, err := io.WriteString(w, row); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if sec.single && n == 0 {
+		end = "null"
+	}
+	_, err = io.WriteString(w, end)
+	return err
+}
+
+var _ account.Exporter = (*AccountRepo)(nil)

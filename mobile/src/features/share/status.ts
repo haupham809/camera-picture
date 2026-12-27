@@ -33,6 +33,7 @@ export function shareTraits(share: ShareSummary): string {
     share.watermark ? `Đóng dấu "${share.watermark}"` : '',
     share.allowDownload ? 'Cho tải ảnh' : '',
     share.selection ? (share.selection.limit ? `Chốt tối đa ${share.selection.limit} ảnh` : 'Cho chốt ảnh') : '',
+    share.live ? 'Album trực tiếp' : '',
   ].filter(Boolean).join(' · ');
 }
 

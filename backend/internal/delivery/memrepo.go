@@ -31,4 +31,12 @@ func (m *MemRepo) Put(_ context.Context, userID string, p Profile) error {
 	return nil
 }
 
+// DeleteUser là phần của hồ sơ giao ảnh khi xoá tài khoản.
+func (m *MemRepo) DeleteUser(_ context.Context, userID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.byUser, userID)
+	return nil
+}
+
 var _ Repo = (*MemRepo)(nil)

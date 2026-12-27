@@ -58,6 +58,8 @@ type Identity struct {
 	// Name chỉ có ở lần uỷ quyền ĐẦU TIÊN với Apple — xem chú thích của
 	// AppleFirstAuthName.
 	Name string
+	// IssuedAt là lúc nhà cung cấp cấp token (claim iat); zero nếu token không có.
+	IssuedAt time.Time
 }
 
 var (
@@ -148,7 +150,12 @@ func (v *Verifier) Verify(ctx context.Context, idToken, rawNonce string) (Identi
 		return Identity{}, fmt.Errorf("%w: thiếu sub", ErrInvalidToken)
 	}
 
+	var issuedAt time.Time
+	if claims.IssuedAt != nil {
+		issuedAt = claims.IssuedAt.Time
+	}
 	return Identity{
+		IssuedAt:      issuedAt,
 		Provider:      v.provider,
 		Subject:       claims.Subject,
 		Email:         strings.ToLower(claims.Email),

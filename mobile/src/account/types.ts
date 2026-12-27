@@ -88,6 +88,21 @@ export interface BackupCodesResult {
   readonly backupCodes: readonly string[];
 }
 
+/** Cách xác nhận lại danh tính trước khi xoá tài khoản (GET /v1/me/deletion). */
+export interface DeletionInfo {
+  readonly password: boolean;
+  /** Kèm mã 6 chữ số hoặc mã dự phòng. */
+  readonly totp: boolean;
+  /** Có khi tài khoản không đặt mật khẩu: phải đăng nhập lại bằng đúng nhà cung cấp này. */
+  readonly provider?: 'apple' | 'google';
+  /** Còn gói đang chạy. Xoá tài khoản KHÔNG huỷ được gói App Store. */
+  readonly activePurchase: boolean;
+}
+
+export type DeleteAccountRequest =
+  | { readonly password: string; readonly code?: string; readonly backupCode?: string }
+  | { readonly provider: 'apple' | 'google'; readonly idToken: string; readonly nonce: string };
+
 /**
  * Yêu cầu đăng nhập bằng Apple hoặc Google.
  *

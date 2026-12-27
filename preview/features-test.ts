@@ -351,7 +351,9 @@ console.log('\nChia sẻ');
     shareTraits({ id: 'a' }),
     shareTraits({ id: 'a', allowDownload: false, graded: true }),
     shareTraits({ id: 'a', allowDownload: true, watermark: 'Hậu' }),
-  ], ['', 'Màu đã chỉnh', 'Đóng dấu "Hậu" · Cho tải ảnh']);
+    shareTraits({ id: 'a', live: true }),
+    shareTraits({ id: 'a', live: false }),
+  ], ['', 'Màu đã chỉnh', 'Đóng dấu "Hậu" · Cho tải ảnh', 'Album trực tiếp', '']);
   check('nói trước ảnh khách tải về có đóng dấu hay không',
     downloadHint(true, ' Hậu ').includes('có chữ đóng dấu') &&
       downloadHint(true, '  ').includes('không có chữ đóng dấu') && !downloadHint(false, '').includes('tải'));
@@ -513,6 +515,11 @@ console.log('\nLời gọi API');
 
   await api.createShare('s', { allowDownload: true });
   eq('cho tải ảnh được gửi đi', last()![2], { allowDownload: true });
+
+  await api.createShare('s', { live: true });
+  eq('album trực tiếp được gửi đi', last()![2], { live: true });
+  await api.createShare('s', { live: false });
+  eq('tắt live phải được gửi đi, không rơi mất', last()![2], { live: false });
 
   reply = { shares: null };
   eq('danh sách link null', await api.listShares('s'), []);

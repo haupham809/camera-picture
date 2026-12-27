@@ -19,11 +19,11 @@
 <li><strong>Hồ sơ giao ảnh và logo:</strong> tên tác giả, bản quyền, email, trang web… bạn tự điền. Chúng được <em>ghi vào mọi ảnh JPEG bạn xuất</em>, nên người nhận ảnh đọc được.</li>
 <li><strong>Nhật ký hoạt động:</strong> thời điểm đăng nhập, bật tắt xác thực hai lớp, xoá buổi chụp hay ảnh, tạo và xoá preset, đổi nơi lưu trữ, để bạn tự kiểm tra trong Cài đặt. Không ghi địa chỉ mạng hay tên thiết bị. Giữ tới khi xoá tài khoản.</li>
 <li><strong>Nơi lưu trữ:</strong> lựa chọn của bạn và dung lượng đã dùng.</li>
-<li><strong>Giao dịch mua:</strong> mã giao dịch của cửa hàng ứng dụng, mã gói, dung lượng, ngày hết hạn, đã hoàn tiền hay chưa. Chúng tôi không nhận số thẻ hay địa chỉ thanh toán. Khi bạn mua, ứng dụng gửi kèm id tài khoản hfoto (một mã ngẫu nhiên) cho App Store để gói được cộng đúng người.</li>
+<li><strong>Giao dịch mua:</strong> mã giao dịch của cửa hàng ứng dụng, mã gói, dung lượng, ngày hết hạn, đã hoàn tiền hay chưa. Chúng tôi không nhận số thẻ hay địa chỉ thanh toán. Khi bạn mua, ứng dụng gửi kèm id tài khoản hfoto (một mã ngẫu nhiên) cho App Store để gói được cộng đúng người. Khi bạn xoá tài khoản, dòng giao dịch bị xoá và chỉ còn lại bản băm của mã giao dịch, không kèm tài khoản hay thời điểm, để một lần mua đã dùng không thể dùng lại cho tài khoản khác.</li>
 </ul>
 
 <h2>2. Google Drive của bạn</h2>
-<p>Nếu bạn liên kết Drive, hfoto xin quyền <code>drive.file</code>: chỉ thấy file do chính hfoto tạo, không thấy phần còn lại trong Drive. Ứng dụng gửi ảnh thẳng tới Google. Máy chủ giữ mã truy cập dài hạn đã mã hoá, và chỉ đọc ảnh để xuất, gợi ý chọn ảnh hoặc hiện ảnh trong album bạn chia sẻ. Bạn gỡ quyền bất cứ lúc nào trong phần bảo mật của Tài khoản Google. Google xử lý dữ liệu theo chính sách của họ.</p>
+<p>Nếu bạn liên kết Drive, hfoto xin quyền <code>drive.file</code>: chỉ thấy file do chính hfoto tạo, không thấy phần còn lại trong Drive. Ứng dụng gửi ảnh thẳng tới Google. Máy chủ giữ mã truy cập dài hạn đã mã hoá, và chỉ đọc ảnh để xuất, gợi ý chọn ảnh hoặc hiện ảnh trong album bạn chia sẻ. Bạn gỡ quyền bất cứ lúc nào trong phần bảo mật của Tài khoản Google. Khi bạn xoá tài khoản, hfoto gỡ liên kết khỏi máy chủ và gửi yêu cầu thu hồi quyền truy cập của ứng dụng ở phía Google, nhưng <strong>không xoá file nào trong Drive của bạn</strong>. Nếu yêu cầu không tới được Google, bạn vẫn gỡ được quyền đó trong phần bảo mật của Tài khoản Google. Google xử lý dữ liệu theo chính sách của họ.</p>
 
 <h2>3. Người xem album được chia sẻ</h2>
 <p>Khách mở link album không cần tài khoản. Với họ, chúng tôi giữ:</p>
@@ -56,8 +56,9 @@
 <li><strong>Xoá preset:</strong> preset bị ẩn nhưng còn được giữ cho tới khi xoá tài khoản, vì ảnh đã chỉnh vẫn trỏ tới nó.</li>
 <li><strong>Thu hồi link album:</strong> khách không mở được nữa. Lượt thích, nhận xét và danh sách đã chốt còn lại cho bạn xem tới khi xoá buổi chụp.</li>
 <li><strong>Phiên hết hạn</strong> được dọn mỗi giờ.</li>
-<li><strong>File trong Google Drive</strong> là của bạn: hfoto không xoá chúng khi bạn xoá ảnh hay buổi chụp.</li>
-<li><strong>Xoá tài khoản:</strong> dùng mục xoá tài khoản trong Cài đặt nếu phiên bản ứng dụng của bạn có mục này, hoặc viết cho {{template "email" .}} từ email của tài khoản.</li>
+<li><strong>File trong Google Drive</strong> là của bạn: hfoto không xoá chúng khi bạn xoá ảnh, buổi chụp hay tài khoản. Xoá tài khoản chỉ gỡ liên kết và thu hồi quyền truy cập của ứng dụng.</li>
+<li><strong>Xoá tài khoản:</strong> dùng mục xoá tài khoản trong Cài đặt nếu phiên bản ứng dụng của bạn có mục này, hoặc viết cho {{template "email" .}} từ email của tài khoản. Trước khi xoá, ứng dụng đòi xác nhận lại danh tính (mật khẩu và mã xác thực hai lớp nếu có, hoặc đăng nhập lại bằng Apple/Google) và cho phép bạn tải về file JSON chứa dữ liệu của bạn. Sau khi xoá: mọi phiên đăng nhập và link album mất hiệu lực ngay, dữ liệu trên máy chủ của bạn bị xoá (kể cả ảnh đã chỉnh sửa, nhật ký hoạt động và mã đặt lại mật khẩu/xác minh email đang chờ), file trong “Lưu trữ của hfoto” được dọn sau khoảng một giờ, liên kết Google Drive được gỡ, hfoto gửi yêu cầu thu hồi quyền của ứng dụng ở phía Google mà không xoá file trong Drive, và dòng giao dịch mua chỉ còn lại bản băm của mã giao dịch như nói ở mục 1.</li>
+<li><strong>Gói đăng ký App Store:</strong> xoá tài khoản không tự huỷ gói. Hãy huỷ trong phần đăng ký của tài khoản App Store; ứng dụng có đường tới trang quản lý gói.</li>
 </ul>
 <p><strong>Bản sao lưu:</strong> dữ liệu đã xoá vẫn nằm trong bản sao lưu đã mã hoá cho tới khi bản đó hết hạn giữ, tối đa khoảng 6 tháng.</p>
 <p>Ngoài các trường hợp trên, dữ liệu được giữ cho tới khi bạn xoá.</p>

@@ -98,6 +98,7 @@ export function SharePanel({
   const [logoOn, setLogoOn] = useState(false);
   const [logoChoice, setLogoChoice] = useState<WatermarkLogoOptions>(DEFAULT_LOGO);
   const [allowDownload, setAllowDownload] = useState(false);
+  const [liveOn, setLiveOn] = useState(false);
   const [selectionOn, setSelectionOn] = useState(false);
   const [selectionText, setSelectionText] = useState('');
   const [created, setCreated] = useState<{ url: string; id: string; locked: boolean } | null>(null);
@@ -122,6 +123,7 @@ export function SharePanel({
       watermarkLogo: logoCreateOptions(logoOn, hasLogo, logoChoice),
       allowDownload: allowDownload || undefined,
       selection: selectionOn ? { limit: selection.limit } : undefined,
+      live: liveOn || undefined,
     });
     setCreated({ url: res.url, id: res.id, locked: password !== '' });
     // Không giữ mật khẩu trong bộ nhớ lâu hơn cần thiết.
@@ -181,6 +183,12 @@ export function SharePanel({
           hint={downloadHint(allowDownload, watermark, logoOn && hasLogo)}
           value={allowDownload}
           onChange={setAllowDownload}
+        />
+        <ToggleRow
+          label="Album trực tiếp"
+          hint="Trang khách tự cập nhật ảnh mới lọt bộ lọc mà không tải lại, và có chế độ trình chiếu cho màn hình lớn."
+          value={liveOn}
+          onChange={setLiveOn}
         />
         <ToggleRow
           label="Cho khách chốt ảnh"
@@ -474,6 +482,7 @@ function ShareCard({
           {share.title || 'Không có tiêu đề'}
         </Text>
         {shareHasLogo(share) ? <Pill label="Logo" tone="accent" /> : null}
+        {share.live ? <Pill label="Live" tone="accent" /> : null}
         {share.hasPassword ? <Pill label="Có mật khẩu" /> : null}
         <Pill label={expiryText(share, now)} tone={active ? 'success' : 'neutral'} dot={active} />
       </View>

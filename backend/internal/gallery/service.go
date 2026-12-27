@@ -90,6 +90,7 @@ type createInput struct {
 	AllowDownload bool
 	WatermarkLogo *watermarkLogoRequest
 	Selection     *selectionRequest
+	Live          bool
 }
 
 // watermarkLogoRequest là tuỳ chọn đóng logo khi tạo link. Trường con để con trỏ
@@ -184,7 +185,7 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		TokenHash: hashToken(token), PasswordHash: pwHash,
 		MinRating: in.MinRating, FlaggedOnly: in.FlaggedOnly, ShowFilenames: in.ShowFilenames,
 		Graded: in.Graded, Watermark: mark, Logo: logo, AllowDownload: in.AllowDownload,
-		Selection: selection, SelectionLimit: selectionLimit,
+		Selection: selection, SelectionLimit: selectionLimit, Live: in.Live,
 		CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour),
 	}
 	if err := s.repo.CreateShare(ctx, sh, maxActiveShares); err != nil {

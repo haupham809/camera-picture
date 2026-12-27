@@ -38,7 +38,13 @@ export interface DeviceExportDeps {
   files: ExportFiles;
   client: Pick<
     ApiClient,
-    'downloadUrl' | 'requestUpload' | 'confirmAsset' | 'storageOptions' | 'sessionXmpSource' | 'contactSheetSource'
+    | 'downloadUrl'
+    | 'requestUpload'
+    | 'confirmAsset'
+    | 'storageOptions'
+    | 'sessionXmpSource'
+    | 'contactSheetSource'
+    | 'accountExportSource'
   >;
   /** Đổi `asset://` thành URL tải được. */
   resolveUri(uri: string): Promise<string | null>;
@@ -141,6 +147,17 @@ export class DeviceExporter {
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
       'Không tải được bảng ghép ảnh',
+    );
+  }
+
+  /** Lấy file dữ liệu cá nhân rồi mở bảng chia sẻ. */
+  async saveAccountData(): Promise<void> {
+    const { url, headers } = this.deps.client.accountExportSource();
+    const name = 'hfoto-du-lieu.json';
+    await this.withFile(
+      () => this.deps.files.download(url, headers, name),
+      uri => this.deps.share(uri, name),
+      'Không tải được dữ liệu',
     );
   }
 

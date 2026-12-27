@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/hauph/camera/backend/internal/account"
 	"github.com/hauph/camera/backend/internal/api"
 	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
@@ -199,6 +200,9 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		storeRepo    *pg.StorageRepo
 		presetRepo   preset.Repo
 		deliveryRepo delivery.Repo
+		accountRepo  account.Repo
+		accountData  account.Exporter
+		memSelection *storage.MemSelection
 		auditRepo    audit.Repo
 		hub          = events.NewHub()
 		workers      []func(context.Context)
@@ -257,6 +261,8 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		deliveryRepo = pg.NewDeliveryRepo(pool)
 		auditRepo = pg.NewAuditRepo(pool)
 		storeRepo = pg.NewStorageRepo(pool, cipher, time.Now)
+		accounts := pg.NewAccountRepo(pool, time.Now)
+		accountRepo, accountData = accounts, accounts
 	} else {
 		// Cảnh báo phải rất rõ: chạy như thế này thì mọi dữ liệu mất khi tắt
 		// tiến trình, và không ai muốn phát hiện điều đó sau một buổi chụp thật.
@@ -266,11 +272,13 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 			hub.Publish(events.Event{Kind: events.KindRevision, SessionID: sessionID, Revision: revision})
 		})
 		mainStore = mem
-		authRepo = memrepo.New(time.Now)
-		billRepo = billing.NewMemRepo()
-		presetRepo = preset.NewMemRepo()
-		deliveryRepo = delivery.NewMemRepo()
-		auditRepo = audit.NewMemRepo()
+		users, bills := memrepo.New(time.Now), billing.NewMemRepo()
+		presets, profiles := preset.NewMemRepo(), delivery.NewMemRepo()
+		auditMem := audit.NewMemRepo()
+		memSelection = storage.NewMemSelection()
+		authRepo, billRepo, presetRepo, deliveryRepo, auditRepo = users, bills, presets, profiles, auditMem
+		accountRepo = account.NewMemRepo(users.DeleteUser, mem.DeleteUser, bills.DeleteUser,
+			presets.DeleteUser, profiles.DeleteUser, memSelection.DeleteUser, auditMem.DeleteUser)
 	}
 
 	// --- xác thực ---
@@ -441,11 +449,14 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	sd.Registry = storage.NewRegistry(providers...)
 	if storeRepo != nil {
 		sd.Selection = storeRepo
+	} else {
+		sd.Selection = memSelection
 	}
 
 	srv := api.New(mainStore, authSvc, sd, log)
 	srv.SetPresets(presetRepo)
 	srv.SetDeliveryProfiles(deliveryRepo)
+	srv.SetAccounts(accountRepo, accountData)
 	srv.SetAudit(audit.NewService(auditRepo, log))
 	srv.SetEvents(hub)
 	legalPages, err := legalFromEnv(log)

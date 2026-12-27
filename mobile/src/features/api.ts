@@ -112,6 +112,8 @@ export interface CreateShareOptions {
   allowDownload?: boolean;
   /** Có mặt là khách chốt được danh sách ảnh; `limit` vắng là không giới hạn số ảnh. */
   selection?: { limit?: number };
+  /** Album trực tiếp: trang khách tự nhận ảnh mới và có chế độ trình chiếu. Mặc định tắt. */
+  live?: boolean;
 }
 
 export interface CreatedShare {
@@ -140,6 +142,8 @@ export interface ShareSummary {
   watermarkLogo?: ShareLogoInfo;
   allowDownload?: boolean;
   selection?: { limit?: number };
+  /** Link album trực tiếp. Vắng/false là hành vi cũ. */
+  live?: boolean;
   /** Bản khách đã chốt và còn hiệu lực. Vắng là chưa chốt, hoặc đã được mở lại. */
   submission?: SubmissionSummary;
 }

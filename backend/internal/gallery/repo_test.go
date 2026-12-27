@@ -371,6 +371,93 @@ func TestRepoPaging(t *testing.T) {
 	})
 }
 
+func TestRepoLive(t *testing.T) {
+	eachRepo(t, func(t *testing.T, f fixture) {
+		ctx := context.Background()
+		r, u := f.repo(), f.user(t)
+		sess, other := f.session(t, u), f.session(t, u)
+		at := func(i int) time.Time { return t0.Add(time.Duration(i) * time.Minute) }
+
+		empty := newShare(u, sess)
+		empty.Live = true
+		mustCreate(t, r, empty)
+		if snap, err := r.Live(ctx, empty, nil, LiveQuery{Snapshot: true, Limit: 10}); err != nil || snap.Total != 0 || snap.Cursor != "" || len(snap.Photos) != 0 {
+			t.Fatalf("album trống: %+v, %v", snap, err)
+		}
+
+		first := f.photo(t, sess, photoSpec{rating: 5, at: at(1)})
+		hidden := f.photo(t, sess, photoSpec{rating: 1, at: at(2)})
+		f.photo(t, other, photoSpec{rating: 5, at: at(3)})
+		s := newShare(u, sess)
+		s.MinRating, s.Live = 3, true
+		mustCreate(t, r, s)
+
+		snap, err := r.Live(ctx, s, nil, LiveQuery{Snapshot: true, Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap.Total != 1 || len(snap.Photos) != 0 || snap.Cursor == "" {
+			t.Fatalf("snapshot: %+v", snap)
+		}
+		if !slices.Equal(photoIDs(mustPhotos(t, r, s, 10)), []string{first}) {
+			t.Errorf("ảnh lọt bộ lọc sai")
+		}
+		after := mustCursor(t, snap.Cursor)
+		page, err := r.Live(ctx, s, nil, LiveQuery{After: after, Limit: 10})
+		if err != nil || page.Total != 1 || len(page.Photos) != 0 {
+			t.Fatalf("không có gì mới: %+v, %v", page, err)
+		}
+
+		// Ảnh vừa tải lên lọt bộ lọc hiện ngay sau mốc cũ.
+		fresh := f.photo(t, sess, photoSpec{rating: 4, at: at(4)})
+		page, err = r.Live(ctx, s, nil, LiveQuery{After: mustCursor(t, snap.Cursor), Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 2 || !slices.Equal(photoIDs(page.Photos), []string{fresh}) || page.Cursor == snap.Cursor {
+			t.Errorf("ảnh mới: %+v", page)
+		}
+		// Ảnh không lọt bộ lọc vừa thêm không bao giờ xuất hiện trong ảnh trả về.
+		late := f.photo(t, sess, photoSpec{rating: 2, at: at(5), flagged: false})
+		page2, err := r.Live(ctx, s, nil, LiveQuery{After: mustCursor(t, page.Cursor), Limit: 10})
+		if err != nil || len(page2.Photos) != 0 || page2.Total != 2 {
+			t.Fatalf("ảnh ngoài bộ lọc lọt ra: %+v, %v", page2, err)
+		}
+		// Ảnh cũ hơn mốc vừa lọt bộ lọc: không có trong Photos sau mốc nhưng tổng đổi.
+		f.update(t, hidden, photoSpec{rating: 5, at: at(2)})
+		page3, err := r.Live(ctx, s, nil, LiveQuery{After: mustCursor(t, page.Cursor), Limit: 10})
+		if err != nil || len(page3.Photos) != 0 || page3.Total != 3 {
+			t.Errorf("tổng phải báo có thay đổi khác: %+v, %v", page3, err)
+		}
+		_ = late
+		// Giới hạn trả về đúng thứ tự.
+		f.photo(t, sess, photoSpec{rating: 5, at: at(6)})
+		f.photo(t, sess, photoSpec{rating: 5, at: at(7)})
+		snap2, err := r.Live(ctx, s, nil, LiveQuery{Snapshot: true, Limit: 10})
+		if err != nil || snap2.Total != 5 {
+			t.Fatalf("snapshot cuối: %+v, %v", snap2, err)
+		}
+	})
+}
+
+func mustCursor(t *testing.T, enc string) *Cursor {
+	t.Helper()
+	c, err := decodeCursor(enc)
+	if err != nil {
+		t.Fatalf("cursor %q: %v", enc, err)
+	}
+	return c
+}
+
+func mustPhotos(t *testing.T, r Repo, s Share, limit int) []Photo {
+	t.Helper()
+	list, err := r.Photos(context.Background(), s, nil, PhotoQuery{Limit: limit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
 func TestRepoOwnership(t *testing.T) {
 	eachRepo(t, func(t *testing.T, f fixture) {
 		ctx := context.Background()

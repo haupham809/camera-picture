@@ -14,6 +14,8 @@ export interface ExportFiles {
     headers: Record<string, string>,
   ): Promise<{ status: number; body: string }>;
   remove(uri: string): Promise<void>;
+  /** Xoá mọi ảnh app đã ghi ra máy. Vắng ở bản build cũ. */
+  removeAll?(): Promise<void>;
 }
 
 /** `null` trên Android và trong trình duyệt: ẩn nút thay vì để nút bấm không ăn. */

@@ -16,6 +16,8 @@ import {
   type AuthResult,
   type BackupCodesResult,
   type BillingPlans,
+  type DeleteAccountRequest,
+  type DeletionInfo,
   type Entitlement,
   type OIDCSignInRequest,
   type SignInOutcome,
@@ -407,7 +409,12 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 interface RequestOptions {
   /** 401 ở đây nghĩa là "thông tin vừa gửi sai", không phải "phiên đã hết hạn". */
   credentialCheck?: boolean;
+  /** Thay thời hạn chung, cho thao tác mà máy chủ cần nhiều thời gian. */
+  timeoutMs?: number;
 }
+
+/** Máy chủ tự dừng sau 4 phút. */
+const DELETE_ACCOUNT_TIMEOUT_MS = 250_000;
 
 export class ApiClient {
   readonly tokens: TokenStore;
@@ -615,6 +622,39 @@ export class ApiClient {
 
   verifyEmail(code: string): Promise<User> {
     return this.request<User>('POST', '/v1/auth/email/verify', { code }, { credentialCheck: true });
+  }
+
+  /** Như `me`, nhưng phiên đã mất là một câu trả lời chứ không đá về màn hình đăng nhập. */
+  async sessionAlive(): Promise<boolean> {
+    try {
+      await this.request<User>('GET', '/v1/me', undefined, { credentialCheck: true });
+      return true;
+    } catch (e) {
+      if (toApiError(e).isUnauthorized) return false;
+      throw e;
+    }
+  }
+
+  /** Phải xác nhận bằng gì trước khi xoá tài khoản. */
+  deletionInfo(): Promise<DeletionInfo> {
+    return this.request<DeletionInfo>('GET', '/v1/me/deletion');
+  }
+
+  /** Xoá hẳn tài khoản. KHÔNG tự xoá token cục bộ: xem state/accountDeletion.ts. */
+  deleteAccount(req: DeleteAccountRequest): Promise<void> {
+    return this.request<void>('POST', '/v1/me/delete', req, {
+      credentialCheck: true,
+      timeoutMs: DELETE_ACCOUNT_TIMEOUT_MS,
+    });
+  }
+
+  /** Địa chỉ file dữ liệu cá nhân, để phía native tự tải: file có thể tới hàng trăm MB. */
+  accountExportSource(): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}/v1/me/export`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
   }
 
   /** Hồ sơ giao ảnh được nhúng vào mọi bản xuất. Chưa đặt thì server trả hồ sơ rỗng. */
@@ -952,7 +992,7 @@ export class ApiClient {
       timer = setTimeout(() => {
         reject(new ApiError('network', 'máy chủ không phản hồi kịp'));
         abort.abort();
-      }, this.timeoutMs);
+      }, opts.timeoutMs ?? this.timeoutMs);
     });
 
     // Đồng hồ bao cả việc đọc thân: mạng rớt giữa chừng thì header đã về từ lâu
