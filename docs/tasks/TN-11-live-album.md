@@ -7,7 +7,7 @@
 | Đợt | 4 |
 | Migration được cấp | `0038_live_album.sql` |
 | Vùng file chính | backend/internal/gallery (Go + web), mobile màn hình chia sẻ, preview tests |
-| Pull request | — |
+| Pull request | #31 |
 
 ## Vì sao
 
@@ -84,16 +84,19 @@ Quyết định:
   hết hạn, 404 đồng nhất và CSP/HTML.
 - `preview`: `npm test` (có `live-test.ts` chạy đúng `web/live.js`, và `features-test.ts` kiểm
   hợp đồng `live`), `npm run typecheck`, `vite build`; `mobile`: `npx tsc --noEmit`.
-- `itest.ts` với server thật (`ITEST_STRICT=1`): 237 đạt, 0 hỏng, 0 bỏ qua, gồm tạo link live,
+- `itest.ts` với server thật (`ITEST_STRICT=1`): 237 đạt, 0 hỏng, 0 bỏ qua trước merge;
+  sau khi merge `origin/develop` chạy lại được 242 đạt, 0 hỏng, 0 bỏ qua, gồm tạo link live,
   danh sách/info, ảnh mới lọt bộ lọc (bị loại / chưa đủ sao), tên file, HTML/CSP, mật khẩu,
   thu hồi.
-- Kiểm thêm bằng Chrome headless với server thật (script nháp ngoài repo): trang thường không
-  gọi `/live`; link live tự thêm ảnh khi đang mở viewer mà ảnh đang xem giữ nguyên; chỉ báo ảnh
-  mới; `prefers-reduced-motion` tắt animation; backoff khi chặn `/live`; thu hồi báo rõ; `?present=1`
-  tự chuyển ảnh, nhận ảnh mới, Esc/nút thoát; link mật khẩu mở khoá xong vẫn live.
+- Kiểm thêm bằng Chrome headless với server thật (script nháp ngoài repo, không commit): trang
+  thường không gọi `/live`; link live tự thêm ảnh khi đang mở viewer mà ảnh đang xem giữ nguyên;
+  chỉ báo ảnh mới; `prefers-reduced-motion` tắt animation; backoff khi chặn `/live`; thu hồi báo
+  rõ; `?present=1` tự chuyển ảnh, nhận ảnh mới, Esc/nút thoát; link mật khẩu mở khoá xong vẫn
+  live (17 mục đạt; lỗi console duy nhất là do cố ý chặn mạng và gọi link đã thu hồi).
 - `check.sh --full`: gofmt/vet/tsc/typecheck và các luật khác đạt; còn báo một mục
-  "migration mới phải đánh số liên tục từ 0034" vì script so với `develop` trong khi 0034–0037
-  thuộc các nhánh song song chưa merge; `0038_live_album.sql` là số được cấp.
+  "migration mới phải đánh số liên tục từ 0035" vì script so với `develop` (hiện mới có 0034 của
+  email recovery; các số 0035–0037 thuộc nhánh song song chưa merge); `0038_live_album.sql` là
+  số được cấp, không tự đổi.
 
 Chưa kiểm chứng:
 
