@@ -5,7 +5,7 @@
 | Trạng thái | Chưa nhận |
 | Nhánh | `feature/clients` |
 | Đợt | 2 |
-| Migration được cấp | `0036_clients.sql` |
+| Migration được cấp | `0041_clients.sql` |
 | Vùng file chính | store, api, SessionsScreen |
 | Pull request | — |
 
