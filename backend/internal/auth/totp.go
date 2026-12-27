@@ -487,7 +487,7 @@ func (s *Service) SignInWithTOTP(ctx context.Context, ticket, code, backupCode, 
 	if errors.Is(err, ErrChallengeInvalid) {
 		// Phiếu lạ vẫn tốn lượt của địa chỉ: không thì đây là chỗ rẻ nhất để dò.
 		if _, lerr := s.limits.take([]limit{
-			{keyOf("signin-client", clientip.Bucket(clientIP)), maxSignInFailuresClient},
+			{key: keyOf("signin-client", clientip.Bucket(clientIP)), max: maxSignInFailuresClient},
 		}); lerr != nil {
 			return "", User{}, lerr
 		}
@@ -535,7 +535,12 @@ func (s *Service) SignInWithTOTP(ctx context.Context, ticket, code, backupCode, 
 		}
 	}
 
-	// Yếu tố đúng, nhưng phiếu có thể vừa bị một request song song dùng mất.
+	pwHash, err := s.repo.PasswordHash(ctx, ch.UserID)
+	if err != nil && !errors.Is(err, ErrUserNotFound) {
+		return "", User{}, err
+	}
+	// Yếu tố đúng, nhưng phiếu có thể vừa bị một request song song dùng mất, hoặc bị xoá
+	// vì mật khẩu vừa đổi.
 	consumed, err := s.repo.ConsumeSignInChallenge(ctx, ticketHash, s.now())
 	if err != nil {
 		return "", User{}, err
@@ -548,7 +553,10 @@ func (s *Service) SignInWithTOTP(ctx context.Context, ticket, code, backupCode, 
 	if err != nil {
 		return "", User{}, err
 	}
-	token, err := s.issueSession(ctx, user.ID)
+	token, err := s.issuePasswordSession(ctx, user.ID, pwHash)
+	if errors.Is(err, ErrWrongCredentials) {
+		return "", User{}, ErrChallengeInvalid
+	}
 	if err != nil {
 		return "", User{}, err
 	}
@@ -642,16 +650,16 @@ func (s *Service) totpAttempt(ctx context.Context, userID, clientIP string) (att
 	}
 	k := signInKeys(email, clientIP)
 	return s.limits.take([]limit{
-		{k.client, maxSignInFailuresClient},
-		{k.pair, maxSignInFailuresPair},
-		{k.account, maxSignInFailuresAccount},
+		{key: k.client, max: maxSignInFailuresClient},
+		{key: k.pair, max: maxSignInFailuresPair},
+		{key: k.account, max: maxSignInFailuresAccount},
 	})
 }
 
 func (s *Service) setupAttempt(userID, clientIP string) (attempt, error) {
 	return s.limits.take([]limit{
-		{keyOf("totp-setup-user", userID), maxSignInFailuresPair},
-		{keyOf("totp-setup-client", clientip.Bucket(clientIP)), maxSignInFailuresClient},
+		{key: keyOf("totp-setup-user", userID), max: maxSignInFailuresPair},
+		{key: keyOf("totp-setup-client", clientip.Bucket(clientIP)), max: maxSignInFailuresClient},
 	})
 }
 

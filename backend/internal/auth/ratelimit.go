@@ -61,6 +61,8 @@ type limitKey [sha256.Size]byte
 type limit struct {
 	key limitKey
 	max int
+	// window bằng 0 là attemptWindow.
+	window time.Duration
 }
 
 type window struct {
@@ -69,7 +71,7 @@ type window struct {
 }
 
 // limiter đếm lượt trong cửa sổ CỐ ĐỊNH. Lượt bị từ chối không được đếm và không kéo dài
-// cửa sổ, nên không ai bị khoá quá attemptWindow vì một đợt thử đã dừng.
+// cửa sổ, nên không ai bị khoá quá một cửa sổ vì một đợt thử đã dừng.
 type limiter struct {
 	now  func() time.Time
 	size int
@@ -113,7 +115,11 @@ func (l *limiter) take(limits []limit) (attempt, error) {
 			l.makeRoom(now)
 		}
 		if !ok || !now.Before(w.reset) {
-			w = window{reset: now.Add(attemptWindow)}
+			d := lim.window
+			if d == 0 {
+				d = attemptWindow
+			}
+			w = window{reset: now.Add(d)}
 		}
 		w.count++
 		l.windows[lim.key] = w
@@ -180,7 +186,7 @@ func signInKeys(email, clientIP string) signInKeySet {
 }
 
 func signUpLimits(clientIP string) []limit {
-	return []limit{{keyOf("signup-client", clientip.Bucket(clientIP)), maxSignUpsClient}}
+	return []limit{{key: keyOf("signup-client", clientip.Bucket(clientIP)), max: maxSignUpsClient}}
 }
 
 // keyOf băm để khoá có độ dài cố định: email do người gọi gõ vào, dài tuỳ ý.
@@ -200,14 +206,22 @@ func keyOf(parts ...string) limitKey {
 // chỉ IP giữ được chủ tài khoản ở ngoài cửa bao lâu tuỳ thích.
 func (s *Service) admitSignIn(ctx context.Context, email, clientIP string) (attempt, error) {
 	k := signInKeys(email, clientIP)
-	own := []limit{{k.client, maxSignInFailuresClient}, {k.pair, maxSignInFailuresPair}}
+	return s.takeOrKnown(ctx, []limit{
+		{key: k.client, max: maxSignInFailuresClient},
+		{key: k.pair, max: maxSignInFailuresPair},
+	}, limit{key: k.account, max: maxSignInFailuresAccount}, email, clientIP)
+}
 
-	a, err := s.limits.take(append(own, limit{k.account, maxSignInFailuresAccount}))
+// takeOrKnown tính một lượt vào own và account. Chỉ riêng account đã đầy thì địa chỉ từng
+// đăng nhập vào tài khoản vẫn được đi tiếp, trong giới hạn own.
+func (s *Service) takeOrKnown(ctx context.Context, own []limit, account limit, email, clientIP string) (attempt, error) {
+	a, err := s.limits.take(append(own[:len(own):len(own)], account))
 	var re RateLimitError
-	if !errors.As(err, &re) || re.blocked != k.account {
+	if !errors.As(err, &re) || re.blocked != account.key {
 		return a, err
 	}
-	known, kerr := s.repo.ClientKnown(ctx, k.pair[:], s.now().Add(-KnownClientTTL))
+	pair := signInKeys(email, clientIP).pair
+	known, kerr := s.repo.ClientKnown(ctx, pair[:], s.now().Add(-KnownClientTTL))
 	if kerr != nil || !known {
 		return attempt{}, err
 	}
