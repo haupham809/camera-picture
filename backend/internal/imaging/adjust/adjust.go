@@ -82,6 +82,14 @@ type Adjustments struct {
 	HSLMagentaHue float64 `json:"hslMagentaHue"`
 	HSLMagentaSat float64 `json:"hslMagentaSat"`
 	HSLMagentaLum float64 `json:"hslMagentaLum"`
+
+	// Đường cong tông màu: tổng rồi R, G, B. nil là đường thẳng y = x.
+	// Không đưa vào JSON của Adjustments vì overrides là map riêng, còn golden
+	// riêng của đường cong tự ghi điểm đã chuẩn hoá.
+	ToneCurve      *ToneCurve `json:"-"`
+	ToneCurveRed   *ToneCurve `json:"-"`
+	ToneCurveGreen *ToneCurve `json:"-"`
+	ToneCurveBlue  *ToneCurve `json:"-"`
 }
 
 // Neutral là trạng thái chưa chỉnh gì.
@@ -115,7 +123,13 @@ func FromOverrides(m map[string]any) Adjustments {
 		}
 		return math.Min(max, math.Max(min, v))
 	}
+	master, red, green, blue := curveFromOverrides(m)
 	return Adjustments{
+		ToneCurve:      master,
+		ToneCurveRed:   red,
+		ToneCurveGreen: green,
+		ToneCurveBlue:  blue,
+
 		Amount:      get("amount", 0, 1, 1),
 		Exposure:    get("exposure", -MaxExposure, MaxExposure, 0),
 		Contrast:    get("contrast", -1, 1, 0),
@@ -240,6 +254,9 @@ func (a Adjustments) Tone(r, g, b float64) (float64, float64, float64) {
 	r, g, b = clamp01(r), clamp01(g), clamp01(b)
 	if shifts := a.hslShifts(); shifts != ([8][3]float64{}) {
 		r, g, b = applyHSL(r, g, b, shifts)
+	}
+	if a.hasCurves() {
+		r, g, b = a.applyCurves(r, g, b)
 	}
 	return r, g, b
 }

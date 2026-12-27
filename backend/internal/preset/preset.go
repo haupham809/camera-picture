@@ -35,11 +35,26 @@ type Preset struct {
 	// Version là phiên bản CẤU TRÚC (protocol.PresetVersion), không phải số lần sửa.
 	Version int
 	// Basic là bộ thanh chỉnh màu người dùng lưu lại, cùng khoá và đơn vị với
-	// Edit.overrides (docs/adjustments.md). nil nghĩa là đây là preset LUT.
-	Basic     map[string]float64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	// Edit.overrides (docs/adjustments.md). nil nghĩa là preset LUT (trừ khi có
+	// đường cong — xem IsLook).
+	Basic map[string]float64
+	// Đường cong tông màu, cùng khoá và đơn vị với Edit.overrides. Vắng là y = x.
+	ToneCurve      [][2]float64
+	ToneCurveRed   [][2]float64
+	ToneCurveGreen [][2]float64
+	ToneCurveBlue  [][2]float64
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
+
+// HasToneCurve cho biết preset có ít nhất một đường cong không rỗng.
+func (p Preset) HasToneCurve() bool {
+	return len(p.ToneCurve) > 0 || len(p.ToneCurveRed) > 0 ||
+		len(p.ToneCurveGreen) > 0 || len(p.ToneCurveBlue) > 0
+}
+
+// IsLook: preset mang màu chỉnh (thanh và/hoặc đường cong), không có LUT.
+func (p Preset) IsLook() bool { return p.Basic != nil || p.HasToneCurve() }
 
 // LUT là ảnh hald đã mã hoá PNG kèm dấu vân tay nội dung.
 type LUT struct {
