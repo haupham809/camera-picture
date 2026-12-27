@@ -7,7 +7,7 @@
 | Đợt | 2 |
 | Migration được cấp | — |
 | Vùng file chính | imaging, mobile/src/color |
-| Pull request | — |
+| Pull request | #32 |
 
 ## Vì sao
 
