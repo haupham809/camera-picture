@@ -69,7 +69,10 @@ Mọi tham số bằng 0 thì **không đổi một bit nào**.
 6. clamp về [0,1]
 ```
 
-Sau đó mới tới LUT: `mix(c, lut(c), amount)`.
+Sau bước 6 là đường cong tông màu (bước 7, xem mục “Đường cong tông màu”), rồi mới
+tới LUT: `mix(c, lut(c), amount)`, sau cùng là tối góc và hạt phim (xem mục “Tối góc
+và hạt phim (TN-03)”). Thứ tự tổng thể: màu bước 1–6 → đường cong tông màu → LUT →
+tối góc → hạt phim → clamp `[0,1]`.
 
 ### Bộ pha màu HSL
 
@@ -248,8 +251,13 @@ Toàn bộ pipeline màu của một pixel:
 7. **Đường cong tông màu**: đường tổng lên cả ba kênh `r, g, b`, rồi đường đỏ
    lên `r`, đường lục lên `g`, đường lam lên `b`; clamp `[0,1]`
 8. LUT: `mix(c, lut(c), amount)`
+9. **Tối góc** (TN-03): hệ số nhân theo toạ độ khung sau cắt
+10. **Hạt phim** (TN-03): hệ số nhân từ mẫu hạt cố định của ảnh, rồi clamp `[0,1]`
 
-Không có bước nào trước bước 7 bị đổi công thức hay thứ tự. Trong SkSL, đường
+Không có bước nào trước bước 7 bị đổi công thức hay thứ tự. Hai bước 9–10 của
+TN-03 đứng sau LUT (server: `applyVignetteGrain` chạy trên `dst` sau bước LUT;
+shader: `vignetteGrainColor` gọi sau `mix(c, lut, amount)`), chi tiết ở mục
+“Tối góc và hạt phim (TN-03)”. Trong SkSL, đường
 cong đứng ngay sau khối HSL, trước `return` của `adjustColor`; shader `GRADE_SKSL`
 vẫn tra LUT sau `adjustColor` như cũ. Bản xuất server dùng cùng `adjust.Tone`
 (mà `grader.at` gọi) rồi mới tra LUT, nên ảnh xuất theo đúng thứ tự này.
@@ -293,3 +301,162 @@ dán. `preview/adjust-test.ts` vẫn kiểm `golden.json` cũ.
 - Nguồn JPEG 8-bit: đường cong dốc mạnh làm lộ banding giống các bước còn lại.
 - Đường cong chỉ có tối đa 8 điểm mỗi kênh (đủ cho chữ S, dải tông, chỉnh màu
   kênh); điểm điều khiển lưu trong JSON chứ không phải file riêng.
+
+## Tối góc và hạt phim (TN-03)
+
+Bảy khoá nằm phẳng trong `Edit.overrides`, cùng đường với các thanh chỉnh màu: đi
+vào sanitize, preset Basic, màu buổi chụp, chép/dán look, lịch sử chỉnh sửa và
+`look.Check`. Khoá lạ vẫn bị bỏ qua; thiếu, sai kiểu, NaN hay vô cực lấy mặc định;
+ngoài khoảng thì kẹp; chỉ nhận số, không nhận chuỗi số.
+
+| Khoá | Khoảng | Mặc định | Ý nghĩa của giá trị dương |
+|---|---|---|---|
+| `vignetteAmount` | -1..1 | 0 | Tối bốn góc; âm làm sáng góc |
+| `vignetteMidpoint` | -1..1 | 0 | Đẩy vùng bắt đầu tối ra xa tâm |
+| `vignetteRoundness` | -1..1 | 0 | -1: ellipse bám khung; +1: tròn chạm hai cạnh dài |
+| `vignetteFeather` | -1..1 | 0 | Chuyển tiếp rộng, mềm hơn |
+| `grainAmount` | 0..1 | 0 | Cường độ hạt phim |
+| `grainSize` | -1..1 | 0 | Hạt to hơn (tần số ô giảm); âm: hạt nhỏ hơn |
+| `grainRoughness` | -1..1 | 0 | Thêm octave tần số cao, gắt hơn |
+
+Cường độ bằng 0 thì các tham số phụ của hiệu ứng đó không có tác dụng: nhóm đó
+được coi là trung tính (như `amount` LUT khi không có LUT). Khi cả `vignetteAmount`
+và `grainAmount` bằng 0, ảnh **không đổi một bit nào**: phép tính bị bỏ qua hoàn
+toàn, không nhân với 1.
+
+### Công thức
+
+Toạ độ là toạ độ CHUẨN HOÁ của khung **SAU khi cắt và xoay** (ảnh người xem thấy).
+Với pixel `(x, y)` trong khung đầu ra `W×H`, dùng tâm pixel:
+`u = (x + 0.5) / W`, `v = (y + 0.5) / H`; `aspectX = W / min(W,H)`,
+`aspectY = H / min(W,H)`. Cả hai hiệu ứng làm việc trên sRGB đã mã hoá trong
+`[0,1]` như bước 6 và LUT, và là phép nhân trên cả ba kênh nên không đổi sắc độ.
+
+**Tối góc** (hệ số nhân `factor`):
+
+```
+ux = (u − 0.5)·2 ,  vy = (v − 0.5)·2
+dRect   = sqrt(ux² + vy²)                     ellipse bám khung, mép = 1
+m       = max(aspectX, aspectY)
+dCircle = sqrt((ux·aspectX/m)² + (vy·aspectY/m)²)   đường tròn chạm cạnh dài
+w       = 0.5·(roundness + 1)
+d       = dRect·(1 − w) + dCircle·w
+mid     = 0.75 + 0.35·midpoint                ∈ [0.40, 1.10]
+fw      = 0.50 + 0.30·feather                 ∈ [0.20, 0.80]
+t       = clamp((d − (mid − 0.5·fw)) / fw, 0, 1)
+smooth  = t²·(3 − 2t)
+factor  = 1 − vignetteAmount·smooth
+```
+
+Ở tâm `d = 0` nên `factor = 1` đúng; mặc định `midpoint = feather = 0` bắt đầu
+tối từ `d = 0.5` và đạt tối đa ở `d = 1` (giữa cạnh khung), bốn góc (`d ≥ 1.41`)
+đã bão hoà. `vignetteAmount` âm cho `factor > 1`, làm sáng góc (vẫn kẹp cuối về
+`[0,1]`).
+
+**Hạt phim** (hệ số nhân `grain`): toạ độ đổi sang đơn vị cạnh NGẮN của khung
+(`aspectX`, `aspectY` là số đơn vị đó trên mỗi cạnh), rồi lấy lưới ô:
+
+```
+freq = 280 · 2^(grainSize)                    ∈ [140, 560] ô trên cạnh ngắn
+cx = (u − 0.5)·aspectX·freq ,  cy = (v − 0.5)·aspectY·freq
+```
+
+Tại mỗi điểm lấy **nhiễu giá trị** (value noise) hai octave. Hàm băm một ô
+`(ix, iy)` (số nguyên, có thể âm) với `mod(a, b) = a − b·floor(a/b)`:
+
+```
+x = mod(ix, 251) ,  y = mod(iy, 241)
+h = mod(x·131 + y·197 + s1 + salt·53, 8191)
+h = mod(h·97 + s2, 8191)
+h = mod(h·67 + 13 + s3, 8191)
+hash = h / 8191                                ∈ [0,1)
+```
+
+`(s1, s2, s3)` là seed ảnh (dưới đây). Nhiễu giá trị tại `(cx, cy)` nội suy mượt
+giữa bốn ô quanh nó bằng `smoothstep` (`fx²(3−2fx)`), đưa về `[-1, 1]`. Gọi
+`n1` là nhiễu ở `(cx, cy)` với `salt = 1`, `n2` ở `(2cx + 17, 2cy + 31)` với
+`salt = 2`; `rw = 0.5·(roughness + 1)`:
+
+```
+n     = (n1 + rw·n2) / (1 + rw)                ∈ [-1, 1]
+grain = 1 + 0.25·grainAmount·n
+```
+
+Biên độ tối đa ±25% độ sáng khi `grainAmount = 1`. Phép nhân giữ màu đen tuyệt đối
+ở lại đúng 0 (không sinh hạt sáng trên nền đen) và hạt có cả điểm sáng lẫn tối.
+
+**Vì sao băm bằng số nguyên nhỏ thay vì `sin`/`uint`:** SkSL không có `uint` và
+không cho toán tử bit; `sin` của float32 khác float64 đủ để mẫu hạt lệch. Mọi phép
+nhân/số hạng trong hàm băm ở đây nhỏ hơn 2²⁴ nên float32 trên GPU tính **chính xác
+như** float64 của Go/JS trước bước chia — ba bản cho cùng một mẫu hạt, không chỉ
+gần đúng. `mod` theo `floor` và các hằng `251/241/8191` được chọn để phép chia
+không bao giờ rơi sát biên làm tròn.
+
+### Seed và kích thước hạt
+
+Seed = **FNV-1a 32-bit trên UTF-8 của id ảnh** (`SeedFromImageID` / `seedFromImageId`),
+tách thành `s1 = seed mod 8191`, `s2 = ⌊seed/8191⌋ mod 8191`, `s3 = ⌊seed/8191²⌋ mod 8191`
+để truyền vào shader dưới dạng float. Không dùng thời gian, số ngẫu nhiên hay nội
+dung file:
+
+- **Vì sao id ảnh, không phải hash nội dung:** bản xem trước trên máy có thể là file
+  thumb/preview khác byte với file gốc server đọc, nhưng cả hai luôn có chung
+  `ImageRecord.id`. Server nhận id qua `export.Payload.ImageID` (worker lấy từ job,
+  album lấy từ `RenderRequest`), thiết bị truyền `imageId` vào `GradedImage` và
+  `renderGraded`. Cùng ảnh xuất lại bao nhiêu lần, ở server hay trên máy, đều ra
+  đúng một mẫu hạt.
+- **Không phụ thuộc kích thước xuất:** mọi toạ độ và tần số đều chuẩn hoá theo
+  khung đầu ra, không theo số pixel. Xuất 1000px hay 3000px cùng tỉ lệ ảnh thì tại
+  cùng `(u, v)` ra đúng cùng hệ số vignette và hạt; ô hạt to lên theo ảnh nên cỡ
+  hạt tương đối với khung không đổi (như hạt phim thật). Hai tỉ lệ khác nhau chỉ
+  khác `aspectX/aspectY` và khung sau cắt.
+- **Quan hệ với crop:** khung chuẩn hoá là ảnh sau cắt/xoay. Cắt lại thì tâm tối
+  góc là tâm khung mới và mẫu hạt neo theo khung mới (cùng seed, toạ độ khác vì
+  khung khác). Trên thiết bị, shader chạy theo toạ độ pixel ảnh gốc nên uniform
+  `vgMapX/vgMapY` đưa toạ độ cục bộ của shader về `(u, v)` của khung sau cắt
+  (`cropOutputMap` khi có crop, `coverOutputMap` khi chỉ hiển thị ảnh đầy đủ vào
+  hộp, `outputNormalizedMap` khi xuất ảnh). Nhờ vậy phần ảnh bị hộp hiển thị cắt
+  mất (fit cover khi tỉ lệ hộp khác ảnh) không làm lệch tâm tối góc so với file xuất.
+
+### Thứ tự áp dụng
+
+```
+màu (bước 1–6) → đường cong tông màu (bước 7) → LUT mix → tối góc → hạt phim → clamp [0,1]
+```
+
+Trên server: `export.Render` dựng ảnh đã cắt/xoay và đã chỉnh màu (bước 1–7) + LUT
+vào `dst`, rồi `applyVignetteGrain` chạy một lượt trên `dst` (trước khi vẽ logo/chữ
+đóng dấu, để dấu không bị hạt). Trên shader: `vignetteGrainColor(graded, xy)` gọi
+sau `adjustColor` (đã gồm đường cong bước 7) và `mix(c, lut, amount)`, trước khi
+nhân alpha (màu trong suốt ở lại 0). Tối góc và hạt đều là phép nhân nên thứ tự giữa chúng không đổi kết quả; đặt
+sau LUT để LUT không khuếch đại hạt và tối góc tác động đều lên màu cuối.
+
+### Kiểm tra trôi lệch
+
+Số vàng riêng: `backend/internal/imaging/adjust/testdata/vignette_grain_golden.json`
+(do `go test ./internal/imaging/adjust -update` sinh; không đụng `golden.json` của bộ
+chỉnh màu cũ).
+
+| Bản | Test | Ngưỡng |
+|---|---|---|
+| Go | `go test ./internal/imaging/adjust ./internal/export` | 1e-6 (công thức); 4 mức 8-bit cho ảnh JPEG xuất thật |
+| TypeScript CPU | `cd preview && npx tsx vignette-grain-test.ts` | 1e-6 |
+| SkSL (CanvasKit) | cùng lệnh trên | < 1 mức 8-bit; đo được tối đa ~0,24 mức |
+| Tắt hết (cả hai cường độ 0) | Go: ảnh xuất giống từng byte; TS: từng bit; SkSL: < 0,01 mức | — |
+
+Dung sai SkSL ~0,24 mức đến từ việc `GRADE_SKSL` giữ màu trong `half` 16-bit khi
+đi qua `adjustColor`/LUT, không từ hàm băm (hàm băm tính trong float32 đúng như Go).
+Ảnh JPEG xuất thật lệch công thức tối đa vài mức vì (a) `applyVignetteGrain` chạy
+trên `dst` 8-bit đã lượng tử (`quantize8` sau màu/LUT), (b) nén JPEG lossy. So
+cùng một ảnh giữa preview và bản xuất server nên dùng ảnh phẳng hoặc nhìn bằng mắt;
+bài `TestExportPipelineMatchesSpatialFormula` khoá phần (a) trong 4 mức.
+
+### Giới hạn
+
+- Bản xem trước trên trình duyệt (`GradedImage.web.tsx`) xấp xỉ màu bằng CSS và bỏ
+  qua tối góc/hạt như bộ HSL; giá trị vẫn được lưu và đi vào shader trên máy thật.
+- Hạt không ghi sang sidecar XMP (`crs:*`) vì Adobe không có trường tương đương
+  cùng công thức.
+- `grainSize`/`grainRoughness`/`vignetteRoundness` khác 0 nhưng cường độ tương ứng
+  bằng 0 được coi là không chỉnh (trung tính); slider vẫn giữ giá trị để người dùng
+  kéo cường độ lên là thấy ngay.

@@ -54,6 +54,7 @@ export interface DeviceExportDeps {
     amount: number,
     a: Adjustments,
     crop: Crop | null,
+    imageId?: string,
   ): Promise<RenderedImage>;
   /** Kết thúc khi người dùng đóng bảng chia sẻ. */
   share(fileUri: string, title: string): Promise<unknown>;
@@ -170,7 +171,7 @@ export class DeviceExporter {
     const uri = await this.deps.resolveUri(shot.uri);
     if (!uri) throw new UserError('Chưa có bản xem trước của ảnh này trên máy.');
     const rendered = await asUserError('Không dựng được ảnh', () =>
-      this.deps.render(uri, lutUri, shot.amount, shot.adjustments, shot.crop ?? null),
+      this.deps.render(uri, lutUri, shot.amount, shot.adjustments, shot.crop ?? null, shot.imageId),
     );
     const profile = this.deps.deliveryProfile?.() ?? null;
     if (!profile || profileIsEmpty(profile)) return rendered;

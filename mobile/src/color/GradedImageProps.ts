@@ -41,6 +41,9 @@ export interface GradedImageProps {
    *  có thì hiện đúng vùng đã cắt (giữ tỉ lệ khung cắt) — cùng hình học với bản
    *  xuất của server (xem color/crop.ts). */
   crop?: Crop | null;
+  /** Id ổn định của ảnh (ImageRecord.id), dùng làm seed hạt phim. Phải là cùng id
+   *  bản xuất server dùng để hạt trên màn hình khớp hạt trong file xuất. */
+  imageId?: string;
   /** Chế độ đang kéo khung cắt: vẫn vẽ cả ảnh đầy đủ cover vào hộp, nhưng nội
    *  dung xoay và tự phóng to ngay dưới khung cắt để thấy trước kết quả. */
   cropFrame?: boolean;

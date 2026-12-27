@@ -72,6 +72,9 @@ type Payload struct {
 	// chỉ dùng cho album, và ảnh logo có thể tới vài MB — không chỗ nào cần nhét nó
 	// vào payload lưu trong hàng đợi.
 	WatermarkLogo *Logo `json:"-"`
+	// ImageID chỉ dùng để sinh seed hạt phim, không ghi vào payload của việc xuất:
+	// worker và album gán từ id ảnh đang dựng để hạt khớp bản xem trước trên máy.
+	ImageID string `json:"-"`
 }
 
 // Logo là logo đã chuẩn hoá (PNG) kèm vị trí đóng lên ảnh album.
