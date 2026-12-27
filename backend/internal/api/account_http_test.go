@@ -30,8 +30,6 @@ import (
 	"github.com/hauph/camera/backend/internal/store/memory"
 )
 
-const testPassword = "mat-khau-du-dai-12"
-
 // accountEnv là server có đủ hai nhà cung cấp đăng nhập giả.
 type accountEnv struct {
 	srv   *Server

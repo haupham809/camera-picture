@@ -17,6 +17,7 @@ import type {
 } from '../account/types';
 import type { StorageOptionView } from './types';
 import { DeleteAccountSection, type DeletionActions } from './DeleteAccountSection';
+import { CredentialsSection, type CredentialsActions } from './CredentialsSection';
 import { TotpSection, type TotpActions } from './TotpSection';
 
 export interface DriveActions {
@@ -83,6 +84,7 @@ export function StorageScreen({
   drive,
   account,
   delivery,
+  credentials,
   totp,
   deletion,
   audit,
@@ -107,6 +109,7 @@ export function StorageScreen({
   account?: AccountActions;
   /** Vắng khi máy chủ chưa bật hồ sơ giao ảnh — ẩn cả phần. */
   delivery?: DeliveryActions;
+  credentials?: CredentialsActions | null;
   /** null/thiếu khi máy chủ chưa bật TOTP — phần bảo mật không hiện. */
   totp?: TotpActions | null;
   deletion?: DeletionActions | null;
@@ -238,6 +241,7 @@ export function StorageScreen({
         </Notice>
 
         {delivery ? <DeliverySection delivery={delivery} /> : null}
+        {credentials ? <CredentialsSection actions={credentials} /> : null}
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
         {audit ? <AuditSection audit={audit} /> : null}
         {demo ? <DemoSection demo={demo} /> : null}

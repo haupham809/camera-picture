@@ -70,6 +70,8 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		`INSERT INTO auth_totp (user_id, secret_enc, confirmed_at) VALUES (:user, 'BIMAT-totp', now())`,
 		`INSERT INTO auth_totp_backup_codes (user_id, salt, hash) VALUES (:user, 'BIMAT-salt', 'BIMAT-hash')`,
 		`INSERT INTO auth_totp_challenges (ticket_hash, user_id, expires_at) VALUES ('BIMAT-phieu-NAME', :user, now())`,
+		`INSERT INTO auth_email_codes (user_id, purpose, email, code_hash, expires_at)
+		 VALUES (:user, 'reset', 'NAME@example.test', 'BIMAT-macode-NAME', now() + interval '15 minutes')`,
 		`INSERT INTO storage_links (user_id, provider, refresh_token_enc) VALUES (:user, 'google_drive', 'BIMAT-drive')`,
 		`INSERT INTO entitlements (platform, transaction_id, user_id, product_id, storage_bytes, expires_at)
 		 VALUES ('apple', 'tx-NAME', :user, 'goi', 1, now())`,
@@ -244,6 +246,7 @@ var exportExcluded = map[string]string{
 	"user_passwords":          "chỉ có hash",
 	"auth_totp_backup_codes":  "chỉ có hash",
 	"auth_totp_challenges":    "phiếu đăng nhập sống vài phút",
+	"auth_email_codes":        "chỉ có hash của mã email đang chờ",
 	"gallery_viewer_sessions": "phiên của khách xem",
 	"gallery_hits":            "bộ đếm chống dò, khoá là hash địa chỉ của khách",
 }

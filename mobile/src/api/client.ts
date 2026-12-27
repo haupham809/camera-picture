@@ -10,6 +10,7 @@ import type { DeliveryProfile } from '../export/jpegMeta';
 import { contactSheetPath, type ContactSheetOptions } from './contactSheet';
 import {
   isMfaChallenge,
+  type AccountStatus,
   type AuthErrorCode,
   type AuthProviders,
   type AuthResult,
@@ -579,8 +580,43 @@ export class ApiClient {
     this.tokens.set(null);
   }
 
-  me(): Promise<User> {
-    return this.request<User>('GET', '/v1/me');
+  me(): Promise<AccountStatus> {
+    return this.request<AccountStatus>('GET', '/v1/me');
+  }
+
+  // --- quên mật khẩu, xác minh email, đổi mật khẩu ---
+
+  /** Xin mã đặt lại. Server trả lời như nhau dù email có tài khoản hay không. */
+  forgotPassword(email: string): Promise<void> {
+    return this.request<void>('POST', '/v1/auth/password/forgot', { email });
+  }
+
+  /** Không trả phiên: phải `signIn` lại, và tài khoản bật TOTP vẫn qua bước hai. */
+  resetPassword(email: string, code: string, newPassword: string): Promise<void> {
+    return this.request<void>(
+      'POST',
+      '/v1/auth/password/reset',
+      { email, code, newPassword },
+      { credentialCheck: true },
+    );
+  }
+
+  /** Thu hồi mọi phiên KHÁC; phiên này giữ nguyên. */
+  changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    return this.request<void>(
+      'POST',
+      '/v1/auth/password/change',
+      { currentPassword, newPassword },
+      { credentialCheck: true },
+    );
+  }
+
+  sendVerifyEmail(): Promise<void> {
+    return this.request<void>('POST', '/v1/auth/email/verify/send');
+  }
+
+  verifyEmail(code: string): Promise<User> {
+    return this.request<User>('POST', '/v1/auth/email/verify', { code }, { credentialCheck: true });
   }
 
   /** Như `me`, nhưng phiên đã mất là một câu trả lời chứ không đá về màn hình đăng nhập. */

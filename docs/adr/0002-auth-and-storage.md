@@ -94,6 +94,27 @@ cách lấy lại. Đây là lỗi rất hay gặp.
 Cạm bẫy riêng của email ẩn: Apple cấp địa chỉ relay `@privaterelay.appleid.com`.
 Không được coi email là khoá định danh chính — `sub` mới là khoá ổn định.
 
+### Đặt lại mật khẩu và xác minh email
+
+Mã gửi qua email chứng minh một điều duy nhất: người gõ mã đọc được hộp thư đó. Mọi quy tắc
+dưới đây là hệ quả của việc không để nó chứng minh nhiều hơn thế.
+
+- **Mã, không phải liên kết.** Liên kết cần tên miền, universal link và một trang web.
+- **Ai được đặt lại:** tài khoản có email đã xác minh, hoặc tài khoản có mật khẩu (email là
+  tên đăng nhập). Tài khoản Apple/Google mà nhà cung cấp không xác nhận email thì không: chủ
+  hộp thư có thể là người khác.
+- **Đặt lại thành công thì email thành đã xác minh**, nên từ đó quy tắc tự ghép nhận phía
+  này. Cùng lúc, nếu trước đó CHƯA xác minh, mọi danh tính Apple/Google đang gắn bị gỡ: người
+  đăng ký trước bằng email của nạn nhân có thể đã gắn Google của họ. Google của chính chủ tự
+  ghép lại ở lần đăng nhập sau.
+- **Tài khoản bật TOTP là ngoại lệ:** đặt lại chỉ đổi mật khẩu. Ai chiếm được hộp thư đều lập
+  được tài khoản Google bằng email đó, mà đường Google không hỏi TOTP; vì vậy danh tính mới
+  cũng không bao giờ được tự ghép vào tài khoản bật TOTP.
+- **Không để lộ email nào có tài khoản:** request chỉ xếp hàng, việc tra cứu diễn ra ở nền.
+
+Chưa xử lý: nơi lưu trữ (ví dụ Drive) mà người đăng ký trước đã liên kết vẫn còn sau khi đặt
+lại. Gỡ nó sẽ làm hỏng album của mọi người dùng thật chưa xác minh email.
+
 ### Lưu trữ: nhà cung cấp cắm được, người dùng chọn
 
 Bốn lựa chọn, cùng một interface:

@@ -81,6 +81,7 @@ var disclosed = map[string]string{
 	"auth_totp":                 "khoá bí mật đã mã hoá",
 	"auth_totp_backup_codes":    "bản băm của mã dự phòng",
 	"auth_totp_challenges":      "phiếu đăng nhập tạm",
+	"auth_email_codes":          "Mã đặt lại mật khẩu và xác minh email",
 	"sessions":                  "tên khách bạn nhập",
 	"images":                    "tên file, định dạng, dung lượng",
 	"cameras":                   "hãng, đời máy, phiên bản firmware",

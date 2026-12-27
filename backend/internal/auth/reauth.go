@@ -166,8 +166,8 @@ func (s *Service) confirmWithOIDC(ctx context.Context, userID string, in Reauth,
 		return fmt.Errorf("%w: %q", ErrProviderNotConfigured, first.Provider)
 	}
 	attempt, err := s.limits.take([]limit{
-		{keyOf("reauth-user", userID), maxSignInFailuresPair},
-		{keyOf("reauth-client", clientip.Bucket(clientIP)), maxSignInFailuresClient},
+		{key: keyOf("reauth-user", userID), max: maxSignInFailuresPair},
+		{key: keyOf("reauth-client", clientip.Bucket(clientIP)), max: maxSignInFailuresClient},
 	})
 	if err != nil {
 		return err

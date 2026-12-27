@@ -23,6 +23,14 @@ export interface AuthProviders {
   readonly password: boolean;
   readonly apple: boolean;
   readonly google: boolean;
+  /** Máy chủ gửi được email: quên mật khẩu và xác minh email dùng được. Vắng với máy chủ cũ. */
+  readonly email?: boolean;
+}
+
+/** GET /v1/me */
+export interface AccountStatus extends User {
+  /** `false` với tài khoản chỉ đăng nhập bằng Apple/Google. */
+  readonly hasPassword: boolean;
 }
 
 export interface AuthResult {

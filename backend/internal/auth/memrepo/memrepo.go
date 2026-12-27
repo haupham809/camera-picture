@@ -7,6 +7,7 @@
 package memrepo
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sync"
@@ -33,6 +34,13 @@ type Repo struct {
 	totp       map[string]*totpEntry
 	challenges map[string]*challengeEntry
 	backupSeq  int64
+
+	emailCodes map[string]*emailCodeEntry // khoá: userID\x00mục đích
+}
+
+type emailCodeEntry struct {
+	auth.EmailCode
+	attempts int
 }
 
 type totpEntry struct {
@@ -71,6 +79,7 @@ func New(now func() time.Time) *Repo {
 		now:        now,
 		totp:       map[string]*totpEntry{},
 		challenges: map[string]*challengeEntry{},
+		emailCodes: map[string]*emailCodeEntry{},
 	}
 }
 
@@ -240,6 +249,8 @@ func (r *Repo) DeleteUser(_ context.Context, userID string) error {
 	}
 	delete(r.passwords, userID)
 	delete(r.totp, userID)
+	delete(r.emailCodes, emailCodeKey(userID, auth.PurposeReset))
+	delete(r.emailCodes, emailCodeKey(userID, auth.PurposeVerify))
 	for k, rec := range r.identities {
 		if rec.UserID == userID {
 			delete(r.identities, k)
@@ -467,6 +478,113 @@ func (r *Repo) ConsumeSignInChallenge(_ context.Context, ticketHash []byte, _ ti
 		return false, nil
 	}
 	ch.consumed = true
+	return true, nil
+}
+
+// --- mã gửi qua email ---
+
+func emailCodeKey(userID string, p auth.CodePurpose) string { return userID + "\x00" + string(p) }
+
+func (r *Repo) SaveEmailCode(_ context.Context, code auth.EmailCode) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.emailCodes[emailCodeKey(code.UserID, code.Purpose)] = &emailCodeEntry{EmailCode: code}
+	return nil
+}
+
+func (r *Repo) ClaimEmailCode(_ context.Context, purpose auth.CodePurpose, email string, now time.Time) (auth.EmailCode, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	id, ok := r.byEmail[email]
+	if !ok {
+		return auth.EmailCode{}, auth.ErrEmailCodeInvalid
+	}
+	e, ok := r.emailCodes[emailCodeKey(id, purpose)]
+	if !ok || e.Email != email || !now.Before(e.ExpiresAt) || e.attempts >= auth.MaxEmailCodeAttempts {
+		return auth.EmailCode{}, auth.ErrEmailCodeInvalid
+	}
+	e.attempts++
+	return e.EmailCode, nil
+}
+
+// takeEmailCode xoá mã nếu nó vẫn là mã đang chờ. Người gọi giữ mu.
+func (r *Repo) takeEmailCode(code auth.EmailCode, at time.Time) bool {
+	key := emailCodeKey(code.UserID, code.Purpose)
+	e, ok := r.emailCodes[key]
+	if !ok || !bytes.Equal(e.Hash, code.Hash) || !at.Before(e.ExpiresAt) || r.users[code.UserID].Email != e.Email {
+		return false
+	}
+	delete(r.emailCodes, key)
+	return true
+}
+
+func (r *Repo) revokeSignIns(userID string, keep []byte) {
+	for k, rec := range r.sessions {
+		if rec.UserID == userID && k != sessionKey(keep) {
+			delete(r.sessions, k)
+		}
+	}
+	for k, ch := range r.challenges {
+		if ch.userID == userID {
+			delete(r.challenges, k)
+		}
+	}
+	delete(r.emailCodes, emailCodeKey(userID, auth.PurposeReset))
+}
+
+func (r *Repo) ResetPassword(_ context.Context, code auth.EmailCode, newHash []byte, at time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if !r.takeEmailCode(code, at) {
+		return false, nil
+	}
+	r.passwords[code.UserID] = newHash
+	key := identityKey(auth.ProviderPassword, code.Email)
+	if _, taken := r.identities[key]; !taken {
+		r.identities[key] = auth.IdentityRecord{
+			UserID: code.UserID, Provider: auth.ProviderPassword, Subject: code.Email, Email: code.Email,
+		}
+	}
+	u := r.users[code.UserID]
+	if e, ok := r.totp[code.UserID]; !u.EmailVerified && !(ok && e.confirmed) {
+		u.EmailVerified = true
+		r.users[u.ID] = u
+		for k, rec := range r.identities {
+			if rec.UserID == u.ID && rec.Provider != auth.ProviderPassword {
+				delete(r.identities, k)
+			}
+		}
+	}
+	r.revokeSignIns(code.UserID, nil)
+	delete(r.emailCodes, emailCodeKey(code.UserID, auth.PurposeVerify))
+	return true, nil
+}
+
+func (r *Repo) ChangePassword(_ context.Context, userID string, oldHash, newHash, keepSession []byte, _ time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if old, ok := r.passwords[userID]; !ok || !bytes.Equal(old, oldHash) {
+		return false, nil
+	}
+	r.passwords[userID] = newHash
+	r.revokeSignIns(userID, keepSession)
+	return true, nil
+}
+
+func (r *Repo) ConfirmEmail(_ context.Context, code auth.EmailCode, at time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if !r.takeEmailCode(code, at) {
+		return false, nil
+	}
+	u := r.users[code.UserID]
+	u.EmailVerified = true
+	r.users[u.ID] = u
 	return true, nil
 }
 

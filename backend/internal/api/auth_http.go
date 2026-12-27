@@ -182,6 +182,8 @@ func (s *Server) authProviders(w http.ResponseWriter, _ *http.Request) {
 		"password": true,
 		"apple":    s.auth.Configured(auth.ProviderApple),
 		"google":   s.auth.Configured(auth.ProviderGoogle),
+		// App ẩn "Quên mật khẩu?" và phần xác minh email khi máy chủ không gửi được thư.
+		"email": s.auth.MailConfigured(),
 	})
 }
 
@@ -242,7 +244,12 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return
 	}
-	respond(w, http.StatusOK, toPayload(user))
+	has, err := s.auth.HasPassword(r.Context(), user.ID)
+	if err != nil {
+		s.failAuth(w, err)
+		return
+	}
+	respond(w, http.StatusOK, mePayload{userPayload: toPayload(user), HasPassword: has})
 }
 
 // failAuth ánh xạ lỗi tầng auth sang mã HTTP.
@@ -251,6 +258,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 // phân biệt "email chưa đăng ký" với "sai mật khẩu" biến form đăng nhập thành
 // công cụ dò xem ai đã dùng dịch vụ.
 func (s *Server) failAuth(w http.ResponseWriter, err error) {
+	if s.failRecovery(w, err) {
+		return
+	}
 	var limited auth.RateLimitError
 	switch {
 	case errors.As(err, &limited):

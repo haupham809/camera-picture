@@ -18,6 +18,10 @@ type Context =
   | 'mfa'
   /** Quản lý xác thực hai lớp trong Cài đặt. */
   | 'totp'
+  /** Mã 8 chữ số gửi qua email. */
+  | 'code'
+  /** Đổi mật khẩu khi đang đăng nhập. */
+  | 'password'
   | 'general';
 
 /**
@@ -37,6 +41,8 @@ export function errorText(e: unknown, context: Context = 'general'): string {
       if (context === 'signin') return 'Email hoặc mật khẩu không đúng.';
       if (context === 'mfa') return 'Mã xác thực không đúng hoặc phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.';
       if (context === 'totp') return 'Mật khẩu hoặc mã xác thực không đúng.';
+      if (context === 'code') return 'Mã không đúng hoặc đã hết hạn. Kiểm tra lại, hoặc gửi mã mới.';
+      if (context === 'password') return 'Mật khẩu hiện tại không đúng.';
       if (context === 'oidc' || context === 'link') {
         return 'Không xác minh được tài khoản. Hãy thử lại.';
       }

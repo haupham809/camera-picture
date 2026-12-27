@@ -303,6 +303,8 @@ nó khi đã có Google.
 POST /v1/auth/signup   /signin   /oidc   /signin/totp   /signout   /signout-everywhere
 GET  /v1/auth/totp      POST /v1/auth/totp/setup   /confirm   /disable   /backup-codes
 GET  /v1/me             GET  /v1/me/deletion   GET  /v1/me/export   POST /v1/me/delete
+POST /v1/auth/password/forgot   /reset   /change
+POST /v1/auth/email/verify/send   /v1/auth/email/verify
 ```
 
 Năm quyết định đáng biết:
@@ -341,7 +343,16 @@ lấy phiên. Bí mật TOTP được mã hoá AES-GCM gắn `userID + "totp"` b
 not_configured`. Mốc bước đã dùng nằm trong Postgres nên mã không phát lại được kể
 cả sau restart; mỗi tài khoản có 10 mã dự phòng dùng một lần, chỉ lưu hash có salt
 gắn userID. Lượt thử mã tính chung bộ đếm với lượt thử mật khẩu. Apple/Google
-không bị ảnh hưởng: hai nhà cung cấp đó đã tự làm xác thực hai lớp ở phía họ.
+không bị ảnh hưởng: hai nhà cung cấp đó đã tự làm xác thực hai lớp ở phía họ. Nhưng một
+danh tính Apple/Google **mới** không được tự ghép vào tài khoản đã bật TOTP: phải đăng nhập
+rồi liên kết trong Cài đặt.
+
+**Quên mật khẩu và xác minh email** dùng mã 8 chữ số gõ vào app: sống 15 phút, 5 lượt thử,
+dùng một lần, chỉ lưu bcrypt, xin mã mới là mã cũ chết. `/password/forgot` trả lời như nhau
+cho email có và không có tài khoản; thư gửi ở hàng đợi trong RAM, ngoài request. Mỗi hộp thư
+nhận tối đa 6 mã mỗi giờ (địa chỉ từng đăng nhập vào tài khoản có thêm 3 lượt của riêng nó).
+Đặt lại mật khẩu thu hồi mọi phiên và không cấp phiên mới, nên TOTP vẫn chặn. Chi tiết và lý
+do: [ADR 0002](docs/adr/0002-auth-and-storage.md#đặt-lại-mật-khẩu-và-xác-minh-email).
 
 Người dùng chọn nơi lưu ảnh: `device`, `managed`, `google_drive`, `icloud`. Mỗi
 lựa chọn khai báo **khả năng** của nó, và UI rẽ nhánh theo khả năng chứ không
@@ -387,6 +398,7 @@ bản sao cùng lúc vẫn an toàn.
 | | |
 |---|---|
 | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` | Xác minh ID token, phân tách bằng dấu phẩy |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Gửi email: quên mật khẩu, xác minh email |
 | `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
