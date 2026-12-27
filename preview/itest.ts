@@ -522,6 +522,91 @@ async function featureTests(c: ApiClient) {
   check('thu hồi xong khách không vào được', !(await fetch(base)).ok);
   check('link đã thu hồi hiện đúng trạng thái', !!(await api.listShares(session.ID)).find(x => x.id === share.id)?.revokedAt);
 
+  console.log('\nAlbum trực tiếp');
+  {
+    const liveLink = await api.createShare(session.ID, { live: true });
+    const plain = await api.createShare(session.ID, {});
+    const rows = await api.listShares(session.ID);
+    check('danh sách link hiện trạng thái live', rows.find(x => x.id === liveLink.id)?.live === true &&
+      rows.find(x => x.id === plain.id)?.live === false, JSON.stringify(rows.map(x => ({ id: x.id, live: x.live }))));
+    const liveBase = `${BASE}/g/${liveLink.token}`;
+    const infoLive = await (await fetch(`${liveBase}/info`)).json();
+    const infoPlain = await (await fetch(`${BASE}/g/${plain.token}/info`)).json();
+    check('info nói rõ link có live hay không', infoLive.live === true && infoPlain.live === false,
+      JSON.stringify({ infoLive, infoPlain }));
+    check('link thường không mở endpoint live', (await fetch(`${BASE}/g/${plain.token}/live`)).status === 404);
+
+    const snapRes = await fetch(`${liveBase}/live`);
+    const snap = await snapRes.json();
+    check('mốc ban đầu của album trực tiếp', snapRes.ok && snap.total === 2 && snap.photos.length === 0 &&
+      typeof snap.cursor === 'string' && snap.cursor.length > 0, JSON.stringify(snap));
+    const quiet = await (await fetch(`${liveBase}/live?after=${encodeURIComponent(snap.cursor)}`)).json();
+    check('chưa có gì mới thì không trả ảnh nào', quiet.total === 2 && quiet.photos.length === 0 && quiet.cursor === snap.cursor,
+      JSON.stringify(quiet));
+
+    const uploadPreview = async (imageId: string) => {
+      const t = await c.requestUpload(imageId, { tier: 'preview', byteSize: jpeg.length });
+      const put = await fetch(t.url, { method: t.method, headers: t.headers, body: new Uint8Array(jpeg) });
+      if (!put.ok) throw new Error(`tải preview lên hỏng: HTTP ${put.status}`);
+      await c.confirmAsset(imageId, { tier: 'preview', storageKey: t.storageKey, byteSize: jpeg.length, ...jpegSize(jpeg)! });
+    };
+    const lateShot = (n: number, name: string) => ({
+      ...shots(90 + n, 1)[0]!,
+      clientId: `LIVE_${n}`,
+      filename: name,
+      capturedAt: new Date(Date.UTC(2026, 8, 1, 9, n)).toISOString(),
+    });
+    const madeLive = await c.batchImages(session.ID, [lateShot(0, 'LIVE_NEW.NEF'), lateShot(1, 'LIVE_REJECT.NEF')]);
+    const freshId = madeLive.ids['LIVE_0']!;
+    const rejectedId = madeLive.ids['LIVE_1']!;
+    await uploadPreview(freshId);
+    await uploadPreview(rejectedId);
+    const rejErr = await sync.putEdit(rejectedId, { rejected: true });
+    check('ảnh mới bị loại để thử bộ lọc', rejErr === null, rejErr?.message);
+    const gotRes = await fetch(`${liveBase}/live?after=${encodeURIComponent(snap.cursor)}`);
+    const got = await gotRes.json();
+    check('ảnh vừa tải lên lọt vào album trực tiếp, ảnh bị loại thì không',
+      gotRes.ok && got.total === 3 && got.photos.length === 1 && got.photos[0]?.id === freshId && !got.photos[0]?.filename,
+      JSON.stringify(got));
+
+    const strict = await api.createShare(session.ID, { live: true, minRating: 5, showFilenames: true });
+    const strictBase = `${BASE}/g/${strict.token}`;
+    const sSnap = await (await fetch(`${strictBase}/live`)).json();
+    check('mốc ban đầu của link lọc 5 sao', sSnap.total === 1 && typeof sSnap.cursor === 'string' && sSnap.cursor.length > 0,
+      JSON.stringify(sSnap));
+    const beforeRate = await (await fetch(`${strictBase}/live?after=${encodeURIComponent(sSnap.cursor)}`)).json();
+    check('ảnh mới chưa đủ sao không lọt link lọc', beforeRate.total === 1 && beforeRate.photos.length === 0, JSON.stringify(beforeRate));
+    const rateErr = await sync.putEdit(freshId, { rating: 5 });
+    check('chấm sao cho ảnh mới', rateErr === null, rateErr?.message);
+    const afterRate = await (await fetch(`${strictBase}/live?after=${encodeURIComponent(sSnap.cursor)}`)).json();
+    check('ảnh vừa lọt bộ lọc hiện sau mốc, có tên file khi link cho',
+      afterRate.total === 2 && afterRate.photos.length === 1 && afterRate.photos[0].id === freshId &&
+        afterRate.photos[0].filename === 'LIVE_NEW.NEF', JSON.stringify(afterRate));
+
+    const pageRes = await fetch(liveBase);
+    const pageHtml = await pageRes.text();
+    const csp = pageRes.headers.get('content-security-policy') ?? '';
+    check('trang live có nút trình chiếu, chỉ báo ảnh mới và dialog trình chiếu',
+      pageHtml.includes('id="present"') && pageHtml.includes('id="present-photo"') &&
+        pageHtml.includes('id="live-new"') && pageHtml.includes('id="live-tools"'));
+    check('CSP vẫn bằng hash và Trusted Types, không unsafe',
+      csp.includes("script-src 'sha256-") && csp.includes("style-src 'sha256-") && !csp.includes('unsafe') &&
+        csp.includes("require-trusted-types-for 'script'") && csp.includes("trusted-types 'none'"), csp);
+
+    const pw = await api.createShare(session.ID, { live: true, password: 'mat-khau-live-1' });
+    const pwBase = `${BASE}/g/${pw.token}`;
+    check('album trực tiếp có mật khẩu đòi mở khoá', (await fetch(`${pwBase}/live`)).status === 401);
+    const unlock = await fetch(`${pwBase}/unlock`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'mat-khau-live-1' }),
+    });
+    const unlockCookie = unlock.headers.getSetCookie().map(x => x.split(';')[0]).join('; ');
+    const pwLive = await fetch(`${pwBase}/live`, { headers: { Cookie: unlockCookie } });
+    check('mở khoá xong mới hỏi được album trực tiếp', unlock.ok && pwLive.ok, `HTTP ${unlock.status}, ${pwLive.status}`);
+
+    await api.revokeShare(liveLink.id);
+    check('thu hồi link thì endpoint trực tiếp cũng đóng', (await fetch(`${liveBase}/live`)).status === 404);
+  }
+
   await c.deleteSession(session.ID);
   check('xoá buổi chụp thì link của khách cũng chết', (await photo(styled.token, id(0))).status === 404);
   await expectError('buổi đã xoá không còn đồng bộ được', () => c.changes(session.ID, 0), 'not_found');

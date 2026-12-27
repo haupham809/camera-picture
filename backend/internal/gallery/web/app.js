@@ -14,10 +14,13 @@
     onlyFav: false, total: 0, favs: 0, index: -1, commentsFor: '',
     // selection null: link không nhận chốt. submission null: chưa ai chốt.
     selection: null, submission: null,
+    linkLive: false, expiresAt: '', freshFirstId: '',
   };
 
   class ApiError extends Error {
-    constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+    constructor(status, code, message, retryAfter) {
+      super(message); this.status = status; this.code = code; this.retryAfter = retryAfter || 0;
+    }
   }
 
   async function api(path, options = {}) {
@@ -34,7 +37,8 @@
     }
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiError(res.status, data.code || '', data.message || '');
+    if (!res.ok) throw new ApiError(res.status, data.code || '', data.message || '',
+      Number(res.headers.get('Retry-After')) || 0);
     return data;
   }
 
@@ -43,6 +47,8 @@
   // Trả true nếu lỗi đã đổi cả màn hình (hết phiên), không cần báo gì thêm.
   function handled(err) {
     if (err.code === 'password_required') {
+      stopLive();
+      closePresent();
       closeViewer();
       closeConfirm();
       show('lock');
@@ -99,7 +105,10 @@
       show('gallery');
       if (focus) $('title').focus();
       await reload();
+      startLive();
+      if (state.linkLive && live.wantsPresent(location.search)) presentStart(true);
     } catch (err) {
+      stopLive();
       if (err.status === 404) {
         message('Không mở được album', 'Đường link này không đúng hoặc không còn hiệu lực. Hãy nhờ nhiếp ảnh gia gửi link mới.', false);
       } else {
@@ -108,10 +117,17 @@
     }
   }
 
+  function renderSummary() {
+    const until = new Date(state.expiresAt).toLocaleDateString('vi-VN', { day: 'numeric', month: 'numeric', year: 'numeric' });
+    $('summary').textContent = `${state.total} ảnh. Xem được đến ${until}.`;
+  }
+
   function applyInfo(info) {
-    const until = new Date(info.expiresAt).toLocaleDateString('vi-VN', { day: 'numeric', month: 'numeric', year: 'numeric' });
-    $('summary').textContent = `${info.total} ảnh. Xem được đến ${until}.`;
     state.total = info.total;
+    state.expiresAt = info.expiresAt;
+    state.linkLive = !!info.live;
+    $('live-tools').hidden = !state.linkLive;
+    renderSummary();
     state.favs = info.favourites;
     state.selection = info.selection || null;
     state.submission = info.submission || null;
@@ -179,7 +195,8 @@
     fail.className = 'fail';
     fail.textContent = 'Chưa tải được ảnh';
     open.append(img, fail);
-    open.addEventListener('click', () => openViewer(i));
+    // Tra vị trí hiện tại theo id: danh sách có thể đã được đối chiếu lại.
+    open.addEventListener('click', () => openViewer(state.photos.indexOf(p)));
 
     const notes = document.createElement('span');
     notes.className = 'tile-notes';
@@ -212,9 +229,11 @@
     state.tiles = [];
     state.next = '';
     state.loading = null;
+    state.freshFirstId = '';
     $('grid').replaceChildren();
     $('empty').hidden = true;
     $('more').hidden = true;
+    $('live-new').hidden = true;
     await loadMore(true);
   }
 
@@ -410,8 +429,18 @@
   }
 
   // Khách hay để trang mở rồi quay lại sau khi nhắn nhiếp ảnh gia mở lại danh sách.
+  // Tab ẩn thì dừng hẳn nhịp hỏi ảnh mới và nhịp trình chiếu; hiện lại thì hỏi ngay.
   document.addEventListener('visibilitychange', async () => {
-    if (document.hidden || !state.selection || $('gallery').hidden) return;
+    if (document.hidden) {
+      clearTimeout(liveState.timer);
+      liveState.timer = 0;
+      clearTimeout(presentState.timer);
+      presentState.timer = 0;
+      return;
+    }
+    if (liveState.on) pollLive(liveState.epoch);
+    if (presentState.open) presentSchedule();
+    if (!state.selection || $('gallery').hidden) return;
     await Promise.all(inflight);
     refresh();
   });
@@ -623,6 +652,381 @@
     touch = null;
     if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
   }, { passive: true });
+
+  // ---- album trực tiếp ----
+
+  const liveState = {
+    on: false, epoch: 0, cursor: null, total: 0, attempt: 0, timer: 0, busy: false,
+    inBurst: false, burstBefore: 0, burstAdded: 0,
+  };
+  let reconciling = null;
+
+  function stopLive() {
+    liveState.on = false;
+    liveState.epoch++;
+    liveState.busy = false;
+    liveState.inBurst = false;
+    clearTimeout(liveState.timer);
+    liveState.timer = 0;
+    $('live-new').hidden = true;
+  }
+
+  function startLive() {
+    stopLive();
+    if (!state.linkLive) return;
+    liveState.on = true;
+    liveState.epoch++;
+    liveState.cursor = null;
+    liveState.total = state.total;
+    liveState.attempt = 0;
+    liveState.inBurst = false;
+    pollLive(liveState.epoch);
+  }
+
+  function scheduleLive(epoch, ms) {
+    clearTimeout(liveState.timer);
+    liveState.timer = 0;
+    if (!liveState.on || epoch !== liveState.epoch || document.hidden) return;
+    liveState.timer = setTimeout(() => pollLive(epoch), ms);
+  }
+
+  function liveLost() {
+    stopLive();
+    closePresent();
+    closeViewer();
+    closeConfirm();
+    message('Link album không còn hiệu lực',
+      'Link đã hết hạn hoặc bị thu hồi nên album không tự cập nhật được nữa. Hãy nhờ nhiếp ảnh gia gửi link mới.', false);
+  }
+
+  async function pollLive(epoch) {
+    if (!liveState.on || epoch !== liveState.epoch || document.hidden || liveState.busy) return;
+    liveState.busy = true;
+    try {
+      const snapshot = liveState.cursor === null;
+      const q = new URLSearchParams();
+      if (!snapshot) q.set('after', liveState.cursor);
+      const generation = state.generation;
+      let page;
+      try {
+        page = await api('/live' + (snapshot ? '' : '?' + q));
+      } catch (err) {
+        if (!liveState.on || epoch !== liveState.epoch) return;
+        if (err.code === 'password_required') { stopLive(); handled(err); return; }
+        if (err.status === 404) { stopLive(); liveLost(); return; }
+        liveState.attempt++;
+        scheduleLive(epoch, live.backoff(liveState.attempt, err.retryAfter));
+        return;
+      }
+      if (!liveState.on || epoch !== liveState.epoch || document.hidden) return;
+      if (generation !== state.generation || state.loading) {
+        scheduleLive(epoch, live.interval());
+        return;
+      }
+      liveState.attempt = 0;
+      applyLive(page, snapshot);
+      if (!liveState.on || epoch !== liveState.epoch) return;
+      scheduleLive(epoch, page.more ? 0 : live.interval());
+    } finally {
+      liveState.busy = false;
+    }
+  }
+
+  function applyLive(page, snapshot) {
+    if (snapshot) {
+      liveState.cursor = page.cursor || '';
+      liveState.total = page.total;
+      state.total = page.total;
+      renderSummary();
+      if (!state.onlyFav && !state.next && state.photos.length !== page.total) liveReconcile();
+      return;
+    }
+    const incoming = page.photos || [];
+    if (!liveState.inBurst) {
+      liveState.inBurst = true;
+      liveState.burstBefore = liveState.total;
+      liveState.burstAdded = 0;
+    }
+    liveState.burstAdded += incoming.length;
+    liveState.cursor = page.cursor || liveState.cursor || '';
+    liveState.total = page.total;
+    state.total = page.total;
+    renderSummary();
+    let added = 0;
+    if (!state.onlyFav && incoming.length) {
+      const before = state.photos.length;
+      const inc = live.appendFresh(state.photos, incoming);
+      state.photos = inc.photos;
+      if (inc.added.length) {
+        added = inc.added.length;
+        for (let k = before; k < state.photos.length; k++) {
+          const t = tile(state.photos[k], k);
+          t.li.classList.add('fresh');
+          state.tiles.push(t);
+          $('grid').append(t.li);
+        }
+        state.freshFirstId = inc.added[0].id;
+        const badge = $('live-new');
+        badge.textContent = live.freshLabel(inc.added.length);
+        badge.hidden = false;
+        $('empty').hidden = true;
+      }
+    }
+    if (state.index >= 0) renderViewerNav();
+    // Chỉ khi thật sự có ảnh mới: hẹn giờ trình chiếu đặt lại mỗi lượt hỏi rỗng
+    // sẽ làm trình chiếu không bao giờ tự chuyển.
+    if (presentState.open && added) presentPhotosChanged();
+    if (!page.more) {
+      liveState.inBurst = false;
+      if (!state.onlyFav && live.mismatch(liveState.burstBefore, liveState.burstAdded, page.total)) liveReconcile();
+    }
+  }
+
+  $('live-new').addEventListener('click', () => {
+    const i = state.photos.findIndex((p) => p.id === state.freshFirstId);
+    const el = state.tiles[i]?.li;
+    $('live-new').hidden = true;
+    if (!el) return;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+  });
+
+  // Có thay đổi không nằm ở cuối danh sách (ảnh cũ vừa lọt bộ lọc, hoặc bị loại):
+  // đọc lại toàn bộ rồi ghép, giữ nguyên ô và đối tượng ảnh đang có.
+  function liveReconcile() {
+    if (reconciling || state.onlyFav) return reconciling;
+    const epoch = liveState.epoch;
+    reconciling = (async () => {
+      try {
+        const list = [];
+        let next = '';
+        do {
+          const page = await api('/photos?' + new URLSearchParams({ limit: '200', cursor: next }));
+          for (const p of page.photos) list.push(p);
+          next = page.next;
+          if (!liveState.on || epoch !== liveState.epoch) return;
+        } while (next);
+        if (!liveState.on || epoch !== liveState.epoch || state.onlyFav) return;
+        applyReconcile(live.reconcile(state.photos, list));
+      } catch (err) {
+        if (!liveState.on || epoch !== liveState.epoch) return;
+        if (err.code === 'password_required') { stopLive(); handled(err); return; }
+        if (err.status === 404) { stopLive(); liveLost(); }
+        // Lỗi mạng: lần hỏi ảnh mới sau sẽ gặp lại độ lệch và thử đối chiếu lại.
+      } finally {
+        reconciling = null;
+      }
+    })();
+    return reconciling;
+  }
+
+  function applyReconcile(merged) {
+    const previous = state.photos;
+    const viewed = state.index >= 0 ? previous[state.index] : null;
+    const presentId = presentState.open && presentState.index >= 0 ? previous[presentState.index]?.id : '';
+    const oldTiles = new Map(previous.map((p, i) => [p.id, state.tiles[i]]));
+    state.photos = merged.photos;
+    state.next = '';
+    $('more').hidden = true;
+    const grid = $('grid');
+    if (merged.appendOnly) {
+      for (let k = previous.length; k < merged.photos.length; k++) {
+        const t = tile(merged.photos[k], k);
+        t.li.classList.add('fresh');
+        state.tiles.push(t);
+        grid.append(t.li);
+      }
+    } else {
+      const nodes = [];
+      state.tiles = [];
+      merged.photos.forEach((p, i) => {
+        let t = oldTiles.get(p.id);
+        if (t) {
+          state.tiles.push(t);
+        } else {
+          t = tile(p, i);
+          t.li.classList.add('fresh');
+          state.tiles.push(t);
+        }
+        nodes.push(t.li);
+      });
+      grid.replaceChildren(...nodes);
+    }
+    if (merged.added.length) {
+      state.freshFirstId = merged.added[0].id;
+      const badge = $('live-new');
+      badge.textContent = live.freshLabel(merged.added.length);
+      badge.hidden = false;
+    }
+    $('empty').hidden = state.photos.length > 0;
+    $('empty').textContent = state.onlyFav && state.submission
+      ? 'Các ảnh đã chốt không còn hiện trong album.'
+      : state.onlyFav ? 'Bạn chưa chọn ảnh nào. Chạm vào trái tim trên ảnh để thêm vào đây.'
+      : 'Album chưa có ảnh nào để xem. Hãy quay lại sau.';
+    state.total = state.photos.length;
+    renderSummary();
+    if (viewed) {
+      const idx = state.photos.findIndex((p) => p.id === viewed.id);
+      if (idx >= 0) {
+        state.index = idx;
+        renderViewerNav();
+      } else {
+        closeViewer();
+      }
+    }
+    if (presentState.open) {
+      const pi = presentId ? state.photos.findIndex((p) => p.id === presentId) : -1;
+      if (pi >= 0) {
+        presentState.index = pi;
+        presentPhotosChanged();
+      } else if (state.photos.length) {
+        presentShow(Math.min(Math.max(presentState.index, 0), state.photos.length - 1));
+        presentSchedule();
+      } else {
+        presentShow(-1);
+      }
+    }
+  }
+
+  // ---- trình chiếu ----
+
+  const present = $('present');
+  const presentPhoto = $('present-photo');
+  const PRESENT_DELAY = 6000;
+  const presentState = { open: false, epoch: 0, index: -1, timer: 0, loadToken: 0, fs: false };
+
+  function presentShow(i) {
+    const p = state.photos[i];
+    const token = ++presentState.loadToken;
+    if (!p) {
+      presentState.index = -1;
+      presentPhoto.removeAttribute('src');
+      $('present-status').textContent = 'Album chưa có ảnh để trình chiếu.';
+      return;
+    }
+    presentState.index = i;
+    $('present-status').textContent = `${i + 1} / ${state.photos.length}`;
+    const url = `${base}/photos/${p.id}/image/preview`;
+    // Nạp xong mới đổi ảnh: đổi src ngay sẽ nháy nền đen giữa hai tấm.
+    const pre = new Image();
+    pre.onload = () => {
+      if (!presentState.open || token !== presentState.loadToken) return;
+      presentPhoto.src = url;
+      presentPhoto.alt = label(p, i);
+    };
+    pre.onerror = () => {
+      if (!presentState.open || token !== presentState.loadToken) return;
+      $('present-status').textContent = `Chưa tải được ảnh ${i + 1} / ${state.photos.length}.`;
+    };
+    pre.src = url;
+    const nextP = state.photos.length > 1 ? state.photos[(i + 1) % state.photos.length] : null;
+    if (nextP) new Image().src = `${base}/photos/${nextP.id}/image/preview`;
+  }
+
+  function presentSchedule() {
+    clearTimeout(presentState.timer);
+    presentState.timer = 0;
+    if (!presentState.open || document.hidden || state.photos.length <= 1) return;
+    const epoch = presentState.epoch;
+    presentState.timer = setTimeout(() => {
+      if (!presentState.open || epoch !== presentState.epoch || document.hidden) return;
+      presentStep(1);
+    }, PRESENT_DELAY);
+  }
+
+  function presentPhotosChanged() {
+    if (!presentState.open) return;
+    const n = state.photos.length;
+    if (n === 0) {
+      presentShow(-1);
+      return;
+    }
+    if (presentState.index < 0 || presentState.index >= n) presentShow(0);
+    else $('present-status').textContent = `${presentState.index + 1} / ${n}`;
+    presentSchedule();
+  }
+
+  async function presentStep(delta) {
+    if (!presentState.open) return;
+    if (!state.photos.length) { presentSchedule(); return; }
+    if (delta > 0 && presentState.index >= state.photos.length - 1 && state.next) {
+      await loadMore(false);
+      if (!presentState.open) return;
+    }
+    const n = state.photos.length;
+    if (!n) { presentPhotosChanged(); return; }
+    presentShow(delta > 0 ? live.presentNext(presentState.index, n) : live.presentPrev(presentState.index, n));
+    presentSchedule();
+  }
+
+  async function presentStart(fromQuery) {
+    if (!state.linkLive || present.open) return;
+    if (state.onlyFav) {
+      // Trình chiếu luôn đi qua toàn bộ ảnh lọt bộ lọc của link, không riêng mục đang lọc.
+      state.onlyFav = false;
+      $('filter-all').setAttribute('aria-pressed', 'true');
+      $('filter-fav').setAttribute('aria-pressed', 'false');
+      await reload();
+      if (!state.linkLive || present.open) return;
+    }
+    closeViewer();
+    closeConfirm();
+    present.showModal();
+    presentState.open = true;
+    presentState.epoch++;
+    presentState.timer = 0;
+    if (!fromQuery) history.pushState({ present: true }, '');
+    else {
+      const u = new URL(location.href);
+      u.searchParams.delete('present');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
+    // Xin toàn màn hình chỉ làm được trong cử chỉ bấm nút; ?present=1 vẫn phủ kín
+    // màn hình nhưng không xin được quyền đó.
+    if (!fromQuery && present.requestFullscreen) {
+      present.requestFullscreen().then(() => {
+        if (presentState.open) presentState.fs = true;
+        else if (document.fullscreenElement === present) document.exitFullscreen?.().catch(() => {});
+      }).catch(() => {});
+    }
+    if (state.photos.length) presentShow(0);
+    else presentShow(-1);
+    presentSchedule();
+  }
+
+  function closePresent() {
+    if (present.open) present.close();
+  }
+
+  function presentClosed() {
+    if (!presentState.open) return;
+    presentState.open = false;
+    presentState.epoch++;
+    presentState.loadToken++;
+    clearTimeout(presentState.timer);
+    presentState.timer = 0;
+    presentPhoto.removeAttribute('src');
+    if (document.fullscreenElement === present) document.exitFullscreen?.().catch(() => {});
+    presentState.fs = false;
+    if (history.state?.present) history.back();
+  }
+
+  $('present-open').addEventListener('click', () => presentStart(false));
+  present.addEventListener('close', presentClosed);
+  $('present-close').addEventListener('click', closePresent);
+  $('present-prev').addEventListener('click', () => presentStep(-1));
+  $('present-next').addEventListener('click', () => presentStep(1));
+  present.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') presentStep(-1);
+    else if (e.key === 'ArrowRight') presentStep(1);
+    else if (e.key === ' ' || e.key === 'Spacebar') presentStep(1);
+    else return;
+    e.preventDefault();
+  });
+  addEventListener('popstate', closePresent);
+  document.addEventListener('fullscreenchange', () => {
+    if (presentState.open && presentState.fs && !document.fullscreenElement) closePresent();
+  });
 
   // ---- nhận xét ----
 

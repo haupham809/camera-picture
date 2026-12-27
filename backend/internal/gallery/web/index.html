@@ -52,7 +52,11 @@
 <button id="download-all" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>Tải tất cả</button>
 <button id="download-fav" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg><span id="download-fav-label">Tải ảnh yêu thích</span></button>
 </div>
+<div id="live-tools" class="downloads" role="group" aria-label="Album trực tiếp" hidden>
+<button id="present-open" class="btn" type="button"><svg aria-hidden="true"><use href="#i-next"/></svg>Trình chiếu</button>
+</div>
 </header>
+<button id="live-new" class="live-new" type="button" role="status" aria-live="polite" hidden></button>
 <main>
 <ul id="grid" aria-label="Ảnh trong album"></ul>
 <p id="empty" class="empty" hidden></p>
@@ -115,6 +119,15 @@
 <button id="confirm-submit" class="btn primary" type="submit"></button>
 </div>
 </form>
+</dialog>
+<dialog id="present" aria-label="Trình chiếu ảnh">
+<img id="present-photo" alt="">
+<button id="present-close" class="icon present-close" type="button" aria-label="Thoát trình chiếu"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+<div class="present-bar">
+<button id="present-prev" class="icon" type="button" aria-label="Ảnh trước"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+<p id="present-status" role="status"></p>
+<button id="present-next" class="icon" type="button" aria-label="Ảnh sau"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+</div>
 </dialog>
 <p id="toast" class="toast" role="status"></p>
 <script>/*APP_JS*/</script>
