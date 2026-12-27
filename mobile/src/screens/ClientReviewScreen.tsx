@@ -43,6 +43,7 @@ export function ClientReviewScreen({
     <Pressable style={s.wrap} onPress={onExit}>
       <GradedImage
         uri={shot.uri}
+        imageId={shot.id}
         preset={preset}
         amount={amount}
         adjustments={adjustments}

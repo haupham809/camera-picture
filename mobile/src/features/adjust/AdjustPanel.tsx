@@ -9,6 +9,7 @@ import {
   type Adjustments,
   type HslBand,
 } from '../../color/adjust';
+import { VIGNETTE_GRAIN_KEYS, type VignetteGrainKeyInfo } from '../../color/vignetteGrain';
 import { Button, Divider, Input } from '../../ui/components';
 import { colors, HIT_SIZE, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
@@ -92,6 +93,7 @@ export function AdjustPanel({
           />
         ))}
         <HSLSection value={value} onChange={onChange} onCommit={onCommit} />
+        <VignetteGrainSection value={value} onChange={onChange} onCommit={onCommit} />
         {onSavePreset ? <SavePreset disabled={isNeutral(value)} onSave={onSavePreset} /> : null}
       </ScrollView>
 
@@ -219,6 +221,55 @@ function HSLSection({
   );
 }
 
+/**
+ * Tối góc và hạt phim: hai nhóm thanh riêng, cùng đi vào `value` phẳng như bảy
+ * thanh cơ bản và bộ HSL nên hoàn tác, chép/dán, preset và lịch sử chạy như nhau.
+ * Mỗi thanh có nút ↺ riêng (về 0); "Đặt lại hết" ở đáy bảng đưa cả hai nhóm về 0.
+ */
+function VignetteGrainSection({
+  value,
+  onChange,
+  onCommit,
+}: {
+  value: Adjustments;
+  onChange: (next: Adjustments, gesture: string | null) => void;
+  onCommit: () => void;
+}) {
+  const groups: { title: string; keys: readonly VignetteGrainKeyInfo[] }[] = [
+    { title: 'Tối góc', keys: VIGNETTE_GRAIN_KEYS.filter(k => k.key.startsWith('vignette')) },
+    { title: 'Hạt phim', keys: VIGNETTE_GRAIN_KEYS.filter(k => k.key.startsWith('grain')) },
+  ];
+  return (
+    <View style={s.hsl}>
+      {groups.map(g => (
+        <View key={g.title} style={s.vgGroup}>
+          <Text role="heading" style={s.hslTitle}>
+            {g.title}
+          </Text>
+          {g.keys.map(k => (
+            <AdjustSlider
+              key={k.key}
+              label={k.label}
+              value={value[k.key]}
+              min={k.min}
+              max={k.max}
+              step={k.step}
+              neutral={NEUTRAL[k.key]}
+              text={formatAdjust(k.key, value[k.key])}
+              onChange={v => onChange({ ...value, [k.key]: v }, k.key)}
+              onEnd={onCommit}
+              onReset={() => {
+                onChange({ ...value, [k.key]: NEUTRAL[k.key] }, null);
+                onCommit();
+              }}
+            />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function SavePreset({ disabled, onSave }: { disabled: boolean; onSave: (name: string) => Promise<unknown> }) {
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
@@ -262,6 +313,7 @@ function SavePreset({ disabled, onSave }: { disabled: boolean; onSave: (name: st
  *  theo thang −100..100 quen thuộc. Dấu cộng luôn hiện để phân biệt hai chiều. */
 export function formatAdjust(key: keyof Adjustments, v: number): string {
   if (key === 'amount') return `${Math.round(v * 100)}%`;
+  if (key === 'grainAmount') return `${Math.round(v * 100)}`;
   const sign = v > 0 ? '+' : v < 0 ? '−' : '';
   const abs = Math.abs(v);
   return key === 'exposure' ? `${sign}${abs.toFixed(2)} EV` : `${sign}${Math.round(abs * 100)}`;
@@ -276,6 +328,7 @@ const s = StyleSheet.create({
   action: { flex: 1, paddingHorizontal: spacing.sm },
 
   hsl: { gap: spacing.xs, paddingTop: spacing.sm },
+  vgGroup: { gap: spacing.xs, paddingTop: spacing.sm },
   hslHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: HIT_SIZE },
   hslTitle: { ...typography.label, color: colors.text },
   hslReset: { paddingHorizontal: spacing.sm, minHeight: HIT_SIZE, justifyContent: 'center' },

@@ -2,6 +2,7 @@ import { Skia, TileMode, FilterMode, MipmapMode } from '@shopify/react-native-sk
 import type { SkImage, SkRuntimeEffect, SkShader } from '@shopify/react-native-skia';
 import type { Adjustments } from './adjust';
 import { flatUniforms, GRADE_SKSL, gradeUniforms, HALD_DIM } from './gradeShader';
+import type { VignetteGrainUniforms } from './vignetteGrain';
 
 export { HALD_DIM, HALD_SIZE, HALD_TILES } from './gradeShader';
 
@@ -84,11 +85,12 @@ export function makeGradedShader(
   lut: SkShader,
   amount: number,
   adjustments?: Adjustments,
+  vignetteGrain?: VignetteGrainUniforms,
 ): SkShader {
   // Thứ tự children phải khớp với SkSL: [image, lut] khớp với thứ tự `uniform shader`
   // trong SkSL. Đảo hai cái này sẽ cho ra ảnh là LUT và LUT là ảnh.
   return getLutEffect().makeShaderWithChildren(
-    flatUniforms(gradeUniforms(adjustments, amount, true)),
+    flatUniforms(gradeUniforms(adjustments, amount, true, vignetteGrain)),
     [source, lut],
   );
 }

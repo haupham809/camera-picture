@@ -6,6 +6,12 @@ import {
   type Adjustments,
   type AdjustUniforms,
 } from './adjust';
+import {
+  flatVignetteGrainUniforms,
+  NEUTRAL_VIGNETTE_GRAIN_UNIFORMS,
+  VIGNETTE_GRAIN_SKSL,
+  type VignetteGrainUniforms,
+} from './vignetteGrain';
 
 /**
  * Mã nguồn shader chỉnh màu + LUT, và cách dựng uniform cho nó.
@@ -38,6 +44,7 @@ ${ADJUST_SKSL}
 uniform shader image;
 uniform shader lut;
 uniform float amount;
+${VIGNETTE_GRAIN_SKSL}
 
 const float N = ${HALD_SIZE}.0;
 const float T = ${HALD_TILES}.0;
@@ -72,13 +79,16 @@ half4 main(float2 xy) {
     half3 c = a > 0.0 ? half3(adjustColor(float3(src.rgb) / float(a))) : half3(0.0);
 
     half3 graded = mix(c, lutLookup(c), half(clamp(amount, 0.0, 1.0)));
+    // Tối góc rồi hạt phim: sau màu và LUT, theo toạ độ khung sau cắt. Phải khớp
+    // thứ tự với export/render.go và export/vignette_grain.go.
+    graded = vignetteGrainColor(graded, xy);
 
     return half4(graded * a, a);
 }
 `;
 
 /** Kiểu `type` chứ không phải `interface` để truyền thẳng được vào `<Shader uniforms>`. */
-export type GradeUniforms = AdjustUniforms & { amount: number };
+export type GradeUniforms = AdjustUniforms & VignetteGrainUniforms & { amount: number };
 
 /**
  * Uniform cho GRADE_SKSL.
@@ -90,16 +100,18 @@ export function gradeUniforms(
   adjustments: Adjustments | null | undefined,
   amount: number,
   hasLut: boolean,
+  vignetteGrain: VignetteGrainUniforms = NEUTRAL_VIGNETTE_GRAIN_UNIFORMS,
 ): GradeUniforms {
   return {
     ...toUniforms(adjustments ?? NEUTRAL),
+    ...vignetteGrain,
     amount: hasLut ? Math.min(1, Math.max(0, amount)) : 0,
   };
 }
 
 /** Dạng mảng phẳng cho API mệnh lệnh. Thứ tự PHẢI theo thứ tự khai báo trong SkSL,
  *  và trình biên dịch không kiểm tra giúp: các uniform chỉnh màu (kể cả bộ HSL)
- *  đứng trước, `amount` khai sau hai `uniform shader` nên nằm cuối. */
+ *  đứng trước, `amount` khai sau hai `uniform shader`, rồi tới bộ tối góc/hạt. */
 export function flatUniforms(u: GradeUniforms): number[] {
-  return [...flatAdjustUniforms(u), u.amount];
+  return [...flatAdjustUniforms(u), u.amount, ...flatVignetteGrainUniforms(u)];
 }

@@ -12,7 +12,20 @@ import {
   type SkImage,
 } from '@shopify/react-native-skia';
 import { gradeUniforms } from './gradeShader';
-import { isNeutralCrop, layoutFrame, layoutResult, skiaMatrix, type Affine } from './crop';
+import {
+  isNeutralCrop,
+  layoutFrame,
+  layoutResult,
+  skiaMatrix,
+  type Affine,
+  type CropView,
+} from './crop';
+import {
+  coverOutputMap,
+  cropOutputMap,
+  seedFromImageId,
+  vignetteGrainUniforms,
+} from './vignetteGrain';
 import { decodeInlineImage, getLutEffect } from './haldLut';
 import type { GradedImageProps } from './GradedImageProps';
 import { ImagePlaceholder } from './ImagePlaceholder';
@@ -46,6 +59,7 @@ export function GradedImage({
   amount = 1,
   adjustments,
   crop,
+  imageId,
   cropFrame = false,
   onImageSize,
   width,
@@ -80,19 +94,45 @@ export function GradedImage({
   const cropActive = !!crop && !isNeutralCrop(crop) && width > 0 && height > 0;
   let frameRect: { x: number; y: number; width: number; height: number } = { x: 0, y: 0, width, height };
   let matrix: Affine | null = null;
+  let cropView: CropView | null = null;
   if (cropActive) {
     if (cropFrame) {
       const fr = layoutFrame(crop, natW, natH, width, height);
+      cropView = fr.view;
       matrix = fr.sourceToBox;
       frameRect = { x: 0, y: 0, width, height };
     } else {
       const res = layoutResult(crop, natW, natH, width, height);
+      cropView = res.view;
       matrix = res.sourceToBox;
       frameRect = { x: res.display.x, y: res.display.y, width: res.display.w, height: res.display.h };
     }
   }
 
-  const uniforms = gradeUniforms(adjustments, amount, !!lut);
+  // Toạ độ shader là pixel ảnh đã xoay theo EXIF; tối góc/hạt bám khung sau cắt
+  // (hoặc ảnh đầy đủ khi không cắt), không theo hộp hiển thị.
+  const vgFrame =
+    width > 0 && height > 0 && natW > 0 && natH > 0
+      ? cropView
+        ? {
+            map: cropOutputMap(cropView),
+            width: cropView.outW,
+            height: cropView.outH,
+            seed: seedFromImageId(imageId),
+          }
+        : {
+            map: coverOutputMap(natW, natH, width, height),
+            width: natW,
+            height: natH,
+            seed: seedFromImageId(imageId),
+          }
+      : null;
+  const uniforms = gradeUniforms(
+    adjustments,
+    amount,
+    !!lut,
+    vignetteGrainUniforms(adjustments, vgFrame),
+  );
 
   return (
     <View style={[{ width, height }, style]}>
