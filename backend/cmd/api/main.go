@@ -38,6 +38,7 @@ import (
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/legal"
+	"github.com/hauph/camera/backend/internal/mail"
 	"github.com/hauph/camera/backend/internal/migrate"
 	"github.com/hauph/camera/backend/internal/observe"
 	"github.com/hauph/camera/backend/internal/preset"
@@ -288,6 +289,35 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 			"App Store guideline 4.8 bắt buộc có Apple nếu đã có Google")
 	}
 	authSvc := auth.NewService(authRepo, verifiers, time.Now)
+
+	// --- gửi email ---
+	mailCfg, ok, err := mail.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		return app{}, err
+	}
+	if ok {
+		client, err := mail.New(mailCfg)
+		if err != nil {
+			return app{}, err
+		}
+		if !client.Encrypted() {
+			log.Warn("SMTP_TLS=none với máy chủ khác máy này — mã đặt lại mật khẩu đi qua mạng dạng thô")
+		}
+		queue := mail.NewQueue(client, log)
+		// cleanup chạy sau khi HTTP đã dừng và trước khi pool đóng, nên không còn ai xếp
+		// thêm thư, và thư đang chờ vẫn ghi được mã.
+		cleanups = append(cleanups, func() {
+			ctx, cancel := context.WithTimeout(context.Background(), mailDrain)
+			defer cancel()
+			if err := queue.Shutdown(ctx); err != nil {
+				log.Warn("tắt khi còn thư chưa gửi", "err", err)
+			}
+		})
+		authSvc.SetMailer(queue)
+		log.Info("gửi email sẵn sàng", "host", mailCfg.Host)
+	} else {
+		log.Warn("thiếu SMTP_HOST — quên mật khẩu và xác minh email bị tắt")
+	}
 
 	// --- thanh toán ---
 	//
@@ -556,6 +586,9 @@ func clientIP(r *http.Request, header string) string {
 	return host
 }
 
+// mailDrain là thời gian chờ gửi nốt thư khi tắt server.
+const mailDrain = 8 * time.Second
+
 // Dọn object mỗi 10 phút. Trễ không gây hại: dung lượng đã được trả lại cho người
 // dùng ngay lúc xoá ảnh, phần này chỉ đòi lại đĩa của ta.
 const (
@@ -603,6 +636,9 @@ func purgeAuth(ctx context.Context, repo *pg.AuthRepo, log *slog.Logger) {
 		}
 		if err == nil {
 			_, err = repo.PurgeTOTPChallenges(ctx, time.Now())
+		}
+		if err == nil {
+			_, err = repo.PurgeEmailCodes(ctx, time.Now())
 		}
 		if err != nil && ctx.Err() == nil {
 			log.Error("dọn phiên đăng nhập", "err", err)

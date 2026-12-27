@@ -25,6 +25,7 @@ import { TetherScreen } from './screens/TetherScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
 import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
+import type { CredentialsActions } from './screens/CredentialsSection';
 import type { TotpActions } from './screens/TotpSection';
 import { ClientReviewScreen } from './screens/ClientReviewScreen';
 import { providerState, submitOidc } from './state/authOptions';
@@ -236,6 +237,30 @@ function Shell({
 
   const providers = useAuthProviders(
     route.name === 'signin' || route.name === 'storage' ? client : null,
+  );
+  const mailEnabled = providers.data?.email === true;
+  const credentials = useMemo<CredentialsActions | null>(
+    () =>
+      active
+        ? {
+            me: () => active.me(),
+            mailEnabled,
+            sendVerifyCode: () => active.sendVerifyEmail(),
+            verifyEmail: async code => setUser(await active.verifyEmail(code)),
+            changePassword: (current, next) => active.changePassword(current, next),
+          }
+        : null,
+    [active, mailEnabled],
+  );
+  const recovery = useMemo(
+    () =>
+      mailEnabled
+        ? {
+            request: (email: string) => client.forgotPassword(email),
+            reset: (email: string, code: string, next: string) => client.resetPassword(email, code, next),
+          }
+        : null,
+    [client, mailEnabled],
   );
   const sessions = useSessions(active, route.name === 'sessions');
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
@@ -553,6 +578,7 @@ function Shell({
             google={google}
             onRetryProviders={providers.reload}
             notice={signInNotice}
+            recovery={recovery}
             onOpenLegal={openLegal}
             onEmail={async (email, password, isSignUp) => {
               if (isSignUp) {
@@ -905,6 +931,7 @@ function Shell({
               finish: finishDrive,
               status: driveStatus,
             }}
+            credentials={credentials}
             totp={totpActions}
             audit={{
               events: auditLog.events,

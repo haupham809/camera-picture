@@ -50,7 +50,7 @@ func TestUnconfiguredOIDC(t *testing.T) {
 	c := newAuthed(t)
 	rec := do(t, c.h, "GET", "/v1/auth/providers", nil)
 	got := decodeInto[map[string]bool](t, rec)
-	if rec.Code != 200 || !got["password"] || got["apple"] || got["google"] || len(got) != 3 {
+	if rec.Code != 200 || !got["password"] || got["apple"] || got["google"] || got["email"] || len(got) != 4 {
 		t.Errorf("providers: %d %v", rec.Code, got)
 	}
 	body := map[string]any{"provider": "google", "idToken": "x", "nonce": "n"}
