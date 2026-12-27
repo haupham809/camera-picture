@@ -51,20 +51,25 @@ App Store 5.1.1(v): app cho tạo tài khoản thì phải cho xoá ngay trong a
 - Test HTTP của TM-01 vẫn dùng bcrypt rẻ (`WithHashCost(bcrypt.MinCost)`) để `internal/api` dưới
   hạn 10 phút khi bật `-race`; production giữ cost 12, test recovery của TM-04 vẫn băm mã và
   mật khẩu mới ở mức production.
+- Gộp thêm develop `20327f1` (TN-02 đường cong tông màu, không có migration mới; thêm `-timeout
+  20m` cho CI): tự động không xung đột, giữ nguyên cả hai tính năng; migration vẫn là
+  `0035_account_deletion.sql` (số lớn nhất trên develop vẫn 0034).
 
-**Đã thử sau khi gộp**
+**Đã thử sau khi gộp TM-04 và TN-02**
 
 - `check.sh --full`: ĐẠT (gofmt, go vet, `tsc` mobile, typecheck preview, luật Cascable, file
   cấm, HALD, Conventional Commit, migration 0035 đúng số liên tục sau 0034).
 - Backend: `TEST_DATABASE_URL=... TEST_MINIO_ENDPOINT=... go test -p 2 -count=1 -race -v ./...`
   với Postgres và MinIO thật: **39 gói `ok`, 0 FAIL, 0 SKIP, 0 data race, EXIT=0**
-  (`internal/api` 507s, `internal/auth/memrepo` 183s, `internal/store/pg` 233s).
-- `mobile`: `npx tsc --noEmit` sạch. `preview`: `npm test` cả 14 bộ 0 hỏng (app-test 312)
-  và `npm run typecheck` sạch; `npx vite build` xong rồi xoá `preview/dist`.
+  (`internal/api` 507s, `internal/auth` 104s, `internal/auth/memrepo` 182s,
+  `internal/store/pg` 231s).
+- `mobile`: `npx tsc --noEmit` sạch. `preview`: `npm test` cả 15 bộ 0 hỏng (app-test 312,
+  tone-curve-test 109), `npm run typecheck` sạch; `npx vite build` xong rồi xoá `preview/dist`.
 - `ITEST_STRICT=1 ITEST_SMTP_PORT=2531 npx tsx itest.ts` với server thật dựng lại từ cây
   đã gộp (cổng 8431, DB `cam_1`, bucket `cam-1`, SMTP giả trong tiến trình, 22 migration):
-  **248 đạt, 0 hỏng, 0 bỏ qua** — gồm cả luồng đặt lại mật khẩu/xác minh email của TM-04 và
-  luồng tải dữ liệu/xoá tài khoản của TM-01; server đã dừng theo pid sau khi xong.
+  **254 đạt, 0 hỏng, 0 bỏ qua** — gồm cả luồng đặt lại mật khẩu/xác minh email của TM-04,
+  đường cong tông màu của TN-02 và luồng tải dữ liệu/xoá tài khoản của TM-01; server đã dừng
+  theo pid sau khi xong.
 - Swift không đổi trong lần gộp (không có xung đột ở `mobile/ios`), nên không build lại
   `xcodebuild`; bản build simulator của vòng trước vẫn áp dụng.
 
@@ -86,9 +91,8 @@ App Store 5.1.1(v): app cho tạo tài khoản thì phải cho xoá ngay trong a
   (rút ngắn cả upload còn dở), bỏ lịch xoá file Drive, ghi bản băm mã giao dịch vào
   `retired_purchases` để không chuyền được một lần mua sang tài khoản khác, rồi xoá `users` và
   để khoá ngoại cascade dọn mọi bảng con (kể cả `audit_events`, `gallery_submissions`,
-  `auth_email_codes`). Server
-  chết giữa chừng thì giao dịch huỷ, tài khoản còn nguyên; xong rồi mà worker dọn file chết thì
-  `storage_gc` còn đó cho lượt sau.
+  `auth_email_codes`). Server chết giữa chừng thì giao dịch huỷ, tài khoản còn nguyên; xong rồi
+  mà worker dọn file chết thì `storage_gc` còn đó cho lượt sau.
 - Mọi phiên và link album mất hiệu lực ngay vì dòng của chúng bị xoá trong cùng giao dịch.
   Thông báo `account_deleted` đi qua LISTEN/NOTIFY của Postgres để đóng luồng sự kiện đang mở ở
   mọi tiến trình.
