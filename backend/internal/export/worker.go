@@ -262,6 +262,9 @@ func (w *Worker) render(ctx context.Context, job Job) (json.RawMessage, error) {
 func (w *Worker) renderBest(ctx context.Context, job Job, im Image) (Rendered, protocol.AssetTier, error) {
 	r := w.cfg.renderer()
 	tier, key, hasJPEG := im.Source()
+	// Seed hạt phim lấy từ id ảnh, cùng id bản xem trước trên máy dùng.
+	p := job.Payload
+	p.ImageID = job.ImageID
 
 	if raw := im.rawOriginal(); raw != "" {
 		var beat int64
@@ -271,7 +274,7 @@ func (w *Worker) renderBest(ctx context.Context, job Job, im Image) (Rendered, p
 				return Rendered{}, "", err
 			}
 		}
-		out, err := r.renderEmbedded(ctx, job.UserID, raw, im.Format, beat, job.Payload)
+		out, err := r.renderEmbedded(ctx, job.UserID, raw, im.Format, beat, p)
 		var perm *permanentError
 		switch {
 		case err == nil:
@@ -288,7 +291,7 @@ func (w *Worker) renderBest(ctx context.Context, job Job, im Image) (Rendered, p
 	if !hasJPEG {
 		return Rendered{}, "", Permanent(im.noSourceMessage(), nil)
 	}
-	out, err := r.Render(ctx, job.UserID, key, job.Payload)
+	out, err := r.Render(ctx, job.UserID, key, p)
 	return out, tier, err
 }
 

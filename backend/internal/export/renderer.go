@@ -43,6 +43,7 @@ func (r Renderer) render(ctx context.Context, userID string, p Payload, read fun
 		Quality:       p.Quality,
 		Watermark:     p.Watermark,
 		WatermarkLogo: p.WatermarkLogo,
+		ImageID:       p.ImageID,
 	}
 	if p.PresetID != "" && opt.Adjust.Amount > 0 {
 		if r.LUTs == nil {

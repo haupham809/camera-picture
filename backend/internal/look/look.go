@@ -25,8 +25,7 @@ func limits(key string) (min, max float64, ok bool) {
 	if key == amountKey {
 		return 0, 1, true
 	}
-	l := adjust.Limit(key)
-	return -l, l, l > 0
+	return adjust.Range(key)
 }
 
 // HasColor cho biết người dùng đã chọn màu cho riêng ảnh này chưa.
