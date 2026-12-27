@@ -51,6 +51,9 @@ type RenderOptions struct {
 	Crop geometry.Crop
 	// Trace là mã truy vết vô hình nhúng lên ảnh album; rỗng là không nhúng.
 	Trace []byte
+	// ImageID là id ổn định của ảnh, làm seed hạt phim. Rỗng vẫn cho seed cố định
+	// (không phụ thuộc thời gian) nhưng bản xem trước trên máy cần cùng id này.
+	ImageID string
 }
 
 // Rendered là file JPEG kết quả.
@@ -122,6 +125,9 @@ func Render(ctx context.Context, src []byte, opt RenderOptions, lim Limits) (Ren
 			return Rendered{}, err
 		}
 	}
+
+	// Tối góc và hạt phim theo khung ĐÃ cắt/xoay (dst), sau màu và LUT, trước dấu.
+	applyVignetteGrain(dst, opt.Adjust, opt.ImageID)
 
 	// Sau khi xoay: dấu phải nằm ở góc người xem thấy, không phải góc của cảm biến.
 	// Logo vẽ trước, chữ vẽ sau nên khi người dùng chọn góc phải dưới cho cả hai thì

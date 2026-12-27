@@ -88,12 +88,12 @@ func (s *Service) CreateLook(ctx context.Context, userID, name string, basic map
 	for k, v := range basic {
 		// Từ chối thay vì bỏ qua: khoá lạ nghĩa là app và server hiểu khác nhau, và
 		// lưu êm một nửa thì người dùng chỉ thấy preset "ra màu khác".
-		limit := adjust.Limit(k)
-		if limit == 0 {
+		lo, hi, ok := adjust.Range(k)
+		if !ok {
 			return Preset{}, fmt.Errorf("%w: không có thanh chỉnh %q", ErrInvalid, k)
 		}
-		if !(math.Abs(v) <= limit) {
-			return Preset{}, fmt.Errorf("%w: %s phải nằm trong khoảng ±%g", ErrInvalid, k, limit)
+		if math.IsNaN(v) || v < lo || v > hi {
+			return Preset{}, fmt.Errorf("%w: %s phải nằm trong khoảng %g..%g", ErrInvalid, k, lo, hi)
 		}
 	}
 	for label, pts := range map[string][][2]float64{

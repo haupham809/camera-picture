@@ -25,13 +25,19 @@ import {
   type ToneCurveKey,
   type ToneCurveUniforms,
 } from './toneCurve';
+import {
+  VIGNETTE_GRAIN_KEYS,
+  ZERO_VIGNETTE_GRAIN,
+  vignetteGrainKeyInactive,
+} from './vignetteGrain';
+import type { VignetteGrainAdjustments } from './vignetteGrain';
 
 export type HslBand = 'Red' | 'Orange' | 'Yellow' | 'Green' | 'Aqua' | 'Blue' | 'Purple' | 'Magenta';
 export type HslChannel = 'hue' | 'sat' | 'lum';
 export type HslKey = `hsl${HslBand}${'Hue' | 'Sat' | 'Lum'}`;
 
 /** Các giá trị nằm trong `Edit.overrides`. */
-export interface Adjustments {
+export interface Adjustments extends VignetteGrainAdjustments {
   /** Cường độ LUT, 0..1. Không tham gia vào công thức chỉnh màu. */
   amount: number;
   /** EV, -3..3. */
@@ -132,6 +138,7 @@ export const NEUTRAL: Readonly<Adjustments> = Object.freeze({
   highlights: 0,
   shadows: 0,
   ...ZERO_HSL,
+  ...ZERO_VIGNETTE_GRAIN,
   toneCurve: EMPTY_CURVE,
   toneCurveRed: EMPTY_CURVE,
   toneCurveGreen: EMPTY_CURVE,
@@ -161,7 +168,11 @@ export const HSL_ADJUST_KEYS: readonly AdjustKeyInfo[] = HSL_BANDS.flatMap(b =>
 );
 
 /** Mọi khoá chỉnh màu (trừ `amount`): dùng để đọc, kẹp và so sánh look. */
-export const ADJUST_KEYS: readonly AdjustKeyInfo[] = [...BASIC_ADJUST_KEYS, ...HSL_ADJUST_KEYS];
+export const ADJUST_KEYS: readonly AdjustKeyInfo[] = [
+  ...BASIC_ADJUST_KEYS,
+  ...HSL_ADJUST_KEYS,
+  ...VIGNETTE_GRAIN_KEYS,
+];
 
 // PHẢI khớp với các hằng cùng tên trong backend/internal/imaging/adjust/adjust.go.
 const TEMP_STOPS = 0.5;
@@ -196,7 +207,10 @@ export function sanitize(input: unknown): Adjustments {
 
 /** Không xét `amount`: cường độ LUT không khiến ảnh thành "đã chỉnh màu". */
 export function isNeutral(a: Adjustments): boolean {
-  return ADJUST_KEYS.every(({ key }) => a[key] === 0) && TONE_CURVE_KEYS.every(key => isIdentityCurve(a[key]));
+  return (
+    ADJUST_KEYS.every(({ key }) => a[key] === 0 || vignetteGrainKeyInactive(a, key)) &&
+    TONE_CURVE_KEYS.every(key => isIdentityCurve(a[key]))
+  );
 }
 
 /** So sánh phần chỉnh màu kể cả đường cong (mảng nên shallowEqual không đủ).

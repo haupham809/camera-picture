@@ -96,7 +96,7 @@ func (g *galleryRenderer) render(ctx context.Context, req gallery.RenderRequest)
 	if err != nil {
 		return nil, err
 	}
-	p := export.Payload{Quality: galleryQuality, Watermark: req.Watermark}
+	p := export.Payload{Quality: galleryQuality, Watermark: req.Watermark, ImageID: req.ImageID}
 	if req.Logo != nil {
 		p.WatermarkLogo = &export.Logo{Position: req.Logo.Position, Scale: req.Logo.Scale, Opacity: req.Logo.Opacity}
 	}

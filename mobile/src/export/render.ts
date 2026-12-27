@@ -9,6 +9,12 @@ import {
   type Crop,
 } from '../color/crop';
 import { decodeInlineImage, makeGradedShader, makeLutShader } from '../color/haldLut';
+import {
+  cropOutputMap,
+  outputNormalizedMap,
+  seedFromImageId,
+  vignetteGrainUniforms,
+} from '../color/vignetteGrain';
 import type { RenderedImage } from './deviceExport';
 
 const QUALITY = 92;
@@ -34,6 +40,7 @@ export async function renderGraded(
   amount: number,
   adjustments: Adjustments,
   crop?: Crop | null,
+  imageId?: string,
 ): Promise<RenderedImage> {
   const image = await load(uri);
   if (!image) throw new Error('không đọc được ảnh nguồn');
@@ -51,8 +58,18 @@ export async function renderGraded(
 
   const source = image.makeShaderOptions(TileMode.Clamp, TileMode.Clamp, FilterMode.Linear, MipmapMode.None);
   const paint = Skia.Paint();
+  // Tối góc/hạt tính theo khung đầu ra (sau cắt); không cắt thì toạ độ shader
+  // chính là toạ độ pixel đầu ra.
+  const vg = vignetteGrainUniforms(adjustments, {
+    map: view ? cropOutputMap(view) : outputNormalizedMap(width, height),
+    width,
+    height,
+    seed: seedFromImageId(imageId),
+  });
   // Shader luôn đòi hai ảnh con; không có LUT thì truyền lại ảnh nguồn với cường độ 0.
-  paint.setShader(makeGradedShader(source, lut ? makeLutShader(lut) : source, lut ? amount : 0, adjustments));
+  paint.setShader(
+    makeGradedShader(source, lut ? makeLutShader(lut) : source, lut ? amount : 0, adjustments, vg),
+  );
   const canvas = surface.getCanvas();
   if (view) {
     canvas.save();

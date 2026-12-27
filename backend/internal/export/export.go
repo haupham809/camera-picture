@@ -75,6 +75,9 @@ type Payload struct {
 	// Trace là mã truy vết vô hình của album cho khách (trace.Code, 5 byte). Cũng
 	// ngoài JSON vì chỉ đường dựng ảnh album dùng; hàng đợi xuất của chủ ảnh không.
 	Trace []byte `json:"-"`
+	// ImageID chỉ dùng để sinh seed hạt phim, không ghi vào payload của việc xuất:
+	// worker và album gán từ id ảnh đang dựng để hạt khớp bản xem trước trên máy.
+	ImageID string `json:"-"`
 }
 
 // Logo là logo đã chuẩn hoá (PNG) kèm vị trí đóng lên ảnh album.

@@ -342,6 +342,7 @@ export function TetherScreen({
             >
               <GradedImage
                 uri={item.uri}
+                imageId={item.id}
                 preset={presets.find(p => p.id === color.presetId) ?? null}
                 amount={color.amount}
                 adjustments={color.adjustments}

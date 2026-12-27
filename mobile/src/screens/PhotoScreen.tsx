@@ -212,6 +212,7 @@ export function PhotoScreen({
   const graded = (
     <GradedImage
       {...frame}
+      imageId={shot.id}
       preset={preset}
       amount={current.amount}
       adjustments={adjustments}
@@ -279,7 +280,7 @@ export function PhotoScreen({
             mode={compareMode}
             width={imgBox.width}
             height={imgBox.height}
-            before={<GradedImage {...frame} crop={crop} showApproximationBadge={false} />}
+            before={<GradedImage {...frame} imageId={shot.id} crop={crop} showApproximationBadge={false} />}
             after={graded}
           />
         ) : (
@@ -408,6 +409,7 @@ export function PhotoScreen({
                       <View style={[s.chipImg, active && s.chipImgActive]}>
                         <GradedImage
                           uri={shot.uri}
+                          imageId={shot.id}
                           preset={basic ? preset : p}
                           amount={basic ? current.amount : 1}
                           adjustments={basic ? { ...NEUTRAL, ...basicAdjustments(basic, p) } : adjustments}

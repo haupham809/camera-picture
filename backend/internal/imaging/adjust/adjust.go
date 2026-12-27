@@ -90,6 +90,9 @@ type Adjustments struct {
 	ToneCurveRed   *ToneCurve `json:"-"`
 	ToneCurveGreen *ToneCurve `json:"-"`
 	ToneCurveBlue  *ToneCurve `json:"-"`
+
+	// Tối góc và hạt phim: hiệu ứng theo toạ độ khung sau cắt, xem vignette_grain.go.
+	VignetteGrain
 }
 
 // Neutral là trạng thái chưa chỉnh gì.
@@ -163,6 +166,8 @@ func FromOverrides(m map[string]any) Adjustments {
 		HSLMagentaHue: get("hslMagentaHue", -1, 1, 0),
 		HSLMagentaSat: get("hslMagentaSat", -1, 1, 0),
 		HSLMagentaLum: get("hslMagentaLum", -1, 1, 0),
+
+		VignetteGrain: fromOverridesVignetteGrain(m),
 	}
 }
 
@@ -173,6 +178,9 @@ func Limit(key string) float64 {
 	case "exposure":
 		return MaxExposure
 	case "contrast", "temperature", "tint", "saturation", "highlights", "shadows":
+		return 1
+	case VignetteAmountKey, VignetteMidpointKey, VignetteRoundnessKey, VignetteFeatherKey,
+		GrainAmountKey, GrainSizeKey, GrainRoughnessKey:
 		return 1
 	}
 	if _, ok := hslKeySet[key]; ok {
@@ -212,6 +220,7 @@ func (a Adjustments) hslShifts() [8][3]float64 {
 // vô nghĩa khi không có LUT, nên nó không khiến ảnh thành "đã chỉnh màu".
 func (a Adjustments) IsNeutral() bool {
 	a.Amount = 0
+	a.VignetteGrain = a.VignetteGrain.effective()
 	return a == Adjustments{}
 }
 
