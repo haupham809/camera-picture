@@ -12,6 +12,7 @@ import { toBasic } from '@app/state/presets';
 import { idleSnapshot } from '@app/state/tetherController';
 import type { Tether } from '@app/state/useTether';
 import { copyText, pickCubeFile, tabTokenStore } from './webAdapters';
+import type { CredentialsActions } from '@app/screens/CredentialsSection';
 import { SignInScreen } from '@app/screens/SignInScreen';
 import { SessionsScreen } from '@app/screens/SessionsScreen';
 import { TetherScreen } from '@app/screens/TetherScreen';
@@ -131,6 +132,14 @@ const demoHistory = [
   },
 ];
 
+const demoCredentials: CredentialsActions = {
+  me: async () => ({ id: 'u', email: 'minh@example.com', emailVerified: false, hasPassword: true }),
+  mailEnabled: true,
+  sendVerifyCode: async () => {},
+  verifyEmail: async () => {},
+  changePassword: async () => {},
+};
+
 export function Harness() {
   const [shots] = useState(() => demoShots(12));
   const [shot, setShot] = useState<ShotView>(shots[0]!);
@@ -155,6 +164,7 @@ export function Harness() {
               return { ticket: 'phieu-demo', methods: ['totp', 'backup_code'] };
             }}
             onOidc={async () => {}}
+            recovery={{ request: async () => {}, reset: async () => {} }}
             onMfa={async (_ticket, factor) => {
               if ('code' in factor && factor.code !== '123456') {
                 throw Object.assign(new Error('mã sai'), { name: 'ApiError', code: 'unauthorized' });
@@ -274,6 +284,7 @@ export function Harness() {
             purchases={demoPlans}
             drive={{ open: async () => {}, finish: async () => {}, status: null }}
             copyText={copyText}
+            credentials={demoCredentials}
             totp={{
               status: async () => ({ enabled: false, backupCodesRemaining: 0 }),
               setup: async () => ({

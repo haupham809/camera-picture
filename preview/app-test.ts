@@ -63,6 +63,15 @@ import { PreviewUrls, previewUriFor } from '@app/state/previewUrls';
 import { SessionList } from '@app/state/sessionList';
 import { SessionSync } from '@app/state/sessionSync';
 import {
+  credentialsView,
+  emailCodeProblem,
+  emailProblem,
+  newPasswordProblem,
+  normalizeEmailCode,
+  RESEND_WAIT_MS,
+  resendWait,
+} from '@app/state/recovery';
+import {
   backupCodeProblem,
   formatBackupCode,
   formatBackupCodes,
@@ -1201,6 +1210,50 @@ async function restTests() {
   check('EXIF thiếu một phần chỉ hiện phần có', exifLine(some) === '1/250 · ISO 400', exifLine(some));
 }
 
+/** Quên mật khẩu, xác minh email, đổi mật khẩu. */
+async function recoveryTests() {
+  console.log('\nQuên mật khẩu và xác minh email');
+  check('mã email nhận khoảng trắng và gạch nối', emailCodeProblem(' 1234-5678 ') === null && normalizeEmailCode(' 1234 5678') === '12345678');
+  check('mã email sai dạng bị chặn', !!emailCodeProblem('123456') && !!emailCodeProblem('123456789') && !!emailCodeProblem('1234567a'));
+  check('email sai dạng bị chặn', !!emailProblem('abc') && !!emailProblem('a b@c') && emailProblem(' a@b.com ') === null);
+  check('mật khẩu mới: đủ 12 ký tự, không quá 72 byte',
+    !!newPasswordProblem('ngắn quá') && newPasswordProblem('mật khẩu đủ dài') === null &&
+    newPasswordProblem('a'.repeat(72)) === null && !!newPasswordProblem('a'.repeat(73)) && !!newPasswordProblem('ậ'.repeat(25)));
+  check('đếm ngược gửi lại', resendWait(null, 5) === 0 && resendWait(1000, 1000) === RESEND_WAIT_MS / 1000 && resendWait(1000, 1000 + RESEND_WAIT_MS - 1) === 1 && resendWait(1000, 1000 + RESEND_WAIT_MS) === 0);
+
+  const me = { id: 'u', email: 'a@b.com', emailVerified: false, hasPassword: true };
+  const view = (over: object, mail = true) => JSON.stringify(credentialsView({ ...me, ...over }, mail));
+  check('chưa xác minh thì nhắc và cho đổi mật khẩu', view({}) === '{"verify":true,"change":true}');
+  check('máy chủ không gửi được email thì ẩn xác minh, vẫn đổi được mật khẩu', view({}, false) === '{"verify":false,"change":true}');
+  check('tài khoản Apple ẩn email, không mật khẩu: không hiện gì', view({ email: undefined, hasPassword: false }) === '{"verify":false,"change":false}');
+
+  const err = (code: string) => Object.assign(new Error('RAW'), { name: 'ApiError', code });
+  check('401 của mã email và của đổi mật khẩu có câu riêng', errorText(err('unauthorized'), 'code').includes('Mã') && errorText(err('unauthorized'), 'password').includes('Mật khẩu hiện tại'));
+
+  const c = fakeClient(call => {
+    if (call.path === '/v1/auth/password/forgot' || call.path === '/v1/auth/email/verify/send') return new Reply(202, {});
+    if (call.path === '/v1/auth/email/verify') return { id: 'u', email: 'a@b.com', emailVerified: true };
+    return new Reply(204);
+  });
+  await c.client.forgotPassword('a@b.com');
+  await c.client.resetPassword('a@b.com', '12345678', 'mat-khau-moi-du-dai');
+  await c.client.changePassword('cu', 'moi');
+  await c.client.sendVerifyEmail();
+  const user = await c.client.verifyEmail('12345678');
+  check('đường dẫn và thân request đúng', JSON.stringify(c.calls.map(x => [x.path, x.body])) === JSON.stringify([
+    ['/v1/auth/password/forgot', { email: 'a@b.com' }],
+    ['/v1/auth/password/reset', { email: 'a@b.com', code: '12345678', newPassword: 'mat-khau-moi-du-dai' }],
+    ['/v1/auth/password/change', { currentPassword: 'cu', newPassword: 'moi' }],
+    ['/v1/auth/email/verify/send', undefined],
+    ['/v1/auth/email/verify', { code: '12345678' }],
+  ]), c.calls);
+  check('đặt lại và đổi mật khẩu không đụng token đang có', user.emailVerified && c.client.tokens.get() === 'tok');
+
+  const bad = fakeClient(() => fail(401, 'unauthorized'));
+  for (const p of [bad.client.resetPassword('a', 'b', 'c'), bad.client.changePassword('a', 'b'), bad.client.verifyEmail('1')]) await codeOf(p);
+  check('sai mã hay sai mật khẩu không đá về đăng nhập', bad.kicked() === 0 && bad.client.tokens.get() === 'tok');
+}
+
 /**
  * Xác thực hai lớp (TOTP): định dạng đầu vào và các lời gọi client.
  *
@@ -1588,6 +1641,7 @@ async function main() {
   await restTests();
   await nativeSignInTests();
   await totpTests();
+  await recoveryTests();
   sourceTests();
   console.log(`\n${passed} đạt, ${failed} hỏng`);
   process.exit(failed === 0 ? 0 : 1);
