@@ -84,7 +84,7 @@ Khách trả tiền mà quên mật khẩu hiện không có cách nào vào l�
   thay, 5 lượt, đua song song một mã chỉ một thắng, thu hồi phiên, TOTP vẫn chặn, gỡ danh
   tính, giới hạn hộp thư, hàng đợi đầy), `TestEmailCodeAtRestAndPurge` (bcrypt cost >= 12, chỉ
   dọn mã hết hạn), `TestPrivacyCoversEveryTable`.
-- `mobile`: `npx tsc --noEmit` sạch. `preview`: `npm test` (14 bộ, gồm 7 check mới trong
+- `mobile`: `npx tsc --noEmit` sạch. `preview`: `npm test` (14 bộ, gồm 12 check mới trong
   `app-test.ts`), `npm run typecheck` sạch, `npx vite build` xong rồi xoá `dist`.
 - Server thật cổng 8434 với Postgres cam_4, MinIO cam-4, `SMTP_HOST=127.0.0.1 SMTP_PORT=2525
   SMTP_TLS=none`, và `ITEST_STRICT=1 ITEST_SMTP_PORT=2525 API_BASE=http://127.0.0.1:8434 npx
