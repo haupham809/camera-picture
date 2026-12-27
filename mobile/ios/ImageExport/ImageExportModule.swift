@@ -280,6 +280,25 @@ final class ImageExportModule: NSObject {
             reject("removeFailed", error.localizedDescription, error)
         }
     }
+
+    /// Xoá mọi ảnh app đã để lại trên máy, khi người dùng xoá tài khoản.
+    ///
+    /// Gồm cả thư mục tạm: đường chụp để preview của ảnh khách ở đó.
+    @objc(removeAll:rejecter:)
+    func removeAll(resolve: @escaping RCTPromiseResolveBlock,
+                   reject: @escaping RCTPromiseRejectBlock) {
+        URLCache.shared.removeAllCachedResponses()
+        do {
+            try LocalFiles.empty([
+                Self.exportDirectory(),
+                Self.previewDirectory.get(),
+                FileManager.default.temporaryDirectory,
+            ])
+            resolve(nil)
+        } catch {
+            reject("removeFailed", error.localizedDescription, error)
+        }
+    }
 }
 
 /// Nhận kết quả từ PHPickerViewController. Ảnh đọc bất đồng bộ nên việc mã hoá

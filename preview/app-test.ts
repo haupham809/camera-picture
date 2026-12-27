@@ -28,7 +28,7 @@ import {
   type PutEditRequest,
 } from '@app/api/client';
 import { createOidcAdapter, type SignInModule } from '@app/account/nativeSignIn';
-import { isMfaChallenge } from '@app/account/types';
+import { isMfaChallenge, type DeletionInfo, type OidcAdapter } from '@app/account/types';
 import { NEUTRAL } from '@app/color/adjust';
 import { cssAdjustFilter } from '@app/color/webFilter';
 import { DeviceExporter, type DeviceExportDeps, type DeviceRender } from '@app/export/deviceExport';
@@ -36,6 +36,7 @@ import { copyLook } from '@app/features/adjust/clipboard';
 import { createFeaturesApi, type CullingReport, type Job } from '@app/features/api';
 import { planCull } from '@app/features/cull/selection';
 import { exifLine, toShotView } from '@app/screens/types';
+import { deleteAccount, deletionProblem, type DeletionDeps } from '@app/state/accountDeletion';
 import { providerState, submitOidc } from '@app/state/authOptions';
 import { parseDriveCallback } from '@app/state/driveLink';
 import { BatchEditor } from '@app/state/batchEditor';
@@ -1623,6 +1624,158 @@ async function hslStateTests() {
   check('dán look ghi HSL vào ảnh', applied[0]!.hslBlueLum === 0.6 && applied[0]!.hslBlueHue === 0);
 }
 
+async function messageOf(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+    return '';
+  } catch (e) {
+    return errorText(e);
+  }
+}
+
+async function deletionTests() {
+  console.log('\nXoá tài khoản');
+  const byPassword: DeletionInfo = { password: true, totp: false, activePurchase: false };
+  const byTotp: DeletionInfo = { ...byPassword, totp: true };
+  const byApple: DeletionInfo = { password: false, totp: false, provider: 'apple', activePurchase: false };
+  const typed = { password: 'mat-khau-cua-toi', code: '', useBackup: false };
+
+  /** Ghi lại thứ tự các bước để kiểm: không dọn máy trước khi máy chủ xoá xong. */
+  const setup = (handler: Handler, over: Partial<DeletionDeps> = {}) => {
+    const log: string[] = [];
+    const f = fakeClient(c => {
+      log.push(`${c.method} ${c.path}`);
+      return handler(c);
+    });
+    const deps: DeletionDeps = {
+      client: f.client,
+      oidc: null,
+      wipeFiles: async () => void log.push(`wipe token=${f.client.tokens.get()}`),
+      onDeleted: notice => log.push(`deleted ${notice}`),
+      ...over,
+    };
+    return { ...f, deps, log };
+  };
+  const untouched = (x: ReturnType<typeof setup>) =>
+    x.client.tokens.get() === 'tok' && !x.log.some(l => /^(wipe|deleted)/.test(l));
+
+  {
+    const x = setup(() => new Reply(204));
+    const ok = await deleteAccount(x.deps, byPassword, typed);
+    check(
+      'xoá xong mới bỏ token, rồi dọn file, rồi mới rời màn hình',
+      ok && x.log.length === 3 && x.log[0] === 'POST /v1/me/delete' && x.log[1] === 'wipe token=null' && x.log[2]!.startsWith('deleted Đã xoá'),
+      x.log,
+    );
+    check('gửi đúng mật khẩu và không thừa trường nào', JSON.stringify(x.calls[0]!.body) === '{"password":"mat-khau-cua-toi"}', x.calls[0]);
+    check('không hiện thành "phiên hết hạn"', x.kicked() === 0);
+  }
+  {
+    const written: (string | null)[] = [];
+    const secure = {
+      read: async () => 'tok',
+      write: async (t: string) => void written.push(t),
+      clear: async () => void written.push(null),
+    };
+    const tokens = persistentTokenStore(secure);
+    await tokens.hydrate();
+    const client = new ApiClient({
+      baseUrl: 'http://x',
+      tokens,
+      fetchImpl: (async () => new Response(null, { status: 204 })) as unknown as typeof fetch,
+    });
+    await deleteAccount({ client, oidc: null, wipeFiles: async () => {}, onDeleted: () => {} }, byPassword, typed);
+    await settle();
+    check('token trong Keychain cũng bị xoá', tokens.get() === null && JSON.stringify(written) === '[null]', written);
+    await tokens.hydrate();
+    check('… và mở lại app không sống lại', tokens.get() === null);
+  }
+  {
+    const x = setup(() => new Reply(204));
+    await deleteAccount(x.deps, byTotp, { ...typed, code: '123 456' });
+    await deleteAccount(x.deps, byTotp, { ...typed, code: 'abcd-efgh-ijkl-mnop', useBackup: true });
+    check(
+      'kèm mã xác thực hoặc mã dự phòng',
+      JSON.stringify(x.calls.map(c => c.body)) ===
+        '[{"password":"mat-khau-cua-toi","code":"123456"},{"password":"mat-khau-cua-toi","backupCode":"ABCDEFGHIJKLMNOP"}]',
+      x.calls,
+    );
+    check('thiếu mật khẩu hay mã thì không gửi gì', !!deletionProblem(byPassword, { ...typed, password: '' }) && !!deletionProblem(byTotp, typed) && deletionProblem(byPassword, typed) === null);
+    const y = setup(() => new Reply(204));
+    check('… và nói rõ thiếu gì', (await messageOf(deleteAccount(y.deps, byTotp, typed))).includes('6 chữ số') && y.calls.length === 0 && untouched(y));
+  }
+  {
+    const x = setup(c => (c.path === '/v1/me' ? { id: 'u', emailVerified: false } : fail(401, 'unauthorized')));
+    const msg = await messageOf(deleteAccount(x.deps, byPassword, typed));
+    check('sai mật khẩu: báo lỗi, vẫn đăng nhập, không dọn gì', msg.includes('Mật khẩu') && untouched(x) && x.kicked() === 0, [msg, x.log]);
+  }
+  {
+    const x = setup(() => fail(401, 'unauthorized'));
+    await messageOf(deleteAccount(x.deps, byPassword, typed));
+    check('phiên đã hết hạn thật: về đăng nhập, không nói là đã xoá', x.kicked() === 1 && !x.log.some(l => l.startsWith('deleted')), x.log);
+  }
+  for (const code of ['rate_limited', 'internal', 'busy']) {
+    const x = setup(() => fail(500, code));
+    check(`lỗi ${code}: tài khoản và máy giữ nguyên`, (await codeOf(deleteAccount(x.deps, byPassword, typed))) === code && untouched(x), x.log);
+  }
+  {
+    const lost = (me: Handler): Handler => c => {
+      if (c.path === '/v1/me') return me(c);
+      throw new TypeError('Network request failed');
+    };
+    const done = setup(lost(() => fail(401, 'unauthorized')));
+    check('đứt mạng nhưng máy chủ đã xoá: coi là xong', (await deleteAccount(done.deps, byPassword, typed)) && done.log.at(-1)!.startsWith('deleted') && done.kicked() === 0, done.log);
+    const pending = setup(lost(() => ({ id: 'u', emailVerified: false })));
+    const m1 = await messageOf(deleteAccount(pending.deps, byPassword, typed));
+    check('đứt mạng và tài khoản còn đó: không dọn máy', m1.includes('chưa xoá xong') && untouched(pending), m1);
+    const unknown = setup(lost(() => {
+      throw new TypeError('Network request failed');
+    }));
+    const m2 = await messageOf(deleteAccount(unknown.deps, byPassword, typed));
+    check('mất mạng hẳn: nói là chưa biết', m2.includes('chưa biết') && untouched(unknown), m2);
+  }
+  {
+    const asked: string[] = [];
+    const adapter = (result: 'ok' | 'cancel'): OidcAdapter => ({
+      isAvailable: p => p === 'apple',
+      signIn: async provider => {
+        asked.push(provider);
+        return result === 'ok' ? { provider, idToken: 'jwt', nonce: 'n1', name: 'Tên' } : null;
+      },
+    });
+    const x = setup(() => new Reply(204), { oidc: adapter('ok') });
+    await deleteAccount(x.deps, byApple, typed);
+    check('tài khoản Apple: đăng nhập lại rồi gửi ID token kèm nonce', asked.join() === 'apple' && JSON.stringify(x.calls[0]!.body) === '{"provider":"apple","idToken":"jwt","nonce":"n1"}', x.calls[0]);
+    const y = setup(() => new Reply(204), { oidc: adapter('cancel') });
+    check('đóng hộp thoại Apple thì không có gì xảy ra', !(await deleteAccount(y.deps, byApple, typed)) && y.calls.length === 0 && untouched(y));
+    const z = setup(() => new Reply(204));
+    check('bản dựng không có Apple: nói rõ, không gửi gì', (await messageOf(deleteAccount(z.deps, byApple, typed))).includes('cập nhật ứng dụng') && z.calls.length === 0);
+  }
+  {
+    const x = setup(() => new Reply(204), { wipeFiles: async () => Promise.reject(new Error('đĩa hỏng')) });
+    await deleteAccount(x.deps, byPassword, typed);
+    check('dọn file hỏng: vẫn rời tài khoản và nói thật', x.client.tokens.get() === null && x.log.at(-1)!.includes('gỡ ứng dụng'), x.log);
+  }
+  {
+    const x = setup(() => fail(401, 'unauthorized'));
+    check('hỏi phiên còn sống không thì không đá ra ngoài', !(await x.client.sessionAlive()) && x.kicked() === 0 && x.client.tokens.get() === 'tok');
+    const got: string[] = [];
+    const exporter = new DeviceExporter({
+      client: x.client,
+      files: {
+        download: async (url: string, headers: Record<string, string>, name: string) => {
+          got.push(url, headers.Authorization!, name);
+          return 'file:///d.json';
+        },
+        remove: async (uri: string) => void got.push(`xoá ${uri}`),
+      },
+      share: async (uri: string) => void got.push(`chia sẻ ${uri}`),
+    } as unknown as DeviceExportDeps);
+    await exporter.saveAccountData();
+    check('dữ liệu tải thẳng thành file, chia sẻ xong thì xoá', got.join('|') === 'http://x/v1/me/export|Bearer tok|hfoto-du-lieu.json|chia sẻ file:///d.json|xoá file:///d.json', got);
+  }
+}
+
 async function main() {
   console.log('Kiểm thử logic ứng dụng');
   await syncTests();
@@ -1641,6 +1794,7 @@ async function main() {
   await restTests();
   await nativeSignInTests();
   await totpTests();
+  await deletionTests();
   await recoveryTests();
   sourceTests();
   console.log(`\n${passed} đạt, ${failed} hỏng`);

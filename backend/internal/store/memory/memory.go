@@ -278,7 +278,43 @@ func (s *Store) RenameSession(_ context.Context, sessionID, name, clientName str
 func (s *Store) DeleteSession(_ context.Context, sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.deleteSession(sessionID)
+}
 
+// DeleteUser là phần của store khi xoá tài khoản. File trên Drive không bị đụng tới, nên
+// lịch xoá của chúng bị bỏ.
+func (s *Store) DeleteUser(_ context.Context, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for id, sess := range s.sessions {
+		if sess.UserID == userID {
+			if err := s.deleteSession(id); err != nil {
+				return err
+			}
+		}
+	}
+	for id, cam := range s.cameras {
+		if cam.UserID == userID {
+			delete(s.cameras, id)
+		}
+	}
+	soon := s.now().Add(store.ObjectGCDelay)
+	for k, e := range s.gc {
+		switch {
+		case e.userID != userID:
+		case k.provider != storage.ProviderManaged:
+			delete(s.gc, k)
+		case e.notBefore.After(soon):
+			e.notBefore = soon
+			s.gc[k] = e
+		}
+	}
+	return nil
+}
+
+// deleteSession: gọi khi đang giữ khoá.
+func (s *Store) deleteSession(sessionID string) error {
 	sess, ok := s.sessions[sessionID]
 	if !ok {
 		return store.ErrNotFound

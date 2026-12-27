@@ -42,6 +42,7 @@ const ScopeDriveFile = "https://www.googleapis.com/auth/drive.file"
 const (
 	googleTokenURL = "https://oauth2.googleapis.com/token"
 	googleAuthURL  = "https://accounts.google.com/o/oauth2/auth"
+	googleRevoke   = "https://oauth2.googleapis.com/revoke"
 )
 
 var (
@@ -73,6 +74,7 @@ type Config struct {
 	TokenURL  string
 	APIBase   string
 	UploadURL string
+	RevokeURL string
 
 	// FolderName là thư mục app tạo trong Drive của người dùng.
 	FolderName string
@@ -97,6 +99,13 @@ func (c Config) uploadURL() string {
 		return c.UploadURL
 	}
 	return "https://www.googleapis.com/upload/drive/v3/files"
+}
+
+func (c Config) revokeURL() string {
+	if c.RevokeURL != "" {
+		return c.RevokeURL
+	}
+	return googleRevoke
 }
 
 type Store struct {

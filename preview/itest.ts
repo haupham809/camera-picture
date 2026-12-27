@@ -28,6 +28,7 @@ import { CullingWatcher } from '@app/state/cullingReport';
 import { probeFeatures } from '@app/state/features';
 import { effectiveLook, photoLookPatch, toSessionLook } from '@app/state/look';
 import { PresetStore } from '@app/state/presets';
+import { deleteAccount } from '@app/state/accountDeletion';
 import { ShareInbox } from '@app/state/shareInbox';
 import { EventFeed, type HintKind } from '@app/state/eventFeed';
 import { SessionSync } from '@app/state/sessionSync';
@@ -646,6 +647,102 @@ async function totpTests() {
   check('sau khi tắt TOTP tắt hẳn', !after.enabled && !after.pending && after.backupCodesRemaining === 0);
   const normal = await newClient().signIn(email, password);
   check('đăng nhập mật khẩu thường trở lại bình thường', !isMfaChallenge(normal) && !!normal.token);
+}
+
+async function deletionTests() {
+  console.log('\nTải dữ liệu và xoá tài khoản');
+  const password = 'mat-khau-du-dai-12';
+  const email = uniqueEmail();
+  const c = newClient();
+  await c.signUp(email, password, 'Người Sắp Đi');
+  const s = await c.createSession('Buổi sẽ mất', 'Cô dâu');
+  await c.batchImages(s.ID, shots(91, 3));
+  const image = (await pullAllChanges(c, s.ID, 0)).images[0]!;
+  await c.putEdit(image.id, { rating: 5, flagged: true, rejected: false });
+
+  const src = c.accountExportSource();
+  const res = await fetch(src.url, { headers: src.headers });
+  const text = await res.text();
+  const data = JSON.parse(text) as {
+    complete: boolean;
+    account: { email: string };
+    sessions: { name: string }[];
+    images: { id: string; edit: { rating: number } | null }[];
+  };
+  check(
+    'file dữ liệu đủ và đúng của mình',
+    res.ok && data.complete && data.account.email === email.toLowerCase() && data.sessions[0]?.name === 'Buổi sẽ mất' &&
+      data.images.length === 3 && data.images.find(i => i.id === image.id)?.edit?.rating === 5,
+  );
+  check('file dữ liệu không có hash hay token', !/hash|\$2a\$|secret/i.test(text) && !text.includes(c.tokens.get()!));
+  const anon = await fetch(src.url);
+  check('thiếu token không tải được dữ liệu', anon.status === 401, `HTTP ${anon.status}`);
+  await anon.body?.cancel();
+
+  const info = await c.deletionInfo();
+  check('hỏi được cách xác nhận', info.password && !info.totp && !info.provider && !info.activePurchase);
+  await expectError('chỉ có token thì không xoá được', () => c.deleteAccount({ password: '' }), 'invalid_input');
+  await expectError('sai mật khẩu không xoá được', () => c.deleteAccount({ password: 'sai-mat-khau-dai' }), 'unauthorized');
+  check('… và tài khoản còn nguyên', (await c.me()).email === email.toLowerCase());
+
+  // Bật TOTP để đi đúng đường khó nhất.
+  const setup = await c.totpSetup(password);
+  const { backupCodes } = await c.totpConfirm(totpCode(setup.secret, Date.now()));
+  await expectError('đã bật hai lớp thì mật khẩu là chưa đủ', () => c.deleteAccount({ password }), 'invalid_input');
+
+  let link = '';
+  try {
+    link = (await createFeaturesApi((m, p, b) => c.request(m, p, b)).createShare(s.ID, { title: 'Album' })).url;
+  } catch (e) {
+    if (toApiError(e).code !== 'not_configured') throw e;
+    skip('link chia sẻ sau khi xoá tài khoản (máy chủ chưa bật album)');
+  }
+  const linkStatus = async () => {
+    const r = await fetch(link);
+    await r.body?.cancel();
+    return r.status;
+  };
+  if (link) check('link chia sẻ mở được trước khi xoá', (await linkStatus()) === 200);
+
+  const otherDevice = newClient();
+  const signedIn = await otherDevice.signIn(email, password);
+  const mfa = isMfaChallenge(signedIn) ? signedIn.ticket : '';
+  await otherDevice.signInWithTOTP(mfa, { backupCode: backupCodes[0]! });
+
+  const stream = c.sessionEvents(s.ID);
+  const feed = await fetch(stream.url, { headers: stream.headers });
+  const reader = feed.body!.getReader();
+  await reader.read();
+
+  const steps: string[] = [];
+  const done = await deleteAccount(
+    {
+      client: c,
+      oidc: null,
+      wipeFiles: async () => void steps.push('dọn'),
+      onDeleted: () => steps.push('xong'),
+    },
+    await c.deletionInfo(),
+    { password, code: backupCodes[1]!, useBackup: true },
+  );
+  check('xoá tài khoản xong, máy được dọn', done && steps.join() === 'dọn,xong' && c.tokens.get() === null, steps.join());
+
+  const ended = await Promise.race([
+    (async () => {
+      for (;;) if ((await reader.read()).done) return true;
+    })().catch(() => true),
+    new Promise<boolean>(r => setTimeout(() => r(false), 5_000)),
+  ]);
+  check('luồng sự kiện đang mở bị ngắt ngay', ended);
+  const old = new ApiClient({ baseUrl: BASE });
+  old.tokens.set(stream.headers.Authorization!.slice('Bearer '.length));
+  check('token cũ hết tác dụng', !(await old.sessionAlive()));
+  check('máy khác cũng bị đăng xuất', !(await otherDevice.sessionAlive()));
+  if (link) check('link chia sẻ chết ngay', (await linkStatus()) === 404, `HTTP ${await linkStatus()}`);
+  await expectError('không đăng nhập lại được', () => newClient().signIn(email, password), 'unauthorized');
+  const again = newClient();
+  await again.signUp(email, password);
+  check('đăng ký lại bằng email cũ là tài khoản trống', (await again.listSessions()).sessions.length === 0);
 }
 
 /** Hộp thư giả: đủ SMTP để nhận thư, giữ nguyên văn từng lá theo người nhận. */
@@ -1356,6 +1453,9 @@ async function main() {
     check('token đã thu hồi không mở được luồng', res.status === 401, `HTTP ${res.status}`);
     await res.body?.cancel();
   }
+
+  // --- xoá tài khoản ---
+  await deletionTests();
 
   // --- đăng xuất ---
   console.log('\nĐăng xuất');

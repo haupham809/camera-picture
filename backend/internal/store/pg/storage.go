@@ -207,9 +207,25 @@ func scanEntitlement(row pgx.Row) (billing.Entitlement, error) {
 }
 
 func (r *BillingRepo) ByTransaction(ctx context.Context, p billing.Platform, txID string) (billing.Entitlement, error) {
-	return scanEntitlement(r.pool.QueryRow(ctx, `
+	e, err := scanEntitlement(r.pool.QueryRow(ctx, `
 		SELECT `+entitlementColumns+`
 		FROM entitlements WHERE platform = $1 AND transaction_id = $2`, string(p), txID))
+	if !errors.Is(err, billing.ErrEntitlementNotFound) {
+		return e, err
+	}
+	// Giao dịch của tài khoản đã xoá không được trông như "chưa ai dùng": xoá rồi
+	// tạo lại tài khoản sẽ chuyền được một lần mua cho người khác.
+	var retired bool
+	if err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM retired_purchases
+		               WHERE platform = $1 AND transaction_hash = sha256(convert_to($2, 'UTF8')))`,
+		string(p), txID).Scan(&retired); err != nil {
+		return billing.Entitlement{}, fmt.Errorf("tra giao dịch của tài khoản đã xoá: %w", err)
+	}
+	if retired {
+		return billing.Entitlement{}, billing.ErrAlreadyClaimed
+	}
+	return billing.Entitlement{}, billing.ErrEntitlementNotFound
 }
 
 // Upsert ghi quyền lợi theo luật của billing.Merge.
@@ -220,6 +236,18 @@ func (r *BillingRepo) ByTransaction(ctx context.Context, p billing.Platform, txI
 func (r *BillingRepo) Upsert(ctx context.Context, e billing.Entitlement) (billing.Entitlement, error) {
 	var out billing.Entitlement
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Giao dịch của tài khoản đã xoá đã bị gỡ khỏi entitlements; không có chặn này
+		// thì chèn lại cùng mã là chuyền được một lần mua sang tài khoản khác.
+		var retired bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM retired_purchases
+			               WHERE platform = $1 AND transaction_hash = sha256(convert_to($2, 'UTF8')))`,
+			string(e.Platform), e.TransactionID).Scan(&retired); err != nil {
+			return err
+		}
+		if retired {
+			return billing.ErrAlreadyClaimed
+		}
 		// Chèn trước rồi mới khoá để đọc: SELECT FOR UPDATE không giữ được chỗ cho
 		// dòng chưa tồn tại, nên hai người gửi cùng một hoá đơn mới sẽ cùng lọt.
 		tag, err := tx.Exec(ctx, `

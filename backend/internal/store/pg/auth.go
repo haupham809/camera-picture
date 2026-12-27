@@ -123,7 +123,7 @@ func (r *AuthRepo) LinkIdentity(ctx context.Context, rec auth.IdentityRecord) er
 
 func (r *AuthRepo) IdentitiesOf(ctx context.Context, userID string) ([]auth.IdentityRecord, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT provider, subject, user_id, email FROM identities WHERE user_id = $1`, userID)
+		SELECT provider, subject, user_id, email, created_at FROM identities WHERE user_id = $1`, userID)
 	if err != nil {
 		if isInvalidUUID(err) {
 			return nil, nil
@@ -137,7 +137,7 @@ func (r *AuthRepo) IdentitiesOf(ctx context.Context, userID string) ([]auth.Iden
 		var rec auth.IdentityRecord
 		var provider string
 		var email *string
-		if err := rows.Scan(&provider, &rec.Subject, &rec.UserID, &email); err != nil {
+		if err := rows.Scan(&provider, &rec.Subject, &rec.UserID, &email, &rec.CreatedAt); err != nil {
 			return nil, err
 		}
 		rec.Provider = auth.Provider(provider)

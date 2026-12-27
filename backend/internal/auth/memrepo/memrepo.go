@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/account"
 	"github.com/hauph/camera/backend/internal/auth"
 )
 
@@ -151,8 +152,12 @@ func (r *Repo) LinkIdentity(_ context.Context, rec auth.IdentityRecord) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if old, ok := r.identities[identityKey(rec.Provider, rec.Subject)]; ok && old.UserID != rec.UserID {
-		return auth.ErrIdentityTaken
+	rec.CreatedAt = r.now()
+	if old, ok := r.identities[identityKey(rec.Provider, rec.Subject)]; ok {
+		if old.UserID != rec.UserID {
+			return auth.ErrIdentityTaken
+		}
+		rec.CreatedAt = old.CreatedAt
 	}
 	r.identities[identityKey(rec.Provider, rec.Subject)] = rec
 	return nil
@@ -224,6 +229,41 @@ func (r *Repo) DeleteSessionsOfUser(_ context.Context, userID string) error {
 	for k, rec := range r.sessions {
 		if rec.UserID == userID {
 			delete(r.sessions, k)
+		}
+	}
+	return nil
+}
+
+// DeleteUser là phần của tầng xác thực khi xoá tài khoản.
+func (r *Repo) DeleteUser(_ context.Context, userID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	u, ok := r.users[userID]
+	if !ok {
+		return account.ErrNotFound
+	}
+	delete(r.users, userID)
+	if u.Email != "" {
+		delete(r.byEmail, u.Email)
+	}
+	delete(r.passwords, userID)
+	delete(r.totp, userID)
+	delete(r.emailCodes, emailCodeKey(userID, auth.PurposeReset))
+	delete(r.emailCodes, emailCodeKey(userID, auth.PurposeVerify))
+	for k, rec := range r.identities {
+		if rec.UserID == userID {
+			delete(r.identities, k)
+		}
+	}
+	for k, rec := range r.sessions {
+		if rec.UserID == userID {
+			delete(r.sessions, k)
+		}
+	}
+	for k, ch := range r.challenges {
+		if ch.userID == userID {
+			delete(r.challenges, k)
 		}
 	}
 	return nil

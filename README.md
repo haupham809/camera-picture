@@ -302,12 +302,12 @@ nó khi đã có Google.
 ```
 POST /v1/auth/signup   /signin   /oidc   /signin/totp   /signout   /signout-everywhere
 GET  /v1/auth/totp      POST /v1/auth/totp/setup   /confirm   /disable   /backup-codes
+GET  /v1/me             GET  /v1/me/deletion   GET  /v1/me/export   POST /v1/me/delete
 POST /v1/auth/password/forgot   /reset   /change
 POST /v1/auth/email/verify/send   /v1/auth/email/verify
-GET  /v1/me
 ```
 
-Bốn quyết định đáng biết:
+Năm quyết định đáng biết:
 
 - **ID token luôn xác minh phía server** bằng JWKS của nhà cung cấp. Client sửa
   được thì khai được là bất kỳ ai.
@@ -319,6 +319,14 @@ Bốn quyết định đáng biết:
   đăng nhập Google là chiếm được tài khoản.
 - **Token phiên dạng mờ, không phải JWT.** JWT không thu hồi được, nên "đăng xuất
   khỏi mọi thiết bị" sau khi mất máy sẽ không có tác dụng thật.
+- **Xoá tài khoản phải xác nhận lại danh tính.** Cầm token phiên (điện thoại bỏ quên,
+  bản sao lưu bị lộ) không đủ: cần mật khẩu kèm mã TOTP/mã dự phòng, hoặc đăng nhập
+  lại đúng Apple/Google đã tạo tài khoản. Một giao dịch xoá mọi dữ liệu của người đó
+  (kể cả phiên, link album, nhật ký), đẩy file `managed` vào hàng đợi dọn, và thu hồi
+  quyền Drive ở phía Google mà **không xoá file trong Drive của họ**. Gói App Store
+  không tự huỷ; người dùng tự huỷ ở trang quản lý gói. Trước khi xoá, họ tải được
+  toàn bộ dữ liệu dạng JSON qua `/v1/me/export`. Mã giao dịch đã dùng chỉ để lại bản
+  băm trong `retired_purchases` để không dùng lại được cho tài khoản khác.
 
 Đăng nhập bằng mật khẩu có giới hạn lượt đoán sai theo địa chỉ, theo tài khoản và
 theo cặp địa chỉ–tài khoản (cửa sổ 15 phút); đăng ký giới hạn theo địa chỉ. Quá

@@ -243,6 +243,7 @@ type hashGate struct {
 	// queue gồm cả phép đang chạy lẫn đang đợi; slots chỉ gồm phép đang chạy.
 	queue, slots chan struct{}
 	wait         time.Duration
+	cost         int
 
 	compareFn  func(hash, password []byte) error
 	generateFn func(password []byte, cost int) ([]byte, error)
@@ -264,6 +265,7 @@ func newHashGateSize(slots int) *hashGate {
 		queue:      make(chan struct{}, slots*hashQueuePerSlot),
 		slots:      make(chan struct{}, slots),
 		wait:       hashWait,
+		cost:       bcryptCost,
 		compareFn:  bcrypt.CompareHashAndPassword,
 		generateFn: bcrypt.GenerateFromPassword,
 	}
@@ -297,7 +299,7 @@ func (g *hashGate) compare(ctx context.Context, hash []byte, password string) (b
 }
 
 func (g *hashGate) generate(ctx context.Context, password string) (hash []byte, err error) {
-	if gerr := g.run(ctx, func() { hash, err = g.generateFn([]byte(password), bcryptCost) }); gerr != nil {
+	if gerr := g.run(ctx, func() { hash, err = g.generateFn([]byte(password), g.cost) }); gerr != nil {
 		return nil, gerr
 	}
 	return hash, err
