@@ -7,6 +7,7 @@
 <li><strong>Tài khoản:</strong> email, tên (nếu Apple hoặc Google gửi kèm), mã định danh mà Apple hoặc Google cấp cho ứng dụng. Mật khẩu chỉ được lưu dạng băm (bcrypt), chúng tôi không đọc được.</li>
 <li><strong>Phiên đăng nhập:</strong> bản băm của mã phiên và ngày hết hạn (90 ngày).</li>
 <li><strong>Xác thực hai lớp</strong> (nếu bạn bật): khoá bí mật đã mã hoá, bản băm của mã dự phòng, và phiếu đăng nhập tạm sống 5 phút.</li>
+<li><strong>Mã đặt lại mật khẩu và xác minh email</strong> (nếu bạn dùng): mã 8 chữ số chỉ lưu dạng băm (bcrypt), kèm địa chỉ email nhận mã, số lượt thử và thời hạn 15 phút. Bản ghi bị xoá khi dùng mã, khi đặt lại mật khẩu, hoặc khi bạn xoá tài khoản; mã hết hạn được dọn mỗi giờ.</li>
 <li><strong>Địa chỉ mạng (IP):</strong> khi bạn đăng nhập thành công bằng mật khẩu, một mã băm ghép từ email và địa chỉ mạng, giữ 90 ngày kể từ lần đăng nhập gần nhất. Bộ đếm lượt đăng nhập sai chỉ nằm trong bộ nhớ, theo cửa sổ 15 phút. Chúng tôi không lưu địa chỉ dạng đọc được trong cơ sở dữ liệu.</li>
 <li><strong>Buổi chụp:</strong> tên buổi chụp, tên khách bạn nhập, thời gian, và màu bạn đặt cho buổi đó.</li>
 <li><strong>Thông tin của mọi ảnh trong buổi chụp:</strong> tên file, định dạng, dung lượng, giờ chụp, thông số chụp nếu có. Phần này được đồng bộ <em>kể cả khi bạn chọn “Chỉ trên máy”</em>; khi đó riêng file ảnh không được gửi lên.</li>
@@ -42,6 +43,7 @@
 <ul>
 <li><strong>Apple và Google</strong>, khi bạn đăng nhập bằng tài khoản của họ, mua gói qua cửa hàng của họ, hoặc lưu ảnh vào Drive;</li>
 <li><strong>người bạn gửi link album</strong>;</li>
+<li><strong>dịch vụ gửi email</strong> của chúng tôi, chỉ gồm địa chỉ email và nội dung thư đặt lại mật khẩu hoặc xác minh email;</li>
 <li><strong>đơn vị cho thuê máy chủ và kho lưu trữ</strong> của chúng tôi, đặt tại: {{template "location" .}}.</li>
 </ul>
 <p>Nhật ký vận hành ghi loại yêu cầu, kết quả, thời gian xử lý, lỗi kỹ thuật và mã của ảnh, buổi chụp hay việc xuất liên quan; máy chủ hfoto không chủ động ghi email, mật khẩu hay nội dung ảnh vào đó. Máy chủ web đứng trước hfoto có thể ghi địa chỉ mạng khi một yêu cầu bị lỗi.</p>
