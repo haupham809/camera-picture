@@ -95,6 +95,7 @@ docs/tags.md            Hợp đồng thẻ ảnh và luật chuẩn hoá
 docs/contact-sheet.md   Bảng ghép ảnh (contact sheet) do server dựng
 docs/audit-log.md       Nhật ký hoạt động tài khoản
 docs/batch-rename.md    Đổi tên hàng loạt ảnh theo mẫu
+docs/live-album.md      Album trực tiếp và trình chiếu cho khách
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```
