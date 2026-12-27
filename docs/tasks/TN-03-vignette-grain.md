@@ -64,8 +64,9 @@ Hai hiệu ứng làm nên chất phim, bán được preset.
 - `bash .claude/skills/camera-code-check/scripts/check.sh --full`: ĐẠT (gofmt, go vet,
   tsc mobile, typecheck preview, Cascable, file cấm, hằng HALD, migration).
 - Go: `go test -p 2 -count=1 -race -v ./...` với Postgres/MinIO thật — 37 gói `ok`,
-  0 FAIL, **0 SKIP**; chạy lại `-race` riêng `imaging/adjust`, `export`, `look`, `preset`
-  sau khi trả `golden.json` về nguyên trạng — `ok`.
+  0 FAIL, **0 SKIP**; sau khi gộp `origin/develop` (11 commit, quên mật khẩu) chạy lại
+  — 38 gói `ok`, 0 FAIL, 0 SKIP; chạy lại `-race` riêng `imaging/adjust`, `export`,
+  `look`, `preset` sau khi trả `golden.json` về nguyên trạng — `ok`.
 - Golden Go↔TS CPU: lệch < 1e-6 (cả hệ số vignette, grain và màu ra).
 - SkSL biên dịch và chạy thật bằng CanvasKit (`preview/vignette-grain-test.ts`):
   mọi ca khớp Go < 1 mức 8-bit (đo được tối đa ~0,24 mức, do `half` 16-bit của đường
@@ -76,8 +77,9 @@ Hai hiệu ứng làm nên chất phim, bán được preset.
   trong 4 mức 8-bit (JPEG 100 + lượng tử 8-bit trước bước pha).
 - `preview`: `npm test` (gồm `vignette-grain-test.ts`, 65 ca) xanh; `npm run typecheck`
   và `vite build` xong (đã xoá `dist`). `mobile`: `npx tsc --noEmit` sạch.
-- `itest.ts` với server thật cổng 8440 (`ITEST_STRICT=1`): 223 đạt, 0 hỏng, 0 bỏ qua,
-  gồm lưu tối góc/hạt rồi xuất server hai lần ra đúng từng byte.
+- `itest.ts` với server thật cổng 8440 (`ITEST_STRICT=1`): 223 đạt trước khi gộp
+  `origin/develop`, 228 đạt sau khi gộp, 0 hỏng, 0 bỏ qua, gồm lưu tối góc/hạt rồi
+  xuất server hai lần ra đúng từng byte.
 
 **CHƯA kiểm chứng**
 
