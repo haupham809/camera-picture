@@ -13,10 +13,10 @@ grep -H "^| Trạng thái\|^| Pull request" docs/tasks/T*.md
 
 | Mã | Việc | Nhánh | Migration |
 |---|---|---|---|
-| [TM-01](TM-01-account-deletion.md) | Xoá tài khoản trong app | `feature/account-deletion` | 0030 |
+| [TM-01](TM-01-account-deletion.md) | Xoá tài khoản trong app | `feature/account-deletion` | 0035 |
 | [TM-02](TM-02-native-sign-in.md) | Đăng nhập Apple và Google trên iOS | `feature/native-sign-in` | — |
 | [TM-03](TM-03-storekit-subscriptions.md) | Mua gói bằng StoreKit 2 | `feature/storekit-subscriptions` | 0032 |
-| [TM-04](TM-04-email-recovery.md) | Quên mật khẩu và xác minh email | `feature/email-recovery` | 0031 |
+| [TM-04](TM-04-email-recovery.md) | Quên mật khẩu và xác minh email | `feature/email-recovery` | 0034 |
 | [TM-05](TM-05-production-deploy.md) | Đóng gói và vận hành server | `chore/production-deploy` | — |
 | [TM-06](TM-06-release-readiness.md) | Cấu hình phát hành và trang pháp lý | `fix/release-readiness` | — |
 | [TM-07](TM-07-nikon-ptpip.md) | Kết nối Nikon thật qua Wi-Fi | `feature/nikon-ptpip` | — |
@@ -28,13 +28,15 @@ grep -H "^| Trạng thái\|^| Pull request" docs/tasks/T*.md
 |---|---|---|---|
 | [TN-02](TN-02-tone-curve.md) | Đường cong tông màu | `feature/tone-curve` | — |
 | [TN-03](TN-03-vignette-grain.md) | Tối góc và hạt phim | `feature/vignette-grain` | — |
-| [TN-04](TN-04-export-recipes.md) | Công thức xuất nhiều bản | `feature/export-recipes` | 0034 |
-| [TN-05](TN-05-studio-team.md) | Làm việc nhóm trong studio | `feature/studio-team` | 0035 |
-| [TN-06](TN-06-clients.md) | Sổ khách hàng | `feature/clients` | 0036 |
-| [TN-07](TN-07-album-branding.md) | Thương hiệu riêng cho album | `feature/album-branding` | 0037 |
+| [TN-04](TN-04-export-recipes.md) | Công thức xuất nhiều bản | `feature/export-recipes` | 0039 |
+| [TN-05](TN-05-studio-team.md) | Làm việc nhóm trong studio | `feature/studio-team` | 0040 |
+| [TN-06](TN-06-clients.md) | Sổ khách hàng | `feature/clients` | 0041 |
+| [TN-07](TN-07-album-branding.md) | Thương hiệu riêng cho album | `feature/album-branding` | 0042 |
 | [TN-08](TN-08-session-stats.md) | Thống kê buổi chụp | `feature/session-stats` | — |
 | [TN-09](TN-09-offline-durable.md) | Chụp không mạng, không mất gì | `feature/offline-durable` | — |
 | [TN-10](TN-10-share-qr.md) | Mã QR cho link album | `feature/share-qr` | — |
+
+Số `0036`–`0037` để trống: TN-11 đã dùng `0038` khi gộp trước khi các việc TN-04–07 được nhận. Số migration mới tiếp theo là `0039`.
 
 ## Đợt 3
 
@@ -42,6 +44,13 @@ grep -H "^| Trạng thái\|^| Pull request" docs/tasks/T*.md
 |---|---|---|---|
 | [TM-08](TM-08-english.md) | Giao diện tiếng Anh | `feature/english` | — |
 | [TM-09](TM-09-store-submission.md) | Hồ sơ App Store và TestFlight | `chore/store-submission` | — |
+
+## Đợt 4 — tính năng nâng cao
+
+| Mã | Việc | Nhánh | Migration |
+|---|---|---|---|
+| [TN-11](TN-11-live-album.md) | Album trực tiếp và trình chiếu cho khách | `feature/live-album` | 0038 |
+| [TN-12](TN-12-leak-trace.md) | Dấu chìm truy vết rò rỉ ảnh | `feature/leak-trace` | — |
 
 ## Đang làm ở phiên khác
 

@@ -5,7 +5,7 @@
 | Trạng thái | Chưa nhận |
 | Nhánh | `feature/studio-team` |
 | Đợt | 2 |
-| Migration được cấp | `0035_studio_team.sql` |
+| Migration được cấp | `0040_studio_team.sql` |
 | Vùng file chính | store, api (phân quyền), Cài đặt |
 | Pull request | — |
 

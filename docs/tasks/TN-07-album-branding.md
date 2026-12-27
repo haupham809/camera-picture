@@ -5,7 +5,7 @@
 | Trạng thái | Chưa nhận |
 | Nhánh | `feature/album-branding` |
 | Đợt | 2 |
-| Migration được cấp | `0037_album_branding.sql` |
+| Migration được cấp | `0042_album_branding.sql` |
 | Vùng file chính | backend/internal/gallery/web, Cài đặt |
 | Pull request | — |
 

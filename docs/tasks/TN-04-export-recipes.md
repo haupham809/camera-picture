@@ -5,7 +5,7 @@
 | Trạng thái | Chưa nhận |
 | Nhánh | `feature/export-recipes` |
 | Đợt | 2 |
-| Migration được cấp | `0034_export_recipes.sql` |
+| Migration được cấp | `0039_export_recipes.sql` |
 | Vùng file chính | backend/internal/export, ExportPanel |
 | Pull request | — |
 

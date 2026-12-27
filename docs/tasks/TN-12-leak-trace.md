@@ -5,7 +5,7 @@
 | Trạng thái | Chờ duyệt |
 | Nhánh | `feature/leak-trace` |
 | Đợt | 4 |
-| Migration được cấp | `0039_leak_trace.sql` (chỉ khi thật cần) |
+| Migration được cấp | — |
 | Vùng file chính | backend/internal/imaging (gói mới), backend/internal/gallery, mobile màn hình chia sẻ, preview tests |
 | Pull request | #33 |
 
