@@ -460,7 +460,9 @@ func TestGolden(t *testing.T) {
 		if g.Name != w.Name {
 			t.Fatalf("golden ca %d là %q, muốn %q", i, g.Name, w.Name)
 		}
-		if g.Code != got.Code || g.SHA256 != got.SHA256 || g.PSNR != got.PSNR {
+		// Ảnh phải khớp từng bit (SHA256), còn PSNR chỉ là số đo chất lượng: phép
+		// log10/float làm tròn khác nhau giữa kiến trúc nên lệch 0,01 dB là bình thường.
+		if g.Code != got.Code || g.SHA256 != got.SHA256 || math.Abs(g.PSNR-got.PSNR) > 0.05 {
 			t.Errorf("%s: golden %+v, nay %+v", w.Name, g, got)
 		}
 		work := cloneRGBA(goldenImage(w))
