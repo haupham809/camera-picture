@@ -20,6 +20,13 @@ func TestDisabledFeaturesReturn501(t *testing.T) {
 	for _, r := range [][2]string{
 		{"POST", "/v1/sessions/" + sid + "/export"},
 		{"GET", "/v1/jobs/x"},
+		{"GET", "/v1/export-recipes"},
+		{"POST", "/v1/export-recipes"},
+		{"PUT", "/v1/export-recipes/x"},
+		{"DELETE", "/v1/export-recipes/x"},
+		{"POST", "/v1/images/x/export-recipes"},
+		{"POST", "/v1/sessions/" + sid + "/export-recipes"},
+		{"GET", "/v1/export-runs/x/zip"},
 		{"POST", "/v1/sessions/" + sid + "/culling/analyze"},
 		{"GET", "/v1/sessions/" + sid + "/culling"},
 		{"POST", "/v1/sessions/" + sid + "/shares"},

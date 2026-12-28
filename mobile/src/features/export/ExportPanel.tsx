@@ -11,6 +11,7 @@ import { colors, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
 import type { SessionExportOptions } from '../api';
 import { ChipGroup, ErrorText, PanelHeader, ToggleRow, WatermarkField } from '../widgets';
+import { ExportRecipesCard, type ExportRecipesActions } from './ExportRecipesCard';
 import { summarize, type PollOutcome, type TrackedJob } from './jobs';
 
 /** 0 đứng thay cho "giữ nguyên", vì ChipGroup cần một giá trị thật. */
@@ -85,6 +86,7 @@ export function ExportPanel({
   sidecars,
   contactSheet,
   serverOff,
+  recipes,
   nameOf,
 }: {
   /** Xuất một ảnh hay các ảnh đã chọn thì không có gì để lọc. */
@@ -114,6 +116,8 @@ export function ExportPanel({
   contactSheet?: ContactSheetActions;
   /** Máy chủ chưa bật xuất ảnh: chỉ còn phần xuất ngay trên máy. */
   serverOff?: boolean;
+  /** Công thức xuất; chỉ truyền khi phạm vi là cả buổi chụp hoặc một ảnh. */
+  recipes?: ExportRecipesActions;
   nameOf: (imageId: string) => string | undefined;
 }) {
   const [longEdge, setLongEdge] = useState<number>(2048);
@@ -175,6 +179,21 @@ export function ExportPanel({
           />
         </Card>
       )}
+
+      {recipes && !serverOff ? (
+        <ExportRecipesCard
+          actions={{
+            ...recipes,
+            onRun: (ids: string[]) =>
+              recipes.onRun(
+                ids,
+                scope === 'session'
+                  ? { minRating: minRating || undefined, flaggedOnly: flaggedOnly || undefined }
+                  : {},
+              ),
+          }}
+        />
+      ) : null}
 
       {device ? <DeviceCard {...device} /> : null}
       {scope === 'session' && contactSheet && !serverOff ? <ContactSheetCard {...contactSheet} /> : null}
