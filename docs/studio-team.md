@@ -34,6 +34,8 @@ Studio là một nhóm người dùng chung buổi chụp, ảnh, preset, link a
 | Tạo/thu hồi link album, mở lại bản chốt, đổi logo, truy vết | ✓ | ✓ | ✗ |
 | Xếp việc xuất ảnh (ảnh/buổi chụp) | ✓ | ✓ | ✗ |
 | Xem trạng thái việc xuất | ✓ | ✓ | ✓ |
+| Xem công thức xuất, trạng thái việc xuất và tải ZIP bản xuất | ✓ | ✓ | ✓ |
+| Tạo/sửa/xoá công thức xuất, xếp lượt xuất theo công thức | ✓ | ✓ | ✗ |
 | Xem thành viên studio | ✓ | ✓ | ✓ |
 | Tạo/thu hồi lời mời, đổi vai trò, xoá thành viên, chuyển quyền chủ | ✓ | ✗ | ✗ |
 
@@ -56,8 +58,8 @@ chọn nơi lưu của tài khoản gốc và tiền tố `users/<ownerID>/`.
 
 Toàn bộ kiểm quyền nằm ở `backend/internal/authz` (`Allowed`, `Authorizer`). Handler
 API gọi `authorizeSession`, `authorizeImage`, `authorizeActive`; các package
-`gallery`, `export`, `culling` nhận hook `Resolve` để API kiểm quyền rồi trả về tài
-khoản gốc trước khi repo lọc dữ liệu. Mọi thao tác kho file dùng `ownerID` (chủ
+`gallery`, `export` (kể cả công thức xuất và ZIP lượt xuất), `culling` nhận hook
+`Resolve` để API kiểm quyền rồi trả về tài khoản gốc trước khi repo lọc dữ liệu. Mọi thao tác kho file dùng `ownerID` (chủ
 studio) chứ không dùng người gọi, để file nằm đúng tiền tố `users/<ownerID>/`.
 
 ## Lời mời

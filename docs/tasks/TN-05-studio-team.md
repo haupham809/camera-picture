@@ -57,20 +57,22 @@ Studio trả tiền theo nhóm; đây là lý do lên gói cao hơn.
 **Đã thử**
 
 - `gofmt`, `go vet`, `go test -p 2 -count=1 -race -timeout 20m -v ./...` với
-  Postgres và MinIO thật: tất cả 40 gói `ok`, không có SKIP/FAIL/DATA RACE.
+  Postgres và MinIO thật: tất cả gói `ok`, không có SKIP/FAIL/DATA RACE.
 - Conformance store `Studio*` chạy cả memory và pg (mời, thu hồi, hết hạn, hết lượt,
   nhận đồng thời, vai trò/bất biến, cô lập hai studio).
 - API test ma trận vai trò cho sessions, images/edit, presets, gallery shares,
-  export, studio management; test race nhận lời mời qua HTTP.
+  export (kể cả công thức xuất và ZIP lượt xuất của TN-04), studio management; test
+  race nhận lời mời qua HTTP.
 - `mobile npx tsc --noEmit`; `preview npm test` (có `studio-test.ts`),
   `npm run typecheck`, `vite build` (đã xoá `dist`).
-- Itest thật với server cổng 8456 (Postgres + MinIO): 288 đạt, 0 hỏng, 0 bỏ qua,
-  gồm luồng studio mới.
-- `check.sh --full`: gofmt/vet/tsc/typecheck/luật Cascable/RAW/HALD đạt. Lead đổi số
-  migration sang `0045_studio_team.sql` theo thứ tự merge (TN-04 dùng 0044) sau khi
-  `develop` gộp TN-13 (`0043_guest_insights.sql`); đã `git mv` và merge lại
-  `origin/develop` (gồm cả TN-10 mã QR và TN-13 guest insights). Mục kiểm số migration
-  của script vẫn đòi `0044` vì nhánh TN-04 chưa vào `develop`; giữ đúng số lead giao.
+- Itest thật với server cổng 8456 (Postgres + MinIO): 302 đạt, 0 hỏng, 0 bỏ qua,
+  gồm luồng studio mới và công thức xuất của TN-04.
+- `check.sh --full`: **ĐẠT** toàn bộ (gofmt/vet/tsc/typecheck/luật Cascable/RAW/HALD,
+  commit, migration liên tục `0045_studio_team.sql` sau `0044_export_recipes.sql`).
+  Lead đổi số migration sang `0045_studio_team.sql` theo thứ tự merge; đã `git mv`,
+  merge lại `origin/develop` (gồm TN-10 mã QR, TN-13 guest insights, TN-04 công thức
+  xuất). Route công thức xuất và ZIP lượt xuất đi qua cùng hook `Resolve` của authz;
+  giữ cả hai phía khi giải conflict `features.go`, `export.go`, `package.json`.
 
 **CHƯA kiểm chứng**
 
@@ -84,7 +86,5 @@ Studio trả tiền theo nhóm; đây là lý do lên gói cao hơn.
 
 **Việc còn lại**
 
-- Chạy lại `check.sh --full` sau khi `develop` có `0044_*` (TN-04) để hết cảnh báo
-  số migration liên tục; hiện giữ đúng số lead đã giao là 0045.
 - Cân nhắc ghi nhật ký hoạt động (audit) cho thao tác thành viên/lời mời.
 - Gửi lời mời qua email nếu muốn thay vì chép link thủ công.
