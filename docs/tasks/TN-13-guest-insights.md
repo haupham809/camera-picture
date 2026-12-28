@@ -7,7 +7,7 @@
 | Đợt | 4 — tính năng nâng cao |
 | Migration được cấp | `0043_guest_insights.sql` |
 | Vùng file chính | backend/internal/gallery (Go + web), mobile màn hình duyệt/chia sẻ, preview tests |
-| Pull request | — |
+| Pull request | #37 |
 
 ## Vì sao
 
