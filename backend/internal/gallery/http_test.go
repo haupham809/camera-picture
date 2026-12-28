@@ -339,6 +339,7 @@ func TestUniform404(t *testing.T) {
 			{"GET", "", "", "text/html"}, {"GET", "", "", "*/*"}, {"GET", "/info", "", "*/*"},
 			{"GET", "/photos", "", "*/*"}, {"GET", "/live", "", "*/*"}, {"POST", "/unlock", `{"password":"mat-khau-dai"}`, "*/*"},
 			{"GET", "/photos/" + img + "/image/thumb", "", "image/*"},
+			{"GET", "/branding/logo", "", "image/*"}, {"GET", "/branding/cover", "", "image/*"},
 			{"GET", "/download", "", "text/html"}, {"GET", "/photos/" + img + "/download", "", "*/*"},
 			{"PUT", "/photos/" + img + "/favourite", "", "*/*"}, {"GET", "/photos/" + img + "/comments", "", "*/*"},
 			{"POST", "/photos/" + img + "/comments", `{"text":"x"}`, "*/*"}, {"GET", "/khong-co", "", "*/*"},
@@ -481,6 +482,7 @@ func TestPasswordGate(t *testing.T) {
 		locked := [][3]string{
 			{"GET", "/photos"}, {"GET", "/live"}, {"GET", "/photos/" + img + "/image/thumb"}, {"PUT", "/photos/" + img + "/favourite"},
 			{"DELETE", "/photos/" + img + "/favourite"}, {"GET", "/photos/" + img + "/comments"},
+			{"GET", "/branding/logo"}, {"GET", "/branding/cover"},
 			{"POST", "/photos/" + img + "/comments", `{"text":"x"}`},
 		}
 		assertLocked := func(c *client, url string) {

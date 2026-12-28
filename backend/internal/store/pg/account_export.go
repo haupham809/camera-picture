@@ -55,6 +55,14 @@ var exportSections = []exportSection{
 	{"watermarkLogo", true, exportRow(`
 		SELECT width, height, encode(png, 'base64') AS "pngBase64", updated_at AS "updatedAt"
 		FROM user_watermark_logos WHERE user_id = $1`)},
+	{"albumBranding", true, exportRow(`
+		SELECT studio_name AS "studioName", accent, greeting,
+		       logo_width AS "logoWidth", logo_height AS "logoHeight",
+		       encode(logo_png, 'base64') AS "logoPngBase64", logo_updated_at AS "logoUpdatedAt",
+		       cover_width AS "coverWidth", cover_height AS "coverHeight",
+		       encode(cover_png, 'base64') AS "coverPngBase64", cover_updated_at AS "coverUpdatedAt",
+		       updated_at AS "updatedAt"
+		FROM album_branding WHERE user_id = $1`)},
 	{"cameras", false, exportRow(`
 		SELECT id, manufacturer, model, firmware, transport, capabilities, last_seen_at AS "lastSeenAt"
 		FROM cameras WHERE user_id = $1 ORDER BY id`)},

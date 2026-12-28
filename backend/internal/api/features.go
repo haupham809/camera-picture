@@ -68,6 +68,9 @@ func (s *Server) featureRoutes(mux *http.ServeMux) {
 			"POST /v1/sessions/{sessionID}/shares", "GET /v1/sessions/{sessionID}/shares",
 			"DELETE /v1/shares/{shareID}", "GET /v1/shares/{shareID}/feedback",
 			"GET /v1/me/watermark-logo", "PUT /v1/me/watermark-logo", "DELETE /v1/me/watermark-logo",
+			"GET /v1/me/album-branding", "PUT /v1/me/album-branding", "DELETE /v1/me/album-branding",
+			"PUT /v1/me/album-branding/logo", "DELETE /v1/me/album-branding/logo",
+			"PUT /v1/me/album-branding/cover", "DELETE /v1/me/album-branding/cover",
 			"POST /v1/leak-trace")
 	}
 }
