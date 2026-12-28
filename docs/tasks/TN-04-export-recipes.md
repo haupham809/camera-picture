@@ -5,7 +5,7 @@
 | Trạng thái | Chờ duyệt |
 | Nhánh | `feature/export-recipes` |
 | Đợt | 2 |
-| Migration được cấp | `0039_export_recipes.sql` |
+| Migration được cấp | `0044_export_recipes.sql` |
 | Vùng file chính | backend/internal/export, ExportPanel |
 | Pull request | #39 |
 
@@ -37,8 +37,8 @@ Một lần bấm ra bản in, bản Facebook và bản gửi khách.
   (`watermark.CleanLogoConfig`, cùng mặc định/khoảng với link album) và mẫu tên file (`{goc}`,
   `{ten}`, `{ngay}`, `{so}`, `{{`/`}}`; từ chối ký tự cấm/đường dẫn, placeholder lạ, ngoặc hở,
   tên quá 200 ký tự; đuôi luôn `.jpg`, tên gốc lạ được lọc `_`). Migration duy nhất
-  `0039_export_recipes.sql` thêm bảng `export_recipes` (`ON DELETE CASCADE` theo users, index
-  theo user). `Repo` có `MemRepo` + `PGRepo` (giới hạn 20/tài khoản, đếm-rồi-chèn khoá dòng
+  `0044_export_recipes.sql` (đổi từ `0039` khi gộp PR #37 vì develop đã dùng `0043_guest_insights.sql`)
+  thêm bảng `export_recipes` (`ON DELETE CASCADE` theo users, index theo user). `Repo` có `MemRepo` + `PGRepo` (giới hạn 20/tài khoản, đếm-rồi-chèn khoá dòng
   user), cùng bộ test tuân thủ `recipetest`; `MemRepo.DeleteUser` nối vào xoá tài khoản memory.
 - HTTP đặt trong `internal/export`: `GET/POST /v1/export-recipes`, `PUT/DELETE
   /v1/export-recipes/{id}`, `POST /v1/images/{id}/export-recipes` và
@@ -75,7 +75,7 @@ Một lần bấm ra bản in, bản Facebook và bản gửi khách.
 #### Đã thử
 
 - `bash .claude/skills/camera-code-check/scripts/check.sh --full`: đạt (gofmt, go vet, tsc
-  mobile/preview, luật Cascable, không RAW/secret, HALD, Conventional Commit, migration 0039).
+  mobile/preview, luật Cascable, không RAW/secret, HALD, Conventional Commit, migration 0044).
 - Backend: `gofmt -l .` rỗng, `go vet ./...` sạch; `go test -p 2 -count=1 -race -timeout 20m -v
   ./...` với Postgres `cam_15` + MinIO thật: 41 gói `ok`, 0 `--- SKIP`, 0 FAIL, 0 DATA
   RACE (`GO_TEST_EXIT=0`).

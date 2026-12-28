@@ -22,14 +22,14 @@ func TestRecipeConformance(t *testing.T) {
 	})
 }
 
-// TestRecipeMigration: migration 0039 phải được go:embed nhặt và logo lưu/đọc
+// TestRecipeMigration: migration 0044 phải được go:embed nhặt và logo lưu/đọc
 // nguyên vẹn qua cột jsonb (NULL khi không có logo).
 func TestRecipeMigration(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t).(*pgStore)
 	applied, err := migrate.Applied(ctx, s.pool)
-	if err != nil || !slices.Contains(applied, "0039_export_recipes") {
-		t.Fatalf("migration 0039 chưa áp dụng: %v, %v", applied, err)
+	if err != nil || !slices.Contains(applied, "0044_export_recipes") {
+		t.Fatalf("migration 0044 chưa áp dụng: %v, %v", applied, err)
 	}
 
 	u, id := s.TestUserID(t), ids.New()
