@@ -55,14 +55,15 @@ type memHits struct {
 
 // MemRepo dùng cho dev không có Postgres và cho unit test.
 type MemRepo struct {
-	src    ImageSource
-	mu     sync.Mutex
-	shares map[string]*memShare
-	logos  map[string]WatermarkLogo // theo userID
+	src      ImageSource
+	mu       sync.Mutex
+	shares   map[string]*memShare
+	logos    map[string]WatermarkLogo // theo userID
+	branding map[string]AlbumBranding // theo userID
 }
 
 func NewMemRepo(src ImageSource) *MemRepo {
-	return &MemRepo{src: src, shares: map[string]*memShare{}, logos: map[string]WatermarkLogo{}}
+	return &MemRepo{src: src, shares: map[string]*memShare{}, logos: map[string]WatermarkLogo{}, branding: map[string]AlbumBranding{}}
 }
 
 func cloneShareLogo(l *ShareLogo) *ShareLogo {
@@ -90,6 +91,33 @@ func cloneLogo(l WatermarkLogo) WatermarkLogo {
 	l.PNG = bytes.Clone(l.PNG)
 	l.SHA256 = bytes.Clone(l.SHA256)
 	return l
+}
+
+func cloneBrandingImage(img *BrandingImage) *BrandingImage {
+	if img == nil {
+		return nil
+	}
+	c := *img
+	c.PNG = bytes.Clone(img.PNG)
+	c.SHA256 = bytes.Clone(img.SHA256)
+	return &c
+}
+
+func cloneBranding(b AlbumBranding) AlbumBranding {
+	b.Logo = cloneBrandingImage(b.Logo)
+	b.Cover = cloneBrandingImage(b.Cover)
+	return b
+}
+
+// metaBranding giống bản Postgres đọc lại: chỉ metadata ảnh, không kèm PNG.
+func metaBranding(b AlbumBranding) AlbumBranding {
+	c := cloneBranding(b)
+	for _, img := range []*BrandingImage{c.Logo, c.Cover} {
+		if img != nil {
+			img.PNG = nil
+		}
+	}
+	return c
 }
 
 func (m *MemRepo) ownsSession(ctx context.Context, ownerID, sessionID string) error {
@@ -727,6 +755,117 @@ func (m *MemRepo) ShareLogo(_ context.Context, shareID string) (ShareLogo, error
 		return ShareLogo{}, ErrNotFound
 	}
 	return *cloneShareLogo(s.Logo), nil
+}
+
+func (m *MemRepo) AlbumBranding(_ context.Context, ownerID string) (AlbumBranding, error) {
+	if !validID(ownerID) {
+		return AlbumBranding{}, ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.branding[ownerID]
+	if !ok {
+		return AlbumBranding{}, ErrNotFound
+	}
+	return metaBranding(b), nil
+}
+
+func (m *MemRepo) AlbumBrandingImage(_ context.Context, ownerID string, kind BrandingImageKind) (BrandingImage, error) {
+	if !validID(ownerID) || !kind.valid() {
+		return BrandingImage{}, ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.branding[ownerID]
+	if !ok {
+		return BrandingImage{}, ErrNotFound
+	}
+	var img *BrandingImage
+	if kind == BrandingLogoKind {
+		img = b.Logo
+	} else {
+		img = b.Cover
+	}
+	if img == nil {
+		return BrandingImage{}, ErrNotFound
+	}
+	return *cloneBrandingImage(img), nil
+}
+
+func (m *MemRepo) PutAlbumBranding(_ context.Context, ownerID string, b AlbumBranding) error {
+	if !validID(ownerID) {
+		return ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.branding[ownerID]
+	cur.StudioName, cur.Accent, cur.Greeting, cur.UpdatedAt = b.StudioName, b.Accent, b.Greeting, b.UpdatedAt
+	m.branding[ownerID] = cur
+	return nil
+}
+
+func (m *MemRepo) DeleteAlbumBranding(_ context.Context, ownerID string) error {
+	if !validID(ownerID) {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.branding, ownerID)
+	return nil
+}
+
+func (m *MemRepo) PutAlbumBrandingImage(_ context.Context, ownerID string, kind BrandingImageKind, img BrandingImage, maxTotal int) error {
+	if !validID(ownerID) || !kind.valid() {
+		return ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.branding[ownerID]
+	used := 0
+	if cur.Logo != nil {
+		used += len(cur.Logo.PNG)
+	}
+	if cur.Cover != nil {
+		used += len(cur.Cover.PNG)
+	}
+	old := 0
+	if kind == BrandingLogoKind && cur.Logo != nil {
+		old = len(cur.Logo.PNG)
+	}
+	if kind == BrandingCoverKind && cur.Cover != nil {
+		old = len(cur.Cover.PNG)
+	}
+	if used-old+len(img.PNG) > maxTotal {
+		return ErrLimit
+	}
+	c := cloneBrandingImage(&img)
+	if kind == BrandingLogoKind {
+		cur.Logo = c
+	} else {
+		cur.Cover = c
+	}
+	cur.UpdatedAt = img.UpdatedAt
+	m.branding[ownerID] = cur
+	return nil
+}
+
+func (m *MemRepo) DeleteAlbumBrandingImage(_ context.Context, ownerID string, kind BrandingImageKind) error {
+	if !validID(ownerID) || !kind.valid() {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.branding[ownerID]
+	if !ok {
+		return nil
+	}
+	if kind == BrandingLogoKind {
+		cur.Logo = nil
+	} else {
+		cur.Cover = nil
+	}
+	m.branding[ownerID] = cur
+	return nil
 }
 
 var _ Repo = (*MemRepo)(nil)

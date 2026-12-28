@@ -198,6 +198,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(AccessRead, h.getLogo))
 	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(AccessManage, h.putLogo))
 	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(AccessManage, h.deleteLogo))
+	mux.HandleFunc("GET /v1/me/album-branding", h.owner(AccessRead, h.getBranding))
+	mux.HandleFunc("PUT /v1/me/album-branding", h.owner(AccessManage, h.putBranding))
+	mux.HandleFunc("DELETE /v1/me/album-branding", h.owner(AccessManage, h.deleteBranding))
+	mux.HandleFunc("PUT /v1/me/album-branding/logo", h.owner(AccessManage, h.putBrandingImage(BrandingLogoKind)))
+	mux.HandleFunc("DELETE /v1/me/album-branding/logo", h.owner(AccessManage, h.deleteBrandingImage(BrandingLogoKind)))
+	mux.HandleFunc("PUT /v1/me/album-branding/cover", h.owner(AccessManage, h.putBrandingImage(BrandingCoverKind)))
+	mux.HandleFunc("DELETE /v1/me/album-branding/cover", h.owner(AccessManage, h.deleteBrandingImage(BrandingCoverKind)))
 	mux.HandleFunc("POST /v1/leak-trace", h.owner(AccessManage, h.traceImage))
 
 	mux.HandleFunc("GET /g/{token}", h.public(h.page))
@@ -206,6 +213,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /g/{token}/photos", h.public(h.photos))
 	mux.HandleFunc("GET /g/{token}/live", h.public(h.live))
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/image/{tier}", h.public(h.image))
+	mux.HandleFunc("GET /g/{token}/branding/logo", h.public(h.brandingImage(BrandingLogoKind)))
+	mux.HandleFunc("GET /g/{token}/branding/cover", h.public(h.brandingImage(BrandingCoverKind)))
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/download", h.public(h.downloadPhoto))
 	mux.HandleFunc("GET /g/{token}/download", h.public(h.downloadZip))
 	mux.HandleFunc("PUT /g/{token}/photos/{imageID}/favourite", h.public(h.favourite(true)))
@@ -438,9 +447,14 @@ func (h *Handler) info(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	branding, err := h.publicBranding(r.Context(), sh.OwnerID)
+	if err != nil {
+		return err
+	}
 	out := map[string]any{
 		"locked": false, "title": sh.Title, "expiresAt": sh.ExpiresAt,
 		"total": total, "favourites": favs, "download": sh.AllowDownload, "live": sh.Live,
+		"branding": branding,
 	}
 	if err := h.selectionInfo(r.Context(), sh, viewer, out); err != nil {
 		return err

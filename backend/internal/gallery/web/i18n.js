@@ -69,6 +69,10 @@ const galleryI18n = (() => {
       'picks.lockedGone': ' {p0} ảnh trong đó không còn hiện trong album.',
       'picks.lockedReopen': ' Muốn đổi, hãy nhờ nhiếp ảnh gia mở lại.',
       'live.fresh': 'Có {p0} ảnh mới',
+      'brand.logoAlt': 'Logo studio',
+      'brand.logoAltNamed': 'Logo {p0}',
+      'brand.coverAlt': 'Ảnh bìa',
+      'brand.coverAltNamed': 'Ảnh bìa {p0}',
     },
     en: {
       network: 'No network connection. Please try again.',
@@ -136,6 +140,10 @@ const galleryI18n = (() => {
       'picks.lockedGone': ' {p0} of them no longer appear in the album.',
       'picks.lockedReopen': ' To change it, ask the photographer to reopen.',
       'live.fresh': '{p0} new photos',
+      'brand.logoAlt': 'Studio logo',
+      'brand.logoAltNamed': 'Logo {p0}',
+      'brand.coverAlt': 'Cover photo',
+      'brand.coverAltNamed': 'Cover photo {p0}',
     },
   };
 

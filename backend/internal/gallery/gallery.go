@@ -232,6 +232,22 @@ type Repo interface {
 	// ShareLogo đọc logo đã chụp vào link, kèm PNG. Chỉ gọi khi Share.Logo != nil.
 	ShareLogo(ctx context.Context, shareID string) (ShareLogo, error)
 
+	// AlbumBranding trả metadata thương hiệu album của studio (không kèm byte
+	// ảnh), ErrNotFound nếu chưa đặt.
+	AlbumBranding(ctx context.Context, ownerID string) (AlbumBranding, error)
+	// AlbumBrandingImage đọc bytes logo/ảnh bìa đã chuẩn hoá; ErrNotFound nếu
+	// chưa có ảnh loại đó.
+	AlbumBrandingImage(ctx context.Context, ownerID string, kind BrandingImageKind) (BrandingImage, error)
+	// PutAlbumBranding ghi tên/lời chào/màu nhấn, giữ nguyên ảnh đang có.
+	PutAlbumBranding(ctx context.Context, ownerID string, b AlbumBranding) error
+	// DeleteAlbumBranding xoá cả thương hiệu lẫn ảnh; idempotent.
+	DeleteAlbumBranding(ctx context.Context, ownerID string) error
+	// PutAlbumBrandingImage thay một ảnh thương hiệu. Trả ErrLimit nếu tổng byte
+	// của hai ảnh sau khi thay vượt maxTotal.
+	PutAlbumBrandingImage(ctx context.Context, ownerID string, kind BrandingImageKind, img BrandingImage, maxTotal int) error
+	// DeleteAlbumBrandingImage gỡ một ảnh; idempotent.
+	DeleteAlbumBrandingImage(ctx context.Context, ownerID string, kind BrandingImageKind) error
+
 	// ActiveShare chỉ trả link còn hiệu lực. Sai, hết hạn và thu hồi đều là
 	// ErrNotFound ngay từ tầng này, nên tầng trên không có gì để lỡ tay tiết lộ.
 	ActiveShare(ctx context.Context, tokenHash []byte, now time.Time) (Share, error)
