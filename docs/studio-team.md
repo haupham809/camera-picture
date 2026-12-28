@@ -38,7 +38,8 @@ Studio là một nhóm người dùng chung buổi chụp, ảnh, preset, link a
 | Tạo/thu hồi lời mời, đổi vai trò, xoá thành viên, chuyển quyền chủ | ✓ | ✗ | ✗ |
 
 Giao dịch mua/gói, nơi lưu trữ, hồ sơ giao ảnh và tài khoản cá nhân vẫn theo từng
-tài khoản; không chia sẻ qua studio.
+tài khoản; không chia sẻ qua studio. Khi thành viên tải ảnh lên, kho file dùng lựa
+chọn nơi lưu của tài khoản gốc và tiền tố `users/<ownerID>/`.
 
 ### Mã lỗi
 
