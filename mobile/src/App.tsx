@@ -25,6 +25,7 @@ import { TetherScreen } from './screens/TetherScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
 import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
+import type { StudioActions } from './screens/StudioSection';
 import type { CredentialsActions } from './screens/CredentialsSection';
 import type { TotpActions } from './screens/TotpSection';
 import type { DeletionActions } from './screens/DeleteAccountSection';
@@ -42,6 +43,7 @@ import {
 } from './state/look';
 import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
+import { IDLE_STUDIO, parseStudioInviteToken, StudioController } from './state/studio';
 import { previewFiles } from './platform/previewFiles';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import {
@@ -195,6 +197,16 @@ function Shell({
       }),
     [baseUrl, tokenStore],
   );
+
+  const studio = useMemo(() => new StudioController(client), [client]);
+  const studioState = useObservable(studio, IDLE_STUDIO);
+  const [pendingInvite, setPendingInvite] = useState<string | null>(null);
+  useEffect(() => {
+    studio.reset();
+  }, [studio, user?.id]);
+  useEffect(() => {
+    if (user && route.name === 'storage') void studio.reload();
+  }, [studio, user, route.name]);
 
   const enter = useCallback((next: User) => {
     setUser(next);
@@ -427,6 +439,11 @@ function Shell({
 
   const onDeepLink = useCallback(
     (url: string | null) => {
+      if (url && parseStudioInviteToken(url)) {
+        setRoute({ name: 'storage' });
+        setPendingInvite(url);
+        return;
+      }
       const cb = url ? parseDriveDeepLink(url) : null;
       if (!cb) return;
       setRoute({ name: 'storage' });
@@ -592,6 +609,26 @@ function Shell({
       onDismiss={() => tools.batch?.dismiss()}
     />
   );
+
+  const studioActions: StudioActions = {
+    ownerId: studioState.ownerId,
+    role: studioState.role,
+    members: studioState.members,
+    invites: studioState.invites,
+    loading: studioState.loading,
+    loaded: studioState.loaded,
+    error: studioState.error ? errorText(studioState.error) : null,
+    onRetry: () => void studio.reload(),
+    createInvite: (role, opts) => studio.createInvite(role, opts),
+    revokeInvite: id => studio.revokeInvite(id),
+    changeRole: (userId, role) => studio.changeRole(userId, role),
+    removeMember: userId => studio.removeMember(userId),
+    transferOwnership: userId => studio.transferOwnership(userId),
+    acceptInvite: input => studio.acceptInvite(input),
+    currentUserId: user?.id,
+    copyText,
+    initialInvite: pendingInvite,
+  };
 
   return (
     <PreviewUrlsContext.Provider value={previewUrls}>
@@ -983,6 +1020,7 @@ function Shell({
             credentials={credentials}
             totp={totpActions}
             deletion={deletion}
+            studio={studioActions}
             audit={{
               events: auditLog.events,
               loading: auditLog.loading,

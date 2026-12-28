@@ -19,6 +19,7 @@ import type { StorageOptionView } from './types';
 import { DeleteAccountSection, type DeletionActions } from './DeleteAccountSection';
 import { CredentialsSection, type CredentialsActions } from './CredentialsSection';
 import { TotpSection, type TotpActions } from './TotpSection';
+import { StudioSection, type StudioActions } from './StudioSection';
 
 export interface DriveActions {
   /** Mở trang cho phép truy cập của Google. */
@@ -88,6 +89,7 @@ export function StorageScreen({
   totp,
   deletion,
   audit,
+  studio,
   copyText,
   demo,
   about,
@@ -115,6 +117,8 @@ export function StorageScreen({
   deletion?: DeletionActions | null;
   /** Nhật ký hoạt động tài khoản; vắng thì ẩn cả phần. */
   audit?: AuditActions | null;
+  /** Nhóm studio; vắng thì ẩn phần studio. */
+  studio?: StudioActions | null;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
   copyText?: (text: string) => Promise<void>;
   /** null khi nền tảng không có máy ảnh giả. */
@@ -243,6 +247,7 @@ export function StorageScreen({
         {delivery ? <DeliverySection delivery={delivery} /> : null}
         {credentials ? <CredentialsSection actions={credentials} /> : null}
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
+        {studio ? <StudioSection studio={studio} copyText={copyText} /> : null}
         {audit ? <AuditSection audit={audit} /> : null}
         {demo ? <DemoSection demo={demo} /> : null}
         {account ? <AccountSection account={account} /> : null}

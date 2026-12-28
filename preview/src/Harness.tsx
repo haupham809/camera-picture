@@ -19,6 +19,7 @@ import { TetherScreen } from '@app/screens/TetherScreen';
 import { PhotoScreen } from '@app/screens/PhotoScreen';
 import { StorageScreen } from '@app/screens/StorageScreen';
 import type { PlanActions } from '@app/screens/PlansSection';
+import type { StudioActions } from '@app/screens/StudioSection';
 import { ClientReviewScreen } from '@app/screens/ClientReviewScreen';
 import {
   demoCamera,
@@ -326,6 +327,37 @@ export function Harness() {
                 caption: '',
               },
               save: async p => p,
+            }}
+            studio={{
+              ownerId: 'u-owner',
+              role: 'owner',
+              members: [
+                { userId: 'u-owner', role: 'owner', name: 'Minh Anh', email: 'minh@example.com', joinedAt: '2026-01-10T08:00:00Z' },
+                { userId: 'u-editor', role: 'editor', name: 'Lan', email: 'lan@example.com', joinedAt: '2026-03-02T08:00:00Z' },
+                { userId: 'u-viewer', role: 'viewer', name: 'Khách', email: 'khach@example.com', joinedAt: '2026-04-11T08:00:00Z' },
+              ],
+              invites: [
+                { id: 'inv-1', role: 'editor', createdAt: '2026-12-20T08:00:00Z', expiresAt: '2026-12-27T08:00:00Z', maxUses: 1, uses: 0, active: true },
+              ],
+              loading: false,
+              loaded: true,
+              error: null,
+              onRetry: () => {},
+              createInvite: async role => ({
+                id: 'inv-new',
+                url: `https://app.example/studio/invite/${'A'.repeat(43)}`,
+                token: 'A'.repeat(43),
+                role,
+                expiresAt: '2027-01-04T08:00:00Z',
+                maxUses: 1,
+              }),
+              revokeInvite: async () => {},
+              changeRole: async () => {},
+              removeMember: async () => {},
+              transferOwnership: async () => {},
+              acceptInvite: async () => 'A'.repeat(43),
+              currentUserId: 'u-owner',
+              copyText,
             }}
             demo={{ on: false, set: async () => {} }}
             about={{ version: '1.0 (1)', open: async () => {} }}
