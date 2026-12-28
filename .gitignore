@@ -66,6 +66,12 @@ venv/
 *.pem
 *.p12
 *.mobileprovision
+# Chứng thư/khoá/gói ký App Store — chỉ nằm trên máy chủ dự án, không vào repo
+*.p8
+*.cer
+*.provisionprofile
+*.ipa
+*.xcarchive/
 /backend/config.local.*
 
 # --- Claude Code ---
@@ -81,6 +87,9 @@ desktop.ini
 # ảnh nhị phân thay đổi mỗi lần sửa giao diện và làm diff của pull request
 # không đọc được.
 /preview/shots/
+
+# Ảnh chụp từ simulator thật (kiểm chứng cục bộ, không phải ảnh App Store đã chọn)
+/mobile/ios/fastlane/screenshots/simulator/
 
 # --- Triển khai ---
 # Kho sao lưu cục bộ: đã mã hoá, nhưng vẫn là ảnh của khách.
