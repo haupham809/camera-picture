@@ -17,6 +17,7 @@ import {
   type SessionLedger,
   type UploadClient,
 } from './uploadQueue';
+import type { QueueStorage } from './durableStore';
 
 /**
  * Điều phối tether cho MỘT buổi chụp: tìm máy → kết nối → nhận ảnh → gửi đi.
@@ -55,6 +56,8 @@ export interface TetherSnapshot {
   uploadingCount: number;
   /** Không tới được máy chủ; đang tự thử lại. */
   offline: boolean;
+  /** Hàng đợi ghi đĩa báo lỗi (file hỏng, đĩa đầy...). `null` khi bình thường. */
+  storageError: string | null;
   syncTick: number;
   /** Đường capture cho nhập địa chỉ máy ảnh bằng tay. */
   manualAddress: boolean;
@@ -81,6 +84,9 @@ export interface TetherControllerOptions {
   /** Cú bấm máy này đã thuộc về một buổi chụp khác. */
   isForeign?: (item: CaptureItemRef) => boolean;
   onChange?: (snapshot: TetherSnapshot) => void;
+  /** Hàng đợi bền của buổi chụp, tách theo tài khoản. */
+  storage?: QueueStorage | null;
+  accountId?: string | null;
 }
 
 const PAGE_SIZE = 200;
@@ -160,6 +166,7 @@ export function idleSnapshot(): TetherSnapshot {
     rejectedCount: 0,
     uploadingCount: 0,
     offline: false,
+    storageError: null,
     syncTick: 0,
     manualAddress: false,
     debugLog: false,
@@ -228,6 +235,8 @@ export class TetherController {
       clock: this.clock,
       putFile: opts.putFile,
       alreadyUploaded: opts.alreadyUploaded,
+      storage: opts.storage,
+      accountId: opts.accountId,
       onChange: () => this.emit(),
       onAccepted: () => {
         this.syncTick++;
@@ -902,6 +911,7 @@ export class TetherController {
       rejectedCount: q.rejectedCount,
       uploadingCount: q.uploadingCount,
       offline: q.offline,
+      storageError: q.storageError,
       syncTick: this.syncTick,
       manualAddress: this.options.manualAddress,
       debugLog: this.options.debugLog,

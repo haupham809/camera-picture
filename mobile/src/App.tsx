@@ -46,6 +46,8 @@ import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
 import { IDLE_STUDIO, parseStudioInviteToken, StudioController } from './state/studio';
 import { previewFiles } from './platform/previewFiles';
+import { platformQueueStorage } from './platform/queueStorage';
+import type { QueueStorage } from './state/durableStore';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import {
   useAuditLog,
@@ -110,6 +112,8 @@ export interface AppProps {
   pickCubeFile?: () => Promise<CubeFile | null>;
   /** Chép chữ vào bộ nhớ tạm. Thiếu thì link chia sẻ hiện dạng chữ chọn được. */
   copyText?: (text: string) => Promise<void>;
+  /** Nơi ghi hàng đợi xuống đĩa. Mặc định: Application Support (iOS) / localStorage (web). */
+  queueStorage?: QueueStorage | null;
 }
 
 const openInBrowser = (url: string): Promise<unknown> => Linking.openURL(url);
@@ -164,6 +168,7 @@ function Shell({
   openUrl = openInBrowser,
   pickCubeFile,
   copyText,
+  queueStorage = platformQueueStorage,
   initialNotice,
   initialUrlUsed,
   onAccountDeleted,
@@ -322,7 +327,7 @@ function Shell({
   const presets = usePresets(active);
   const exportRecipes = useExportRecipes(active, route.name === 'export');
   const delivery = useDeliveryProfile(active);
-  const sync = useSessionSync(active, sessionId);
+  const sync = useSessionSync(active, sessionId, user?.id ?? null, queueStorage);
   const tools = useSessionTools(active, sync.session, sync);
   const batch = useObservable(tools.batch, IDLE_BATCH);
   const inbox = useObservable(tools.inbox, IDLE_INBOX);
@@ -387,6 +392,8 @@ function Shell({
   }, [sync.images, storage.options]);
   const tether = useTether(source, active, sessionId, {
     alreadyUploaded: id => uploaded.has(id),
+    storage: queueStorage,
+    accountId: user?.id ?? null,
   });
 
   // Máy chủ vừa nhận một lô ảnh: kéo về để ảnh có id thật và chấm sao được.
@@ -855,6 +862,11 @@ function Shell({
               <View style={s.banner}>
                 <Notice tone="danger">{editError}</Notice>
                 <Button label="Đã hiểu" variant="ghost" onPress={dismissEditError} />
+              </View>
+            ) : null}
+            {sync.storageError || tether.storageError ? (
+              <View style={s.banner}>
+                <Notice tone="warning">{sync.storageError ?? tether.storageError}</Notice>
               </View>
             ) : null}
             <TetherScreen

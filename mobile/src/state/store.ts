@@ -26,6 +26,7 @@ import { IDLE_PURCHASES, Purchases } from './purchases';
 import { ShareInbox } from './shareInbox';
 import { SessionList, type SessionListState } from './sessionList';
 import { SessionSync, type EditPatch, type SessionSyncState } from './sessionSync';
+import type { QueueStorage } from './durableStore';
 
 /**
  * Tầng trạng thái nối API vào màn hình.
@@ -166,25 +167,33 @@ const IDLE_SYNC: SessionSyncState = {
   editError: null,
   editErrorImageId: null,
   sessionLook: null,
+  storageError: null,
 };
 
 const IDLE_FEED: FeedState = { status: 'idle' };
 
 /** Đồng bộ delta cho buổi chụp đang mở. */
-export function useSessionSync(client: ApiClient | null, sessionId: string | null) {
+export function useSessionSync(
+  client: ApiClient | null,
+  sessionId: string | null,
+  accountId: string | null = null,
+  storage: QueueStorage | null = null,
+) {
   // Giữ lại các buổi đã mở thay vì dựng mới mỗi lần vào: chấm sao, thoát ra rồi
   // vào lại ngay thì lệnh ghi còn đang bay, và một đối tượng mới sẽ đọc điểm CŨ
   // từ server rồi ghi đè điểm mới ở lần gắn cờ kế tiếp.
-  const opened = useMemo(() => new Map<string, SessionSync>(), [client]);
+  // Khoá theo cả tài khoản: đổi tài khoản không được thấy hàng đợi của người cũ.
+  const opened = useMemo(() => new Map<string, SessionSync>(), [client, accountId, storage]);
 
   const session = useMemo(() => {
     if (!client || !sessionId) return null;
-    const have = opened.get(sessionId);
+    const key = `${accountId ?? ''}\u0000${sessionId}`;
+    const have = opened.get(key);
     if (have) return have;
-    const made = new SessionSync(client, sessionId);
-    opened.set(sessionId, made);
+    const made = new SessionSync(client, sessionId, { storage, accountId });
+    opened.set(key, made);
     return made;
-  }, [client, sessionId, opened]);
+  }, [client, sessionId, opened, storage, accountId]);
 
   const state = useObservable(session, IDLE_SYNC);
   // Tách hai nhịp: lời nhắc góp ý là có chuyện thật, còn nhịp hỏi thì thường không.
