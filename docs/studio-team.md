@@ -24,7 +24,7 @@ Studio là một nhóm người dùng chung buổi chụp, ảnh, preset, link a
 
 | Thao tác | owner | editor | viewer |
 |---|---|---|---|
-| Xem danh sách/nội dung buổi chụp, changes, XMP, bảng ghép | ✓ | ✓ | ✓ |
+| Xem danh sách/nội dung buổi chụp, changes, XMP, bảng ghép, thống kê buổi chụp | ✓ | ✓ | ✓ |
 | Xem lịch sử chỉnh sửa, tải ảnh (download-url) | ✓ | ✓ | ✓ |
 | Xem preset, tải LUT; xem feedback, submissions, logo studio | ✓ | ✓ | ✓ |
 | Tạo/đổi tên/xoá buổi chụp, đặt màu buổi chụp | ✓ | ✓ | ✗ |
