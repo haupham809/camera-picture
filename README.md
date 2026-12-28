@@ -96,6 +96,7 @@ docs/contact-sheet.md   Bảng ghép ảnh (contact sheet) do server dựng
 docs/audit-log.md       Nhật ký hoạt động tài khoản
 docs/batch-rename.md    Đổi tên hàng loạt ảnh theo mẫu
 docs/leak-trace.md      Dấu chìm truy vết ảnh rò rỉ theo link album
+docs/share-qr.md        Mã QR cho link album và phiếu in A6
 docs/live-album.md      Album trực tiếp và trình chiếu cho khách
 docs/guest-insights.md  Thấu hiểu khách xem ảnh: mức chú ý và khách đang xem
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng

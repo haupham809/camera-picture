@@ -15,6 +15,7 @@ import {
   attentionLine, formatDwell, GuestInsights, rankAttention, watchingText,
 } from './insights';
 import { logoPicker } from './logoPicker';
+import { QrBlock } from './ShareQrSection';
 import { SubmissionBlock, type SubmissionActions } from './SubmissionBlock';
 import {
   coverageProblem, DEFAULT_LOGO, downloadHint, expiryText, LOGO_OPACITIES, LOGO_POSITIONS, LOGO_SIZES,
@@ -108,7 +109,9 @@ export function SharePanel({
   const [liveOn, setLiveOn] = useState(false);
   const [selectionOn, setSelectionOn] = useState(false);
   const [selectionText, setSelectionText] = useState('');
-  const [created, setCreated] = useState<{ url: string; id: string; locked: boolean } | null>(null);
+  const [created, setCreated] = useState<{
+    url: string; id: string; locked: boolean; shareTitle?: string;
+  } | null>(null);
 
   const create = useAction();
   const badPassword = passwordProblem(password);
@@ -132,7 +135,9 @@ export function SharePanel({
       selection: selectionOn ? { limit: selection.limit } : undefined,
       live: liveOn || undefined,
     });
-    setCreated({ url: res.url, id: res.id, locked: password !== '' });
+    setCreated({
+      url: res.url, id: res.id, locked: password !== '', shareTitle: title.trim() || undefined,
+    });
     // Không giữ mật khẩu trong bộ nhớ lâu hơn cần thiết.
     setPassword('');
   };
@@ -247,6 +252,12 @@ export function SharePanel({
           ) : (
             <Text style={s.caption}>Nhấn giữ link ở trên để chọn và chép.</Text>
           )}
+          <QrBlock
+            shareId={created.id}
+            sessionName={defaultTitle}
+            shareTitle={created.shareTitle}
+            url={created.url}
+          />
           <Notice>
             {created.locked
               ? 'Hãy chép ngay: link chỉ hiện một lần. Gửi mật khẩu cho khách qua kênh khác với link.'
@@ -265,6 +276,7 @@ export function SharePanel({
           <ShareCard
             key={share.id}
             share={share}
+            sessionName={defaultTitle}
             now={now}
             onCopy={onCopy}
             onRevoke={async id => {
@@ -459,6 +471,7 @@ function CopyButton({ url, onCopy }: { url: string; onCopy: (url: string) => Pro
 
 function ShareCard({
   share,
+  sessionName,
   now,
   onCopy,
   onRevoke,
@@ -469,6 +482,7 @@ function ShareCard({
   insights,
 }: {
   share: ShareSummary;
+  sessionName: string;
   now: number;
   onCopy?: (url: string) => Promise<void> | void;
   onRevoke: (id: string) => Promise<void>;
@@ -525,6 +539,14 @@ function ShareCard({
         <Text style={s.url} selectable>
           {share.url}
         </Text>
+      ) : null}
+      {active && share.url ? (
+        <QrBlock
+          shareId={share.id}
+          sessionName={sessionName}
+          shareTitle={share.title}
+          url={share.url}
+        />
       ) : null}
 
       {confirming ? (
