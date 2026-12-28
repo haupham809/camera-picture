@@ -7,7 +7,7 @@
 | Đợt | 2 |
 | Migration được cấp | — |
 | Vùng file chính | SharePanel, thuần TypeScript |
-| Pull request | — |
+| Pull request | #36 |
 
 ## Vì sao
 
