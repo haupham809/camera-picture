@@ -1,7 +1,8 @@
 # Phát hành
 
 Những thứ phải đúng trước khi một bản build tới tay người dùng. Ảnh chụp màn hình, mô tả
-và đẩy TestFlight thuộc [TM-09](tasks/TM-09-store-submission.md).
+và đẩy TestFlight thuộc [TM-09](tasks/TM-09-store-submission.md); script và việc phải làm tay:
+[store-submission.md](store-submission.md).
 
 ## Địa chỉ máy chủ
 

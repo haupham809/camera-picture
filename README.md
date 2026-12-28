@@ -90,6 +90,7 @@ deploy/                 Production trên một máy chủ: compose, Caddy, sao l
 docs/van-hanh.md        Sổ tay triển khai và xử lý sự cố
 docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration nào
 docs/release.md         Cấu hình phát hành, trang pháp lý, nhãn riêng tư
+docs/store-submission.md Hồ sơ App Store, ảnh chụp màn hình, đẩy TestFlight
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
 docs/tags.md            Hợp đồng thẻ ảnh và luật chuẩn hoá
 docs/contact-sheet.md   Bảng ghép ảnh (contact sheet) do server dựng
@@ -293,6 +294,8 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   cũng chọn dưới phải thì hai thứ chồng lên nhau (chữ vẽ đè lên logo). App iOS chọn logo
   qua `ImageExport.pickImage` (PHPicker, thu về tối đa 1024 px).
 - **Thống kê buổi chụp** — số ảnh theo giờ (UTC), ống kính, tiêu cự, ISO, tốc độ và tỉ lệ giữ (giữ = không bị loại); ảnh thiếu EXIF đếm riêng, không đoán; Postgres tổng hợp trong một truy vấn: [docs/session-stats.md](docs/session-stats.md).
+- **Thương hiệu album** cho trang khách (tên studio, logo, bìa, lời chào, màu nhấn) qua
+  `/v1/me/album-branding` (+ `/logo`, `/cover`), đổi có hiệu lực cả link cũ; màu tự đủ tương phản — [docs/album-branding.md](docs/album-branding.md).
 - **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
   ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
   ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.

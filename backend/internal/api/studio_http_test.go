@@ -882,6 +882,51 @@ func TestStudioRouteRoles(t *testing.T) {
 			} else {
 				wantForbidden(t, rec)
 			}
+			// Thương hiệu album: đọc được theo vai trò xem; ghi cần quyền quản lý
+			// link như logo; người ngoài ghi vào studio riêng của mình.
+			rec = rc.c.do(t, "GET", "/v1/me/album-branding", nil)
+			if rec.Code != 200 {
+				t.Errorf("get branding: %d %s", rec.Code, rec.Body)
+			}
+			rec = rc.c.do(t, "PUT", "/v1/me/album-branding",
+				map[string]any{"studioName": "Tên " + rc.name, "accent": "#4c8dff", "greeting": "Chào"})
+			if allowedWrite(rc.role) || rc.role == "outsider" {
+				if rec.Code != 200 {
+					t.Errorf("put branding: %d %s", rec.Code, rec.Body)
+				}
+			} else {
+				wantForbidden(t, rec)
+			}
+			rec = rc.c.do(t, "PUT", "/v1/me/album-branding/logo", map[string]any{"pngBase64": logo})
+			if allowedWrite(rc.role) || rc.role == "outsider" {
+				if rec.Code != 200 {
+					t.Errorf("put branding logo: %d %s", rec.Code, rec.Body)
+				}
+			} else {
+				wantForbidden(t, rec)
+			}
+			rec = rc.c.do(t, "PUT", "/v1/me/album-branding/cover", map[string]any{"pngBase64": logo})
+			if allowedWrite(rc.role) || rc.role == "outsider" {
+				if rec.Code != 200 {
+					t.Errorf("put branding cover: %d %s", rec.Code, rec.Body)
+				}
+			} else {
+				wantForbidden(t, rec)
+			}
+			for _, route := range []string{"/v1/me/album-branding/logo", "/v1/me/album-branding/cover"} {
+				rec = rc.c.do(t, "DELETE", route, nil)
+				if rc.role == "viewer" {
+					wantForbidden(t, rec)
+				} else if rec.Code != 204 {
+					t.Errorf("delete %s: %d %s", route, rec.Code, rec.Body)
+				}
+			}
+			rec = rc.c.do(t, "DELETE", "/v1/me/album-branding", nil)
+			if rc.role == "viewer" {
+				wantForbidden(t, rec)
+			} else if rec.Code != 204 {
+				t.Errorf("delete branding: %d %s", rec.Code, rec.Body)
+			}
 			rec = rc.c.do(t, "POST", "/v1/leak-trace", map[string]any{"imageBase64": "x"})
 			if rc.role == "viewer" {
 				wantForbidden(t, rec)
@@ -1132,5 +1177,52 @@ func TestStudioProtectedRoutesRequireAuth(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s: %d, muốn 401", rt.method, rt.path, rec.Code)
 		}
+	}
+}
+
+// Thương hiệu album thuộc studio: biên tập viên đổi thì chủ studio và link khách
+// thấy; người ngoài chỉ đổi được studio riêng của họ.
+func TestStudioBrandingScope(t *testing.T) {
+	env := newStudioEnv(t)
+	roles := env.withRoles(t)
+
+	rec := roles.editor.do(t, "PUT", "/v1/me/album-branding",
+		map[string]any{"studioName": "Studio Nhóm", "accent": "#ffff00", "greeting": "Chào cả nhóm"})
+	if rec.Code != 200 {
+		t.Fatalf("editor đặt thương hiệu: %d %s", rec.Code, rec.Body)
+	}
+	rec = roles.owner.do(t, "GET", "/v1/me/album-branding", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Studio Nhóm") ||
+		!strings.Contains(rec.Body.String(), `"resolvedAccent":"#ffff00"`) ||
+		!strings.Contains(rec.Body.String(), `"accentInk":"#000000"`) {
+		t.Errorf("chủ studio không thấy thương hiệu do editor đặt: %d %s", rec.Code, rec.Body)
+	}
+	rec = roles.viewer.do(t, "GET", "/v1/me/album-branding", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Studio Nhóm") {
+		t.Errorf("viewer không đọc được thương hiệu studio: %d %s", rec.Code, rec.Body)
+	}
+	if rec = roles.viewer.do(t, "PUT", "/v1/me/album-branding",
+		map[string]any{"studioName": "Không được"}); rec.Code != http.StatusForbidden {
+		wantForbidden(t, rec)
+	}
+
+	// Người ngoài đổi thương hiệu của chính họ: studio của chủ không đổi.
+	rec = roles.outsider.do(t, "PUT", "/v1/me/album-branding",
+		map[string]any{"studioName": "Studio Riêng", "accent": "#000000"})
+	if rec.Code != 200 {
+		t.Fatalf("người ngoài đặt thương hiệu riêng: %d %s", rec.Code, rec.Body)
+	}
+	rec = roles.owner.do(t, "GET", "/v1/me/album-branding", nil)
+	if strings.Contains(rec.Body.String(), "Studio Riêng") || !strings.Contains(rec.Body.String(), "Studio Nhóm") {
+		t.Errorf("thương hiệu người ngoài lọt vào studio: %s", rec.Body)
+	}
+
+	// Link khách của buổi chụp studio mang thương hiệu của studio.
+	sid := studioSession(t, roles.owner, "Album thương hiệu")
+	_, token := studioShare(t, roles.owner, sid)
+	info := do(t, env.h, "GET", "/g/"+token+"/info", nil)
+	if info.Code != 200 || !strings.Contains(info.Body.String(), "Studio Nhóm") ||
+		!strings.Contains(info.Body.String(), "Chào cả nhóm") {
+		t.Errorf("link khách thiếu thương hiệu studio: %d %s", info.Code, info.Body)
 	}
 }

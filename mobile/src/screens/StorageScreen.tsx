@@ -21,6 +21,7 @@ import { DeleteAccountSection, type DeletionActions } from './DeleteAccountSecti
 import { CredentialsSection, type CredentialsActions } from './CredentialsSection';
 import { TotpSection, type TotpActions } from './TotpSection';
 import { StudioSection, type StudioActions } from './StudioSection';
+import { AlbumBrandingSection, type BrandingActions } from './AlbumBrandingSection';
 
 export interface DriveActions {
   /** Mở trang cho phép truy cập của Google. */
@@ -93,6 +94,7 @@ export function StorageScreen({
   audit,
   clients,
   studio,
+  branding,
   copyText,
   demo,
   about,
@@ -126,6 +128,8 @@ export function StorageScreen({
   clients?: { open: () => void };
   /** Nhóm studio; vắng thì ẩn phần studio. */
   studio?: StudioActions | null;
+  /** Thương hiệu album khách; vắng thì ẩn phần thương hiệu. */
+  branding?: BrandingActions | null;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
   copyText?: (text: string) => Promise<void>;
   /** null khi nền tảng không có máy ảnh giả. */
@@ -256,6 +260,7 @@ export function StorageScreen({
         {credentials ? <CredentialsSection actions={credentials} /> : null}
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
         {studio ? <StudioSection studio={studio} copyText={copyText} /> : null}
+        {branding ? <AlbumBrandingSection branding={branding} /> : null}
         {audit ? <AuditSection audit={audit} /> : null}
         {clients ? (
           <Card style={{ gap: spacing.md }}>

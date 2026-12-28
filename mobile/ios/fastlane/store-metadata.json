@@ -1,0 +1,103 @@
+{
+  "locale": "vi-VN",
+  "platform": "ios",
+  "bundleId": "com.hfoto.app",
+  "appName": "hfoto",
+  "subtitle": "Chụp ảnh trực tiếp, màu riêng",
+  "promotionalText": "Nhận ảnh trực tiếp từ máy ảnh Nikon qua Wi-Fi, áp màu riêng ngay tại buổi chụp, chấm sao và loại ảnh ngay trên điện thoại. RAW vẫn nằm trên thẻ nhớ.",
+  "description": "hfoto giúp nhiếp ảnh gia chụp ảnh trực tiếp: ảnh từ máy ảnh Nikon đi qua Wi-Fi vào điện thoại ngay khi bấm máy, hiện thành lưới để xem và chấm ngay tại buổi chụp.\n\nRAW vẫn nằm trên thẻ nhớ. hfoto chỉ lấy ảnh xem trước nhỏ để hiển thị, đồng bộ metadata và chỉ tải bản gốc khi bạn chọn.\n\n• Chụp trực tiếp: kết nối máy ảnh Nikon qua Wi-Fi, ảnh mới hiện ra ngay trên lưới.\n• Áp màu cho cả buổi chụp: chọn một preset màu cho ảnh chụp tiếp; ảnh đã chụp giữ nguyên màu của nó.\n• Chỉnh màu riêng từng tấm: bảy thanh chỉnh tay, HSL tám dải màu, đường cong tông, tối góc và hạt phim, cắt và xoay không phá huỷ.\n• Preset .cube của bạn: nhập file LUT .cube để dùng trong buổi chụp.\n• Chấm sao, gắn cờ, loại ảnh và đổi tên hàng loạt.\n• Thống kê buổi chụp: số ảnh theo giờ, ống kính, tiêu cự, ISO, tốc độ và tỉ lệ giữ.\n• Album cho khách xem: chia sẻ link ảnh, khách yêu thích và chốt danh sách ảnh, tuỳ chọn cho tải về.\n• Lưu ảnh: chọn lưu trên máy chủ hfoto, Google Drive của bạn hoặc để ảnh trên thiết bị.\n• Làm việc nhóm trong studio, sổ khách hàng, lịch sử chỉnh sửa và xuất nhiều công thức.\n\nMuốn thử mà không cần máy ảnh? Trong Cài đặt, bật \"Chế độ dùng thử\" để dùng máy ảnh giả.",
+  "keywords": "nhiếp ảnh,chụp ảnh,máy ảnh,tether,nikon,chỉnh màu,lut,album cưới",
+  "releaseNotes": "Phiên bản đầu tiên trên App Store.\n- Chụp ảnh trực tiếp từ máy ảnh Nikon qua Wi-Fi, RAW vẫn nằm trên thẻ nhớ.\n- Áp màu theo preset, chỉnh màu riêng từng tấm, cắt và xoay không phá huỷ.\n- Chấm sao, gắn cờ, loại ảnh và thống kê buổi chụp.\n- Album cho khách, quản lý khách hàng và làm việc nhóm trong studio.",
+  "supportUrl": "{{PUBLIC_BASE_URL}}/legal/support",
+  "privacyPolicyUrl": "{{PUBLIC_BASE_URL}}/legal/privacy",
+  "termsUrl": "{{PUBLIC_BASE_URL}}/legal/terms",
+  "marketingUrl": "{{PUBLIC_BASE_URL}}/legal/support",
+  "category": "Photo & Video",
+  "secondaryCategory": null,
+  "copyright": "2026 PTH-IT",
+  "review": {
+    "notes": "The app receives photos from a Nikon camera over Wi-Fi (PTP/IP). Reviewers without a camera can use demo mode:\n1. Sign in with the demo account listed in App Review Information.\n2. Open Settings (gear icon), turn on \"Chế độ dùng thử\" (demo mode).\n3. Go back, tap \"Buổi chụp mới\" (new session), then tap \"Kết nối\" (connect). Simulated photos marked \"DÙNG THỬ\" arrive every few seconds.\n4. Open a photo to try color adjustment, rating and export; open Settings to see storage plans (StoreKit) and the terms, privacy and support pages.\nNo real camera is needed. Storage plans use StoreKit Sandbox. The demo account is created by the owner on the production server and entered only in App Review Information, never in this repository.",
+    "contact": {
+      "note": "Điền họ tên, email, số điện thoại của liên hệ duyệt trong App Store Connect; không commit thông tin cá nhân vào repo."
+    },
+    "demoAccount": {
+      "emailEnv": "APP_REVIEW_DEMO_EMAIL",
+      "passwordEnv": "APP_REVIEW_DEMO_PASSWORD",
+      "localDev": {
+        "email": "demo@hfoto.example",
+        "password": "hfoto-demo-local-2026",
+        "note": "Chỉ tạo trên máy chủ local (127.0.0.1) bằng seed-demo-account.sh; không dùng làm tài khoản duyệt App Store."
+      }
+    }
+  },
+  "ageRating": {
+    "proposed": "4+",
+    "notes": "Không có nội dung bị phản đối: không bạo lực, tình dục, cờ bạc, chất kích thích hay quảng cáo. Ảnh là của chính người dùng và khách của họ, không công khai. Chủ dự án trả lời biểu mẫu phân loại tuổi hiện hành trong App Store Connect; đề xuất 4+.",
+    "ascAnswers": {
+      "violence": "none",
+      "sexualContent": "none",
+      "profanity": "none",
+      "gambling": "none",
+      "drugs": "none",
+      "horror": "none",
+      "advertising": false,
+      "unrestrictedWebAccess": false
+    }
+  },
+  "privacyLabels": {
+    "tracking": false,
+    "linkedToUser": true,
+    "purpose": "App Functionality",
+    "dataTypes": [
+      "Name",
+      "EmailAddress",
+      "UserID",
+      "PhotosorVideos",
+      "OtherUserContent",
+      "PurchaseHistory",
+      "OtherDataTypes"
+    ]
+  },
+  "screenshots": {
+    "display": "6.9-inch",
+    "widthPx": 1320,
+    "heightPx": 2868,
+    "viewport": {
+      "width": 440,
+      "height": 956,
+      "scale": 3
+    },
+    "items": [
+      {
+        "slug": "tether",
+        "hash": "tether",
+        "file": "01-chup-truc-tiep.png",
+        "caption": "Ảnh về ngay khi bấm máy, RAW vẫn trên thẻ"
+      },
+      {
+        "slug": "sessions",
+        "hash": "sessions",
+        "file": "02-buoi-chup.png",
+        "caption": "Quản lý các buổi chụp của bạn"
+      },
+      {
+        "slug": "stats",
+        "hash": "stats",
+        "file": "03-thong-ke.png",
+        "caption": "Thống kê buổi chụp theo giờ và ống kính"
+      },
+      {
+        "slug": "presets",
+        "hash": "presets",
+        "file": "04-preset.png",
+        "caption": "Preset màu .cube của riêng bạn"
+      },
+      {
+        "slug": "signin",
+        "hash": "signin",
+        "file": "05-dang-nhap.png",
+        "caption": "Đăng nhập an toàn bằng Apple, Google hoặc email"
+      }
+    ]
+  }
+}

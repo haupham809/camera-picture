@@ -1259,6 +1259,114 @@ async function studioTests() {
   await expectError('không xoá được tài khoản gốc của studio', () => guest.removeStudioMember(ownerMe.id), 'conflict');
 }
 
+
+async function brandingTests() {
+  console.log('\nThương hiệu album');
+  const owner = newClient();
+  const other = newClient();
+  await owner.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  await other.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const api = createFeaturesApi((m, p, b) => owner.request(m, p, b));
+  const otherApi = createFeaturesApi((m, p, b) => other.request(m, p, b));
+
+  const initial = await owner.albumBranding();
+  check('chưa đặt thương hiệu: mặc định hợp lệ',
+    initial.studioName === '' && initial.accent === '' && initial.resolvedAccent === '#4c8dff' &&
+      initial.accentInk === '#000000' && initial.logo === null && initial.cover === null,
+    JSON.stringify(initial));
+  await expectError('màu nhấn không phải hex bị từ chối',
+    () => owner.putAlbumBranding({ studioName: 'x', accent: 'red', greeting: '' }), 'invalid_input');
+  await expectError('màu chèn CSS bị từ chối',
+    () => owner.putAlbumBranding({ studioName: 'x', accent: '#fff; background:red', greeting: '' }), 'invalid_input');
+
+  const brand = await owner.putAlbumBranding({
+    studioName: 'Studio <b>M&B</b>',
+    accent: '#FFFF00',
+    greeting: 'Chào bạn <script>alert(1)</script>',
+  });
+  check('lưu tên/màu/lời chào: màu chuẩn hoá và giữ chữ là dữ liệu',
+    brand.studioName === 'Studio <b>M&B</b>' && brand.accent === '#ffff00' &&
+      brand.resolvedAccent === '#ffff00' && brand.accentInk === '#000000' &&
+      brand.greeting === 'Chào bạn <script>alert(1)</script>',
+    JSON.stringify(brand));
+
+  const LOGO = 'iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAU0lEQVR4nOzPAQ2AMBDAQELQ8f5FIWYutqS7U9B+/8xzk/d0wG6G6wzXGa4zXGe4znCd4TrDdYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuWwEAAP//qe8BawBUhs0AAAAASUVORK5CYII=';
+  const COVER = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABQCAYAAACeXX40AAACmUlEQVR4nOzdMXLbOhSF4YiTJaTPDlOnSYqkUa0dutce7JE89HAkggQh4J4D8v/KJ1OPGf2+IDQS/f1boR+/f72XHov9uZ4vp5Ljsg4iNpTIiXLxBwgPNSyFOKQeID7UstTSbIDEh9pSTT0FSHxoZa6tYe0HgJoeGxtSDwCtTFtLbkKACPcAmX6INjbHBIQUAUKKACFFgJA6sQGBEhMQUgQIKQKEVLcBvv35pz4FVGC/CSkJ7ef/v03OBfVZBlhzuhGjN6sAWy6rhOjJ5hqw9TUd14yeLAKMioMI/UiXYGUQrZbk3H8TlwSfZBPw1fhefQGZhh6K74wQKRXb3H8nrL5IJuCWZWrrpNtyDLHqhQeY86KXhFf6HESoFRpgbnw1EaE3i7dhRq12huw4fYUFuDZlWkey9vxMQQ2rCYjjsQgwaolkKfYTEmAvy1sv57kn8gkYPZWYgl7kAeLYCBBSBAgpAoRU8wCXdpaqDcHS/5edcKzmATq+2I6/FEfFEgwpAoQUAUKKACElDzB6I8Iu10tIgL3sLHs5zz2x+FbcbSpFvPhO08/lXNS/dPIlGMcWFqD6I/HqrwRgntUEbBWhy3KHZ6EBKr4iqfgqKPKFT8DcCF8NMfc5iE9LsgRvuXXG1hC3HEN8ehZvw6yZC+oWD9d2/ZNtQtS3V2P6eZBOwDGCyElGeF5sblIeESHx+bF5H1B9bxho2EzAKf5OyHFYBjjFX0raN/sAU6I+QYO2ug0Q+2CzCcExESCkhuv5clKfBI7p1h4TEFIECCkChBQBQuoeIBsRRBubYwJC6itApiCiTFsbUg8ALTw29rQEEyFamWtr9hqQCFFbqqnkJoQIUctSS1mR8ZEtlMgZYsVTjigxVbpifgQAAP//vNT9RQaOiC4AAAAASUVORK5CYII=';
+
+  const logo = await owner.putAlbumBrandingImage('logo', LOGO);
+  const cover = await owner.putAlbumBrandingImage('cover', COVER);
+  check('tải logo và ảnh bìa: máy chủ chuẩn hoá thành PNG',
+    logo.width === 80 && logo.height === 40 && logo.byteSize > 0 && logo.sha256.length === 64 &&
+      cover.width === 160 && cover.height === 80 && cover.sha256.length === 64 && cover.sha256 !== logo.sha256,
+    JSON.stringify({ logo: [logo.width, logo.height], cover: [cover.width, cover.height] }));
+  await expectError('ảnh thương hiệu không phải PNG/JPEG bị từ chối',
+    () => owner.putAlbumBrandingImage('logo', Buffer.from('khong phai anh').toString('base64')), 'invalid_input');
+
+  const session = await owner.createSession('Album thương hiệu');
+  const share = await api.createShare(session.ID, { title: 'Cưới Minh & Lan' });
+
+  const infoRes = await fetch(`${BASE}/g/${share.token}/info`);
+  const info = await infoRes.json();
+  check('trang khách nhận đúng thương hiệu của chủ link',
+    infoRes.status === 200 && info.branding?.studioName === 'Studio <b>M&B</b>' &&
+      info.branding?.greeting === 'Chào bạn <script>alert(1)</script>' &&
+      info.branding?.accent === '#ffff00' && info.branding?.accentInk === '#000000' &&
+      info.branding?.hasLogo === true && info.branding?.hasCover === true,
+    JSON.stringify(info.branding));
+
+  const logoRes = await fetch(`${BASE}/g/${share.token}/branding/logo`);
+  const logoBytes = Buffer.from(await logoRes.arrayBuffer());
+  const coverRes = await fetch(`${BASE}/g/${share.token}/branding/cover`);
+  const coverBytes = Buffer.from(await coverRes.arrayBuffer());
+  check('logo và ảnh bìa công khai trả đúng PNG đã chuẩn hoá',
+    logoRes.status === 200 && logoRes.headers.get('content-type') === 'image/png' &&
+      logoBytes.equals(Buffer.from(logo.pngBase64, 'base64')) &&
+      coverRes.status === 200 && coverRes.headers.get('content-type') === 'image/png' &&
+      coverBytes.equals(Buffer.from(cover.pngBase64, 'base64')));
+
+  const pageRes = await fetch(`${BASE}/g/${share.token}`);
+  const html = await pageRes.text();
+  const csp = pageRes.headers.get('content-security-policy') ?? '';
+  check('trang khách có chỗ cho thương hiệu, CSP hash và Trusted Types',
+    pageRes.status === 200 && html.includes('id="brand-name"') && html.includes('id="brand-logo"') &&
+      html.includes('id="brand-cover"') && html.includes('id="brand-greeting"') &&
+      !/\sstyle=/.test(html) && !html.includes('.innerHTML') && !html.includes('innerHTML =') &&
+      !html.includes('insertAdjacentHTML') &&
+      /script-src 'sha256-/.test(csp) && /style-src 'sha256-/.test(csp) &&
+      csp.includes("require-trusted-types-for 'script'") && !csp.includes('unsafe'),
+    csp);
+
+  const changed = await owner.putAlbumBranding({ studioName: 'Studio Mới', accent: '#000000', greeting: 'Chào mới' });
+  check('màu tối được kéo sáng để đủ tương phản và chọn màu chữ',
+    changed.accent === '#000000' && changed.resolvedAccent !== '#000000' &&
+      (changed.accentInk === '#000000' || changed.accentInk === '#ffffff'),
+    JSON.stringify(changed));
+  const info2 = await (await fetch(`${BASE}/g/${share.token}/info`)).json();
+  check('đổi thương hiệu sau khi tạo link: link cũ thấy bản mới',
+    info2.branding?.studioName === 'Studio Mới' && info2.branding?.accent === changed.resolvedAccent &&
+      info2.branding?.greeting === 'Chào mới');
+
+  await other.putAlbumBranding({ studioName: 'Studio Khác', accent: '#00ff00', greeting: 'Khác' });
+  const otherOnOld = await (await fetch(`${BASE}/g/${share.token}/info`)).json();
+  check('dữ liệu thương hiệu của chủ khác không lộ',
+    otherOnOld.branding?.studioName === 'Studio Mới' && !JSON.stringify(otherOnOld).includes('Studio Khác'));
+  const otherSession = await other.createSession('Buổi khác');
+  const otherShare = await otherApi.createShare(otherSession.ID, {});
+  const otherInfo = await (await fetch(`${BASE}/g/${otherShare.token}/info`)).json();
+  check('link của chủ khác dùng thương hiệu riêng của họ', otherInfo.branding?.studioName === 'Studio Khác');
+
+  await api.revokeShare(share.id);
+  const deadInfo = await fetch(`${BASE}/g/${share.token}/info`);
+  const deadLogo = await fetch(`${BASE}/g/${share.token}/branding/logo`);
+  check('thu hồi link: thương hiệu và ảnh đều trả 404', deadInfo.status === 404 && deadLogo.status === 404);
+
+  await owner.deleteAlbumBrandingImage('logo');
+  await owner.deleteAlbumBrandingImage('cover');
+  const cleared = await owner.albumBranding();
+  check('xoá logo/ảnh bìa idempotent, giữ chữ',
+    cleared.logo === null && cleared.cover === null && cleared.studioName === 'Studio Mới');
+}
+
 async function main() {
   console.log(`Kiểm thử tích hợp ApiClient với ${BASE}\n`);
 
@@ -1928,6 +2036,9 @@ async function main() {
 
   // --- studio / nhóm ---
   await studioTests();
+
+  // --- thương hiệu album ---
+  await brandingTests();
 
   // --- xoá tài khoản ---
   await deletionTests();

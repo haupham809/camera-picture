@@ -22,6 +22,7 @@ import { PhotoScreen } from '@app/screens/PhotoScreen';
 import { StorageScreen } from '@app/screens/StorageScreen';
 import type { PlanActions } from '@app/screens/PlansSection';
 import type { StudioActions } from '@app/screens/StudioSection';
+import type { BrandingActions } from '@app/screens/AlbumBrandingSection';
 import { ClientReviewScreen } from '@app/screens/ClientReviewScreen';
 import {
   demoCamera,
@@ -362,6 +363,27 @@ export function Harness() {
               acceptInvite: async () => 'A'.repeat(43),
               currentUserId: 'u-owner',
               copyText,
+            }}
+            branding={{
+              branding: {
+                studioName: 'Minh Anh Studio',
+                accent: '#ffb000',
+                resolvedAccent: '#ffb000',
+                accentInk: '#000000',
+                greeting: 'Cảm ơn bạn đã ghé thăm album ảnh cưới của chúng tôi!',
+                logo: null,
+                cover: null,
+              },
+              loading: false,
+              loaded: true,
+              error: null,
+              saving: false,
+              uploading: null,
+              onRetry: () => {},
+              save: async () => {},
+              uploadImage: async () => {},
+              removeImage: async () => {},
+              pickImage: async () => null,
             }}
             demo={{ on: false, set: async () => {} }}
             about={{ version: '1.0 (1)', open: async () => {} }}
