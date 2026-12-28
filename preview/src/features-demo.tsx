@@ -70,7 +70,8 @@ function fakeServer(): FeatureRequest {
   const shares: ShareSummary[] = [
     { id: 'old', title: 'Bản nháp tuần trước', expiresAt: new Date(Date.now() - 864e5).toISOString() },
     {
-      id: 'live', title: 'Minh & Lan — chọn ảnh album', hasPassword: true, photoCount: 48, favouriteCount: 4,
+      id: 'live', title: 'Minh & Lan — chọn ảnh album', url: 'https://example.test/g/9mPq2vT7xK4cN8sW1zR5',
+      hasPassword: true, photoCount: 48, favouriteCount: 4,
       commentCount: 1, hasLogo: true, selection: { limit: 8 },
       submission: { id: 'sub-2', name: 'Lan', submittedAt: '2026-08-23T10:00:00Z', count: 6 },
       watermarkLogo: { position: 'bottom-left', scale: 0.22, opacity: 0.85, sha256: 'demo-logo' },
