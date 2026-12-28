@@ -1681,6 +1681,73 @@ async function main() {
     check('lịch sử không bị đụng bởi lời gọi lạ', (await c.editHistory(histImg))[0]?.revision === fromPreset.revision);
   }
 
+  // --- sổ khách hàng ---
+  console.log('\nSổ khách hàng');
+  {
+    const cl = await c.createClient({
+      name: '  Chị   Lan ', phone: '+84 912 345 678', email: ' Lan@Example.COM ', note: 'Gọi trước 1 giờ',
+    });
+    check(
+      'tạo khách: chuẩn hoá tên, số, email',
+      cl.ID !== '' && cl.Name === 'Chị Lan' && cl.Phone === '+84912345678' && cl.Email === 'lan@example.com' && cl.Note === 'Gọi trước 1 giờ',
+      JSON.stringify(cl),
+    );
+    await expectError('tên khách rỗng bị từ chối', () => c.createClient({ name: '  ', phone: '', email: '', note: '' }), 'invalid_input');
+    await expectError('email sai bị từ chối', () => c.createClient({ name: 'A', phone: '', email: 'khong-phai-email', note: '' }), 'invalid_input');
+    await expectError('số điện thoại sai bị từ chối', () => c.createClient({ name: 'A', phone: 'abc', email: '', note: '' }), 'invalid_input');
+    await expectError('tên quá dài bị từ chối', () => c.createClient({ name: 'a'.repeat(121), phone: '', email: '', note: '' }), 'invalid_input');
+
+    const second = await c.createClient({ name: 'Anh Đào', phone: '0912.345.678', email: 'dao@example.test', note: 'Album ngoại cảnh' });
+    check('đọc lại khách', (await c.getClient(cl.ID)).Name === 'Chị Lan');
+    const found = await c.listClients({ query: 'lan' });
+    check('tìm khách không dấu, không phân biệt hoa thường', found.clients.some(x => x.ID === cl.ID) && !found.clients.some(x => x.ID === second.ID));
+    check('tìm theo ghi chú', (await c.listClients({ query: 'ngoai canh' })).clients.some(x => x.ID === second.ID));
+    const page1 = await c.listClients({ limit: 1 });
+    check('phân trang khách: còn trang sau', page1.clients.length === 1 && page1.nextBefore !== '');
+    const page2 = await c.listClients({ limit: 10, before: page1.nextBefore });
+    check('phân trang khách: trang sau không lặp', page2.clients.length >= 1 && page2.clients.every(x => x.ID !== page1.clients[0]?.ID));
+
+    const updated = await c.updateClient(cl.ID, { name: 'Chị Lan Nguyễn', phone: '(028) 3822 1234', email: 'lan.new@example.com', note: '' });
+    check('sửa khách chuẩn hoá lại số', updated.Name === 'Chị Lan Nguyễn' && updated.Phone === '02838221234' && updated.Note === '');
+
+    // Tạo buổi chụp gắn khách ngay khi tạo.
+    const linked = await c.createSession('Cưới nhà Lan', undefined, undefined, cl.ID);
+    check('tạo buổi chụp gắn khách', linked.ClientID === cl.ID && linked.ClientName === 'Chị Lan Nguyễn', JSON.stringify(linked));
+    const free = await c.createSession('Buổi tự do');
+    check('tạo buổi không gắn khách vẫn như cũ', !free.ClientID && free.ClientName === '');
+    const attached = await c.attachClientSession(cl.ID, free.ID);
+    check('gắn buổi vào khách', attached.ClientID === cl.ID && attached.ClientName === 'Chị Lan Nguyễn');
+    const byClient = await c.listClientSessions(cl.ID);
+    check('liệt kê buổi của khách', byClient.sessions.length === 2 && byClient.sessions.some(x => x.ID === free.ID) && byClient.sessions.some(x => x.ID === linked.ID));
+    await c.detachClientSession(cl.ID, free.ID);
+    const afterDetach = (await c.listSessions()).sessions.find(x => x.ID === free.ID);
+    check('gỡ buổi: buổi còn, liên kết rỗng', !!afterDetach && !afterDetach.ClientID);
+    check('buổi đã gỡ không còn trong khách', !(await c.listClientSessions(cl.ID)).sessions.some(x => x.ID === free.ID));
+
+    // Người khác nhận 404 với mọi đường khách.
+    await expectError('không đọc được khách người khác', () => attacker.getClient(cl.ID), 'not_found');
+    await expectError('không sửa được khách người khác', () => attacker.updateClient(cl.ID, { name: 'x', phone: '', email: '', note: '' }), 'not_found');
+    await expectError('không xoá được khách người khác', () => attacker.deleteClient(cl.ID), 'not_found');
+    await expectError('không thấy buổi của khách người khác', () => attacker.listClientSessions(cl.ID), 'not_found');
+    await expectError('không tạo buổi gắn khách người khác', () => attacker.createSession('x', undefined, undefined, cl.ID), 'not_found');
+    const attackerClient = await attacker.createClient({ name: 'Khách attacker', phone: '', email: '', note: '' });
+    await expectError(
+      'không gắn buổi người khác vào khách mình',
+      () => attacker.attachClientSession(attackerClient.ID, linked.ID),
+      'not_found',
+    );
+
+    // Xoá khách KHÔNG xoá buổi chụp.
+    await c.deleteClient(cl.ID);
+    await expectError('khách đã xoá trả not_found', () => c.getClient(cl.ID), 'not_found');
+    const survivor = (await c.listSessions()).sessions.find(x => x.ID === linked.ID);
+    check('xoá khách: buổi chụp vẫn còn, chỉ gỡ liên kết', !!survivor && !survivor.ClientID && survivor.ClientName === 'Chị Lan Nguyễn', JSON.stringify(survivor));
+    check('buổi chụp của khách đã xoá vẫn đồng bộ được', (await c.changes(linked.ID, 0)).revision >= 0);
+    await c.deleteSession(linked.ID);
+    await c.deleteSession(free.ID);
+    await c.deleteClient(second.ID);
+  }
+
   // --- lưu trữ ---
   console.log('\nLưu trữ');
   const fresh = newClient();

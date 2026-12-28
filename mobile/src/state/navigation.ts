@@ -15,6 +15,8 @@ export type Route =
   | { name: 'boot' }
   | { name: 'signin' }
   | { name: 'sessions' }
+  | { name: 'clients' }
+  | { name: 'clientDetail'; clientId: string }
   | { name: 'storage' }
   | ({ name: 'tether' } & InSession)
   /** Chỉ giữ id, không giữ ảnh: bản chụp nhanh sẽ cũ ngay khi có lượt đồng bộ mới. */
@@ -56,7 +58,10 @@ export function backFrom(route: Route): Route {
         : { name: 'tether', sessionId: route.sessionId, title: route.title };
     case 'tether':
     case 'storage':
+    case 'clients':
       return { name: 'sessions' };
+    case 'clientDetail':
+      return { name: 'clients' };
     default:
       return route;
   }

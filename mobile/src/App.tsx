@@ -21,6 +21,7 @@ import { settleEdits } from './state/exportTracker';
 import { IDLE_INBOX } from './state/shareInbox';
 import { SignInScreen } from './screens/SignInScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
+import { ClientDetailScreen, ClientsScreen } from './screens/ClientsScreen';
 import { TetherScreen } from './screens/TetherScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
 import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
@@ -50,6 +51,8 @@ import { SessionStatsWatcher } from './state/sessionStats';
 import {
   useAuditLog,
   useAuthProviders,
+  useClientBook,
+  useClientDetail,
   useDeliveryProfile,
   useEditHistory,
   useExportRecipes,
@@ -63,7 +66,15 @@ import {
 } from './state/store';
 import { useDemoMode } from './state/useDemoMode';
 import { useTether } from './state/useTether';
-import { toShotView, type CameraView, type SessionView, type ShotView } from './screens/types';
+import {
+  toClientView,
+  toSessionView,
+  toShotView,
+  type CameraView,
+  type ClientView,
+  type SessionView,
+  type ShotView,
+} from './screens/types';
 import { Button, EmptyState, Notice } from './ui/components';
 import { colors, spacing } from './ui/theme';
 
@@ -302,6 +313,11 @@ function Shell({
     [client, mailEnabled],
   );
   const sessions = useSessions(active, route.name === 'sessions');
+  const clientsBook = useClientBook(
+    active,
+    route.name === 'sessions' || route.name === 'clients' || route.name === 'clientDetail',
+  );
+  const clientDetail = useClientDetail(active, route.name === 'clientDetail' ? route.clientId : null);
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
   const auditLog = useAuditLog(active, route.name === 'storage');
   const presets = usePresets(active);
@@ -402,18 +418,24 @@ function Shell({
 
   const sessionViews: SessionView[] = useMemo(
     () =>
-      sessions.sessions.map(s => ({
-        id: s.ID,
-        name: s.Name,
-        client: s.ClientName,
-        date: new Date(s.StartedAt).toLocaleDateString('vi-VN'),
-        shots: s.ShotCount ?? 0,
+      sessions.sessions.map(s =>
         // Rời buổi chụp là nhả máy ảnh, nên ở màn hình danh sách không có buổi
         // nào đang tether.
-        live: false,
-      })),
+        toSessionView(s, false),
+      ),
     [sessions.sessions],
   );
+  const clientViews: ClientView[] = useMemo(
+    () => clientsBook.clients.map(toClientView),
+    [clientsBook.clients],
+  );
+  const detailSessionViews: SessionView[] = useMemo(
+    () => clientDetail.sessions.map(s => toSessionView(s, false)),
+    [clientDetail.sessions],
+  );
+  const detailClient = route.name === 'clientDetail'
+    ? clientViews.find(c => c.id === route.clientId) ?? null
+    : null;
 
   const openSession = (id: string) => {
     const found = sessionViews.find(s => s.id === id);
@@ -421,8 +443,8 @@ function Shell({
     setRoute({ name: 'tether', sessionId: id, title: found?.name ?? 'Buổi chụp' });
   };
 
-  const createSession = async (name: string, clientName: string) => {
-    const created = await client.createSession(name, clientName || undefined);
+  const createSession = async (name: string, clientName: string, clientId?: string) => {
+    const created = await client.createSession(name, clientName || undefined, undefined, clientId);
     resetSessionView();
     setRoute({ name: 'tether', sessionId: created.ID, title: created.Name });
   };
@@ -728,11 +750,84 @@ function Shell({
             onDelete={sessions.remove}
             onOpenSession={openSession}
             onCreateSession={createSession}
+            clients={clientViews}
+            onCreateClient={
+              clientsBook.book
+                ? async input => toClientView(await clientsBook.book!.create(input))
+                : undefined
+            }
+            onOpenClients={() => setRoute({ name: 'clients' })}
             onOpenSettings={() => {
               setDriveStatus(null);
               setRoute({ name: 'storage' });
             }}
           />
+        )}
+
+        {route.name === 'clients' && (
+          <ClientsScreen
+            clients={clientViews}
+            loading={clientsBook.loading}
+            error={clientsBook.error ? errorText(clientsBook.error) : null}
+            onRetry={clientsBook.reload}
+            hasMore={clientsBook.hasMore}
+            loadingMore={clientsBook.loadingMore}
+            onLoadMore={clientsBook.loadMore}
+            query={clientsBook.query}
+            onSearch={clientsBook.search}
+            onCreate={
+              clientsBook.book
+                ? async input => {
+                    await clientsBook.book!.create(input);
+                  }
+                : undefined
+            }
+            onOpenClient={id => setRoute({ name: 'clientDetail', clientId: id })}
+            onBack={back}
+          />
+        )}
+
+        {route.name === 'clientDetail' && detailClient && (
+          <ClientDetailScreen
+            client={detailClient}
+            sessions={detailSessionViews}
+            loading={clientDetail.loading}
+            error={clientDetail.error ? errorText(clientDetail.error) : null}
+            onRetry={clientDetail.reload}
+            onSave={async input => {
+              if (!clientsBook.book) return;
+              await clientsBook.book.update(detailClient.id, input);
+            }}
+            onDelete={async () => {
+              if (!clientsBook.book) return;
+              await clientsBook.book.remove(detailClient.id);
+              setRoute({ name: 'clients' });
+            }}
+            onDetach={async sessionId => {
+              if (clientDetail.detail) await clientDetail.detail.detach(sessionId);
+            }}
+            onOpenSession={id => {
+              const found = detailSessionViews.find(s => s.id === id);
+              resetSessionView();
+              setRoute({ name: 'tether', sessionId: id, title: found?.name ?? 'Buổi chụp' });
+            }}
+            onBack={back}
+          />
+        )}
+
+        {route.name === 'clientDetail' && !detailClient && (
+          <View style={s.center}>
+            {clientsBook.loading ? (
+              <ActivityIndicator color={colors.textMuted} />
+            ) : (
+              <EmptyState
+                icon="☺"
+                title="Không tìm thấy khách"
+                body="Khách có thể đã bị xoá từ một thiết bị khác."
+                action={<Button label="Về sổ khách" onPress={() => setRoute({ name: 'clients' })} />}
+              />
+            )}
+          </View>
         )}
 
         {/* Không hiện ở chế độ khách xem: máy đang nằm trong tay khách. */}
@@ -1070,6 +1165,9 @@ function Shell({
             credentials={credentials}
             totp={totpActions}
             deletion={deletion}
+            clients={
+              active ? { open: () => setRoute({ name: 'clients' }) } : undefined
+            }
             studio={studioActions}
             audit={{
               events: auditLog.events,
