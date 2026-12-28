@@ -118,6 +118,10 @@ var exportSections = []exportSection{
 		JOIN gallery_submissions s ON s.id = p.submission_id
 		JOIN gallery_shares g ON g.id = s.share_id
 		WHERE g.owner_id = $1 ORDER BY p.submission_id, p.position`)},
+	{"clientInsights", false, exportRow(`
+		SELECT gi.share_id AS "shareId", gi.image_id AS "imageId", gi.opens, gi.reopen,
+		       gi.dwell_ms AS "dwellMs", gi.updated_at AS "updatedAt"
+		FROM gallery_insights gi JOIN gallery_shares g ON g.id = gi.share_id WHERE g.owner_id = $1`)},
 	{"auditEvents", false, exportRow(`
 		SELECT created_at AS "createdAt", action, target_kind AS "targetKind",
 		       target_id AS "targetId", metadata

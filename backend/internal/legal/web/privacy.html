@@ -31,7 +31,8 @@
 <li>một cookie ngẫu nhiên để phân biệt người xem và nhớ ảnh đã thích, đặt khi album mở ra, sống tới khi link hết hạn; cookie mở khoá sống 4 giờ nếu album có mật khẩu. Máy chủ chỉ giữ bản băm của mã trong cookie;</li>
 <li>ảnh họ thích, tên và nhận xét họ tự nhập. Nhiếp ảnh gia đọc được, và ai có link cũng thấy nhận xét;</li>
 <li>danh sách ảnh họ chốt (nếu nhiếp ảnh gia bật): tên, lời nhắn, thời điểm và tên file của các ảnh đã chọn, kể cả những lần chốt trước đó;</li>
-<li>bộ đếm chống gửi hàng loạt theo mã băm của địa chỉ mạng; bộ đếm cũ hơn 24 giờ được dọn khi có album mới được tạo.</li>
+<li>bộ đếm chống gửi hàng loạt theo mã băm của địa chỉ mạng; bộ đếm cũ hơn 24 giờ được dọn khi có album mới được tạo;</li>
+<li>số liệu tổng hợp theo từng link và từng ảnh về mức chú ý: tổng số lượt mở, lượt xem lại và tổng thời gian dừng khi khách mở ảnh lớn. Đây chỉ là các con số cộng dồn gắn với link như cookie và lượt thích ở trên, không gắn với tài khoản và không lưu lịch sử xem của từng người hay địa chỉ mạng. Trạng thái ai đang mở ảnh nào chỉ nằm trong bộ nhớ máy chủ và tự mất sau vài mươi giây, không ghi vào cơ sở dữ liệu.</li>
 </ul>
 <p>Ai có link là xem được album, nên hãy đặt mật khẩu và hạn dùng phù hợp.</p>
 
@@ -51,10 +52,10 @@
 
 <h2>6. Giữ bao lâu và xoá thế nào</h2>
 <ul>
-<li><strong>Xoá buổi chụp:</strong> xoá ngay thông tin ảnh, chỉnh sửa, lịch sử, link album cùng lượt thích, nhận xét và danh sách khách đã chốt. File trên “Lưu trữ của hfoto” được dọn sau khoảng một giờ.</li>
-<li><strong>Xoá một ảnh:</strong> file được dọn như trên. Thông tin của ảnh ở lại, đánh dấu đã xoá, cho tới khi bạn xoá buổi chụp, để các thiết bị khác biết mà gỡ theo.</li>
+<li><strong>Xoá buổi chụp:</strong> xoá ngay thông tin ảnh, chỉnh sửa, lịch sử, link album cùng lượt thích, nhận xét, danh sách khách đã chốt và thống kê mức xem. File trên “Lưu trữ của hfoto” được dọn sau khoảng một giờ.</li>
+<li><strong>Xoá một ảnh:</strong> file được dọn như trên. Thông tin của ảnh ở lại, đánh dấu đã xoá, cho tới khi bạn xoá buổi chụp, để các thiết bị khác biết mà gỡ theo; số liệu mức xem của ảnh đó không còn hiện trong thống kê.</li>
 <li><strong>Xoá preset:</strong> preset bị ẩn nhưng còn được giữ cho tới khi xoá tài khoản, vì ảnh đã chỉnh vẫn trỏ tới nó.</li>
-<li><strong>Thu hồi link album:</strong> khách không mở được nữa. Lượt thích, nhận xét và danh sách đã chốt còn lại cho bạn xem tới khi xoá buổi chụp.</li>
+<li><strong>Thu hồi link album:</strong> khách không mở được nữa. Lượt thích, nhận xét, danh sách đã chốt và thống kê mức xem còn lại cho bạn xem tới khi xoá buổi chụp.</li>
 <li><strong>Phiên hết hạn</strong> được dọn mỗi giờ.</li>
 <li><strong>File trong Google Drive</strong> là của bạn: hfoto không xoá chúng khi bạn xoá ảnh, buổi chụp hay tài khoản. Xoá tài khoản chỉ gỡ liên kết và thu hồi quyền truy cập của ứng dụng.</li>
 <li><strong>Xoá tài khoản:</strong> dùng mục xoá tài khoản trong Cài đặt nếu phiên bản ứng dụng của bạn có mục này, hoặc viết cho {{template "email" .}} từ email của tài khoản. Trước khi xoá, ứng dụng đòi xác nhận lại danh tính (mật khẩu và mã xác thực hai lớp nếu có, hoặc đăng nhập lại bằng Apple/Google) và cho phép bạn tải về file JSON chứa dữ liệu của bạn. Sau khi xoá: mọi phiên đăng nhập và link album mất hiệu lực ngay, dữ liệu trên máy chủ của bạn bị xoá (kể cả ảnh đã chỉnh sửa, nhật ký hoạt động và mã đặt lại mật khẩu/xác minh email đang chờ), file trong “Lưu trữ của hfoto” được dọn sau khoảng một giờ, liên kết Google Drive được gỡ, hfoto gửi yêu cầu thu hồi quyền của ứng dụng ở phía Google mà không xoá file trong Drive, và dòng giao dịch mua chỉ còn lại bản băm của mã giao dịch như nói ở mục 1.</li>

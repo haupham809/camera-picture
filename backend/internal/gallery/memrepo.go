@@ -31,6 +31,12 @@ type memShare struct {
 	viewers  map[string]time.Time
 	hits     map[string]*memHits
 	subs     []Submission // cũ nhất trước
+	insights map[string]*memInsight
+}
+
+type memInsight struct {
+	opens, reopen int
+	dwellMs       int64
 }
 
 // openSub trả bản chốt còn hiệu lực. Gọi khi đang giữ khoá.
@@ -114,6 +120,7 @@ func (m *MemRepo) CreateShare(ctx context.Context, s Share, maxActive int) error
 	m.shares[s.ID] = &memShare{
 		Share: cp, favs: map[favKey]bool{},
 		viewers: map[string]time.Time{}, hits: map[string]*memHits{},
+		insights: map[string]*memInsight{},
 	}
 	return nil
 }
@@ -204,6 +211,73 @@ func (m *MemRepo) Feedback(ctx context.Context, ownerID, shareID string) (Feedba
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return s.feedback(recs), nil
+}
+
+func (m *MemRepo) AddInsights(ctx context.Context, sh Share, events []InsightEvent, caps InsightCaps, _ time.Time) error {
+	recs, err := m.records(ctx, sh.SessionID)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shares[sh.ID]
+	if s == nil {
+		return ErrNotFound
+	}
+	for _, ev := range events {
+		r := recs[ev.ImageID]
+		if r == nil || !r.visible(s.Share) {
+			continue
+		}
+		gi := s.insights[ev.ImageID]
+		if gi == nil {
+			gi = &memInsight{}
+			s.insights[ev.ImageID] = gi
+		}
+		gi.opens = min(gi.opens+1, caps.MaxOpens)
+		if ev.Reopen {
+			gi.reopen = min(gi.reopen+1, caps.MaxReopen)
+		}
+		gi.dwellMs = min(gi.dwellMs+ev.DwellMs, caps.MaxDwellMs)
+	}
+	return nil
+}
+
+func (m *MemRepo) Insights(ctx context.Context, ownerID, shareID string) (InsightReport, error) {
+	m.mu.Lock()
+	s := m.shares[shareID]
+	if s == nil || s.OwnerID != ownerID {
+		m.mu.Unlock()
+		return InsightReport{}, ErrNotFound
+	}
+	sessionID := s.SessionID
+	m.mu.Unlock()
+	recs, err := m.records(ctx, sessionID)
+	if err != nil {
+		return InsightReport{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s = m.shares[shareID]
+	if s == nil || s.OwnerID != ownerID {
+		return InsightReport{}, ErrNotFound
+	}
+	rep := InsightReport{Photos: []ImageInsight{}}
+	visible := map[string]bool{}
+	for _, p := range s.visible(recs, s.Share, nil) {
+		visible[p.ID] = true
+		ii := ImageInsight{ImageID: p.ID, Filename: p.Filename}
+		if gi := s.insights[p.ID]; gi != nil {
+			ii.Opens, ii.Reopen, ii.DwellMs = gi.opens, gi.reopen, gi.dwellMs
+		}
+		rep.Photos = append(rep.Photos, ii)
+	}
+	for id := range s.insights {
+		if !visible[id] {
+			rep.Hidden++
+		}
+	}
+	return rep, nil
 }
 
 func (s *memShare) feedback(recs map[string]*memPhoto) Feedback {

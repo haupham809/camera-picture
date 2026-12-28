@@ -257,6 +257,92 @@ func (r *PGRepo) Feedback(ctx context.Context, ownerID, shareID string) (Feedbac
 	return fb, err
 }
 
+func (r *PGRepo) AddInsights(ctx context.Context, s Share, events []InsightEvent, caps InsightCaps, at time.Time) error {
+	if !validID(s.ID) {
+		return ErrNotFound
+	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Khoá link để các lô song song cộng dồn nối tiếp nhau: đọc-sửa-ghi trong
+		// ứng dụng sẽ để hai lô cùng thấy một giá trị cũ và mất một lô.
+		var one int
+		if err := tx.QueryRow(ctx,
+			`SELECT 1 FROM gallery_shares WHERE id = $1 FOR NO KEY UPDATE`, s.ID).Scan(&one); err != nil {
+			return pgErr(err, "khoá link")
+		}
+		for _, ev := range events {
+			reopen := int64(0)
+			if ev.Reopen {
+				reopen = 1
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO gallery_insights (share_id, image_id, opens, reopen, dwell_ms, updated_at)
+				SELECT s.id, v.id, 1, $3, $4, $5
+				FROM gallery_shares s CROSS JOIN LATERAL (
+					SELECT i.id `+visibleFrom+` AND i.id = $2
+				) v
+				WHERE s.id = $1
+				ON CONFLICT (share_id, image_id) DO UPDATE SET
+					opens      = LEAST(gallery_insights.opens + 1, $6),
+					reopen     = LEAST(gallery_insights.reopen + EXCLUDED.reopen, $7),
+					dwell_ms   = LEAST(gallery_insights.dwell_ms + EXCLUDED.dwell_ms, $8),
+					updated_at = EXCLUDED.updated_at`,
+				s.ID, ev.ImageID, reopen, ev.DwellMs, at,
+				int64(caps.MaxOpens), int64(caps.MaxReopen), caps.MaxDwellMs); err != nil {
+				return fmt.Errorf("cộng dồn thống kê mức xem: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func (r *PGRepo) Insights(ctx context.Context, ownerID, shareID string) (InsightReport, error) {
+	if !validID(ownerID) || !validID(shareID) {
+		return InsightReport{}, ErrNotFound
+	}
+	var one int
+	if err := r.pool.QueryRow(ctx,
+		`SELECT 1 FROM gallery_shares WHERE id = $1 AND owner_id = $2`, shareID, ownerID).Scan(&one); err != nil {
+		return InsightReport{}, pgErr(err, "đọc link")
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT p.id, p.filename, COALESCE(gi.opens, 0), COALESCE(gi.reopen, 0), COALESCE(gi.dwell_ms, 0),
+		       gi.share_id IS NOT NULL
+		FROM gallery_shares s CROSS JOIN LATERAL (
+			SELECT i.id, i.filename, i.captured_at `+visibleFrom+`
+		) p
+		LEFT JOIN gallery_insights gi ON gi.share_id = s.id AND gi.image_id = p.id
+		WHERE s.id = $1
+		ORDER BY p.captured_at, p.id`, shareID)
+	if err != nil {
+		return InsightReport{}, fmt.Errorf("đọc thống kê mức xem: %w", err)
+	}
+	rep := InsightReport{Photos: []ImageInsight{}}
+	recorded := 0
+	for rows.Next() {
+		var ii ImageInsight
+		var has bool
+		if err := rows.Scan(&ii.ImageID, &ii.Filename, &ii.Opens, &ii.Reopen, &ii.DwellMs, &has); err != nil {
+			rows.Close()
+			return InsightReport{}, fmt.Errorf("đọc thống kê mức xem: %w", err)
+		}
+		if has {
+			recorded++
+		}
+		rep.Photos = append(rep.Photos, ii)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return InsightReport{}, fmt.Errorf("đọc thống kê mức xem: %w", err)
+	}
+	var total int
+	if err := r.pool.QueryRow(ctx,
+		`SELECT count(*) FROM gallery_insights WHERE share_id = $1`, shareID).Scan(&total); err != nil {
+		return InsightReport{}, fmt.Errorf("đếm thống kê ẩn: %w", err)
+	}
+	rep.Hidden = max(0, total-recorded)
+	return rep, nil
+}
+
 func (r *PGRepo) ActiveShare(ctx context.Context, tokenHash []byte, now time.Time) (Share, error) {
 	var v shareRow
 	err := r.pool.QueryRow(ctx, `

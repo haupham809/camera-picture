@@ -24,11 +24,14 @@ var picksJS string
 //go:embed web/live.js
 var liveJS string
 
+//go:embed web/insights.js
+var insightsJS string
+
 //go:embed web/app.js
 var mainJS string
 
 // Một khối <script> duy nhất nên CSP chỉ cần một hash.
-var appJS = picksJS + liveJS + mainJS
+var appJS = picksJS + liveJS + insightsJS + mainJS
 
 // CSS và JS được nhúng thẳng vào trang và cho phép bằng HASH trong CSP, không phải
 // 'unsafe-inline' hay 'self'. Nhờ vậy trang chỉ là một request, không có file tĩnh
