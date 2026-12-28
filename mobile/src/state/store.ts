@@ -6,6 +6,14 @@ import type { Observable } from './observable';
 import { createFeaturesApi } from '../features/api';
 import { AuditLog, IDLE_AUDIT_LOG } from './audit';
 import { BatchEditor } from './batchEditor';
+import {
+  ClientBook,
+  ClientDetail,
+  IDLE_CLIENT_BOOK,
+  IDLE_CLIENT_DETAIL,
+  type ClientBookState,
+  type ClientDetailState,
+} from './clientBook';
 import { CullingWatcher } from './cullingReport';
 import { DeliveryProfileStore, IDLE_DELIVERY_PROFILE } from './deliveryProfile';
 import { EventFeed, pollDelayMs, type FeedState } from './eventFeed';
@@ -282,10 +290,42 @@ export function useSessions(client: ApiClient | null, visible: boolean) {
     loadMore: useCallback(() => void list?.loadMore(), [list]),
     search: useCallback((q: string) => list?.search(q), [list]),
     rename: useCallback(
-      async (id: string, name: string, clientName: string) => list?.rename(id, name, clientName),
+      async (id: string, name: string, clientName: string, clientId?: string | null) =>
+        list?.rename(id, name, clientName, clientId),
       [list],
     ),
     remove: useCallback(async (id: string) => list?.remove(id), [list]),
+  };
+}
+
+export function useClientBook(client: ApiClient | null, visible: boolean) {
+  const book = useMemo(() => (client ? new ClientBook(client) : null), [client]);
+  const state = useObservable<ClientBookState>(book, IDLE_CLIENT_BOOK);
+  useEffect(() => {
+    if (visible) void book?.reload();
+  }, [book, visible]);
+  return {
+    ...state,
+    book,
+    reload: useCallback(() => void book?.reload(), [book]),
+    loadMore: useCallback(() => void book?.loadMore(), [book]),
+    search: useCallback((q: string) => book?.search(q), [book]),
+  };
+}
+
+export function useClientDetail(client: ApiClient | null, clientId: string | null) {
+  const detail = useMemo(
+    () => (client && clientId ? new ClientDetail(client, clientId) : null),
+    [client, clientId],
+  );
+  const state = useObservable<ClientDetailState>(detail, IDLE_CLIENT_DETAIL);
+  useEffect(() => {
+    if (detail) void detail.reload();
+  }, [detail]);
+  return {
+    ...state,
+    detail,
+    reload: useCallback(() => void detail?.reload(), [detail]),
   };
 }
 
