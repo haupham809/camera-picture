@@ -7,7 +7,7 @@
 | Đợt | 2 |
 | Migration được cấp | — |
 | Vùng file chính | api, SessionTools |
-| Pull request | — |
+| Pull request | #42 |
 
 ## Vì sao
 
