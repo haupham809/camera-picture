@@ -63,11 +63,11 @@ func TestClientsMigrationBackfillsWithoutMergingNames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if name == "0041_clients.sql" {
+		if name == "0046_clients.sql" {
 			migration = string(body)
 			continue
 		}
-		if name > "0041_clients.sql" {
+		if name > "0046_clients.sql" {
 			continue
 		}
 		if _, err := pool.Exec(ctx, string(body)); err != nil {
@@ -75,7 +75,7 @@ func TestClientsMigrationBackfillsWithoutMergingNames(t *testing.T) {
 		}
 	}
 	if migration == "" {
-		t.Fatal("không thấy 0041_clients.sql")
+		t.Fatal("không thấy 0046_clients.sql")
 	}
 
 	u1, u2 := ids.New(), ids.New()
@@ -106,7 +106,7 @@ func TestClientsMigrationBackfillsWithoutMergingNames(t *testing.T) {
 		}
 	}
 	if _, err := pool.Exec(ctx, migration); err != nil {
-		t.Fatalf("chạy 0041_clients.sql: %v", err)
+		t.Fatalf("chạy 0046_clients.sql: %v", err)
 	}
 
 	type row struct {

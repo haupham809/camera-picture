@@ -7,7 +7,7 @@ giữ nguyên — tính năng mới là **tuỳ chọn additive**, không phá b
 
 ## Mô hình dữ liệu
 
-Bảng `clients` (migration `0041_clients.sql`):
+Bảng `clients` (migration `0046_clients.sql`):
 
 | Cột | Ý nghĩa |
 |---|---|
@@ -76,7 +76,7 @@ trỏ mờ `(created_at, id)`.
 
 ## Backfill tên khách cũ: không gộp theo tên
 
-Migration `0041_clients.sql` chuyển mỗi buổi chụp cũ có `client_name` (sau khi bỏ
+Migration `0046_clients.sql` chuyển mỗi buổi chụp cũ có `client_name` (sau khi bỏ
 khoảng trắng) khác rỗng thành **một khách riêng**, rồi nối đúng buổi đó vào khách
 vừa tạo. Hai buổi cùng ghi "Chị Lan" tạo ra **hai** khách khác nhau.
 
