@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { colors } from '../ui/theme';
 
@@ -26,8 +27,8 @@ export function ImagePlaceholder({
           {width >= 200 ? (
             <Text style={s.text}>
               {unlinked
-                ? 'Ảnh vẫn còn. Hãy liên kết lại nơi lưu trữ trong Cài đặt để xem.'
-                : 'Chưa có bản xem trước trên máy này'}
+                ? t('the_photo_still_exists_reconnect_storage_in_sett')
+                : t('no_preview_on_this_device_yet')}
             </Text>
           ) : null}
         </>

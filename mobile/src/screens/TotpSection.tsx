@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { TotpDisableRequest, TotpSetup, TotpStatus } from '../account/types';
@@ -75,10 +76,10 @@ export function TotpSection({
   if (state === 'error') {
     return (
       <Card style={s.card}>
-        <SectionLabel>XÁC THỰC HAI LỚP</SectionLabel>
-        <Notice tone="danger">Không tải được trạng thái xác thực hai lớp.</Notice>
+        <SectionLabel>{t('two_factor_authentication_section')}</SectionLabel>
+        <Notice tone="danger">{t('could_not_load_two_factor_authentication_status')}</Notice>
         <Button
-          label="Thử lại"
+          label={t('try_again')}
           variant="secondary"
           onPress={() => {
             setState('loading');
@@ -158,20 +159,17 @@ function EnableCard({
 
   return (
     <Card style={s.card}>
-      <SectionLabel>XÁC THỰC HAI LỚP</SectionLabel>
+      <SectionLabel>{t('two_factor_authentication_section')}</SectionLabel>
       <Text style={s.body}>
-        Thêm một mã 6 chữ số từ ứng dụng xác thực mỗi khi đăng nhập bằng email và mật khẩu.
-        Đăng nhập bằng Apple/Google không bị ảnh hưởng.
-      </Text>
+        {t('add_a_6_digit_code_from_your_authenticator_app_w')}</Text>
       {pending ? (
         <Notice tone="info">
-          Bạn đã tạo khoá nhưng chưa xác nhận. Bấm nút dưới để lấy khoá mới (khoá cũ bị thay).
-        </Notice>
+          {t('you_created_a_key_but_have_not_confirmed_it_tap')}</Notice>
       ) : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       <Field
-        label="Mật khẩu hiện tại"
-        hint="Bắt buộc với tài khoản dùng email + mật khẩu, để một phiên bị chiếm không tự gắn được xác thực hai lớp."
+        label={t('current_password')}
+        hint={t('required_for_email_password_accounts_so_a_hijack')}
       >
         <Input
           value={password}
@@ -183,7 +181,7 @@ function EnableCard({
         />
       </Field>
       <Button
-        label={pending ? 'Tạo khoá mới' : 'Bật xác thực hai lớp'}
+        label={pending ? t('create_new_key') : t('enable_two_factor_authentication')}
         loading={busy}
         onPress={() => void run(async () => onSetup(await actions.setup(password || undefined)), 'totp')}
       />
@@ -230,18 +228,16 @@ function SetupCard({
 
   return (
     <Card style={s.card}>
-      <SectionLabel>BẬT XÁC THỰC HAI LỚP</SectionLabel>
+      <SectionLabel>{t('enable_two_factor_section')}</SectionLabel>
       <Text style={s.body}>
-        1. Trong ứng dụng xác thực, chọn thêm tài khoản bằng khoá bí mật (hoặc mở liên kết
-        otpauth bên dưới).
-      </Text>
+        {t('n_1_in_your_authenticator_app_add_an_account_using')}</Text>
       <View style={s.secretBox}>
         <Text selectable style={s.secret}>
           {setup.secret}
         </Text>
         {copyText ? (
           <Button
-            label={copied === 'secret' ? 'Đã chép khoá' : 'Chép khoá'}
+            label={copied === 'secret' ? t('key_copied') : t('copy_key')}
             variant="secondary"
             onPress={() => copy('secret', setup.secret)}
           />
@@ -252,15 +248,15 @@ function SetupCard({
       </Text>
       {copyText ? (
         <Button
-          label={copied === 'uri' ? 'Đã chép liên kết' : 'Chép liên kết otpauth'}
+          label={copied === 'uri' ? t('link_copied_2') : t('copy_otpauth_link')}
           variant="ghost"
           onPress={() => copy('uri', setup.otpauthUri)}
         />
       ) : null}
 
-      <Text style={s.body}>2. Nhập mã 6 chữ số ứng dụng đang hiển thị để xác nhận.</Text>
+      <Text style={s.body}>{t('n_2_enter_the_6_digit_code_shown_by_the_app_to_con')}</Text>
       {error ? <Notice tone="danger">{error}</Notice> : null}
-      <Field label="Mã xác thực">
+      <Field label={t('authentication_code')}>
         <Input
           value={code}
           onChangeText={setCode}
@@ -272,8 +268,8 @@ function SetupCard({
           onSubmitEditing={confirm}
         />
       </Field>
-      <Button label="Xác nhận và bật" loading={busy} onPress={confirm} />
-      <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onCancel} />
+      <Button label={t('confirm_and_enable')} loading={busy} onPress={confirm} />
+      <Button label={t('cancel')} variant="ghost" disabled={busy} onPress={onCancel} />
     </Card>
   );
 }
@@ -292,11 +288,9 @@ function BackupCodesCard({
 
   return (
     <Card style={s.card}>
-      <SectionLabel>MÃ DỰ PHÒNG</SectionLabel>
+      <SectionLabel>{t('backup_codes_section')}</SectionLabel>
       <Notice tone="warning">
-        Đây là lần duy nhất bạn thấy các mã này. Hãy chép và cất ở nơi an toàn. Mỗi mã dùng
-        được một lần khi bạn không có ứng dụng xác thực.
-      </Notice>
+        {t('this_is_the_only_time_you_will_see_these_codes_c')}</Notice>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       <View style={s.codesBox}>
         {codes.map(c => (
@@ -307,7 +301,7 @@ function BackupCodesCard({
       </View>
       {copyText ? (
         <Button
-          label={copied ? 'Đã chép tất cả mã' : 'Chép tất cả mã'}
+          label={copied ? t('all_codes_copied') : t('copy_all_codes')}
           variant="secondary"
           onPress={() =>
             void run(async () => {
@@ -317,7 +311,7 @@ function BackupCodesCard({
           }
         />
       ) : null}
-      <Button label="Tôi đã lưu mã" onPress={onSaved} />
+      <Button label={t('i_have_saved_the_codes')} onPress={onSaved} />
     </Card>
   );
 }
@@ -338,23 +332,22 @@ function EnabledCard({
   return (
     <Card style={s.card}>
       <View style={s.head}>
-        <SectionLabel>XÁC THỰC HAI LỚP</SectionLabel>
-        <Pill label="ĐANG BẬT" tone="success" dot />
+        <SectionLabel>{t('two_factor_authentication_section')}</SectionLabel>
+        <Pill label={t('on')} tone="success" dot />
       </View>
       <Text style={s.body}>
-        Mỗi lần đăng nhập bằng email và mật khẩu sẽ cần thêm mã 6 chữ số. Còn{' '}
-        {status.backupCodesRemaining} mã dự phòng.
+        {t('each_email_password_sign_in_needs_a_6_digit_code_p0_backup_codes_remaining', { p0: status.backupCodesRemaining })}
       </Text>
 
       {flow === 'none' ? (
         <>
           <Button
-            label="Tạo lại mã dự phòng"
+            label={t('regenerate_backup_codes')}
             variant="secondary"
             onPress={() => setFlow('regenerate')}
           />
           <Button
-            label="Tắt xác thực hai lớp"
+            label={t('turn_off_two_factor_authentication')}
             variant="danger"
             onPress={() => setFlow('disable')}
           />
@@ -405,9 +398,9 @@ function RegenerateForm({
 
   return (
     <View style={s.form}>
-      <Notice tone="warning">Tạo mã mới sẽ vô hiệu hoá toàn bộ mã dự phòng cũ ngay lập tức.</Notice>
+      <Notice tone="warning">{t('generating_new_codes_immediately_invalidates_all')}</Notice>
       {error ? <Notice tone="danger">{error}</Notice> : null}
-      <Field label="Mã xác thực hiện tại">
+      <Field label={t('current_authentication_code')}>
         <Input
           value={code}
           onChangeText={setCode}
@@ -419,8 +412,8 @@ function RegenerateForm({
           onSubmitEditing={submit}
         />
       </Field>
-      <Button label="Tạo lại mã dự phòng" loading={busy} onPress={submit} />
-      <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onCancel} />
+      <Button label={t('regenerate_backup_codes')} loading={busy} onPress={submit} />
+      <Button label={t('cancel')} variant="ghost" disabled={busy} onPress={onCancel} />
     </View>
   );
 }
@@ -428,9 +421,9 @@ function RegenerateForm({
 type DisableMethod = 'code' | 'backup_code' | 'password';
 
 const DISABLE_METHODS: readonly { id: DisableMethod; label: string }[] = [
-  { id: 'code', label: 'Mã xác thực' },
-  { id: 'backup_code', label: 'Mã dự phòng' },
-  { id: 'password', label: 'Mật khẩu' },
+  { id: 'code', get label() { return t('authentication_code'); } },
+  { id: 'backup_code', get label() { return t('backup_code'); } },
+  { id: 'password', get label() { return t('password'); } },
 ];
 
 function DisableForm({
@@ -457,7 +450,7 @@ function DisableForm({
       if (problem) return setError(problem);
       req = { backupCode: normalizeBackupCode(value) };
     } else {
-      if (!value) return setError('Hãy nhập mật khẩu hiện tại.');
+      if (!value) return setError(t('please_enter_your_current_password'));
       req = { password: value };
     }
     void run(async () => {
@@ -469,8 +462,7 @@ function DisableForm({
   return (
     <View style={s.form}>
       <Notice tone="warning">
-        Tắt xong, mọi mã dự phòng bị xoá và lần đăng nhập sau chỉ cần mật khẩu.
-      </Notice>
+        {t('after_turning_it_off_all_backup_codes_are_delete')}</Notice>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       <View style={s.choices}>
         {DISABLE_METHODS.map(m => (
@@ -490,7 +482,7 @@ function DisableForm({
         ))}
       </View>
       <Field
-        label={method === 'code' ? 'Mã xác thực 6 chữ số' : method === 'backup_code' ? 'Mã dự phòng' : 'Mật khẩu hiện tại'}
+        label={method === 'code' ? t('n_6_digit_authentication_code') : method === 'backup_code' ? t('backup_code') : t('current_password')}
       >
         {method === 'code' ? (
           <Input
@@ -522,8 +514,8 @@ function DisableForm({
           />
         )}
       </Field>
-      <Button label="Tắt xác thực hai lớp" variant="danger" loading={busy} onPress={submit} />
-      <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onCancel} />
+      <Button label={t('turn_off_two_factor_authentication')} variant="danger" loading={busy} onPress={submit} />
+      <Button label={t('cancel')} variant="ghost" disabled={busy} onPress={onCancel} />
     </View>
   );
 }

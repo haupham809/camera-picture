@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { AccountStatus } from '../account/types';
 
 /**
@@ -17,11 +18,11 @@ export function normalizeEmailCode(input: string): string {
 }
 
 export function emailCodeProblem(input: string): string | null {
-  return /^\d{8}$/.test(normalizeEmailCode(input)) ? null : 'Mã trong thư gồm 8 chữ số.';
+  return /^\d{8}$/.test(normalizeEmailCode(input)) ? null : t('the_code_in_the_email_has_8_digits');
 }
 
 export function emailProblem(email: string): string | null {
-  return /^[^\s@]+@[^\s@]+$/.test(email.trim()) ? null : 'Email chưa đúng định dạng.';
+  return /^[^\s@]+@[^\s@]+$/.test(email.trim()) ? null : t('email_format_is_invalid');
 }
 
 /** Số byte UTF-8. Hermes không chắc có `TextEncoder`. */
@@ -35,9 +36,9 @@ function utf8Length(text: string): number {
 }
 
 export function newPasswordProblem(password: string): string | null {
-  if ([...password].length < 12) return 'Mật khẩu mới cần ít nhất 12 ký tự.';
+  if ([...password].length < 12) return t('new_password_must_be_at_least_12_characters');
   // Trần của máy chủ. Chữ có dấu tốn 2–3 byte, nên nói theo cách người dùng sửa được.
-  if (utf8Length(password) > 72) return 'Mật khẩu mới quá dài. Hãy rút ngắn, nhất là các chữ có dấu.';
+  if (utf8Length(password) > 72) return t('new_password_is_too_long_shorten_it_especially_a');
   return null;
 }
 

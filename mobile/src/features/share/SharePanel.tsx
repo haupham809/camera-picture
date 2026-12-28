@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, EmptyState, Field, Input, Notice, Pill, SectionLabel } from '../../ui/components';
@@ -23,18 +24,18 @@ import {
   shareHasLogo, shareState, shareTraits,
 } from './status';
 
-const EXPIRY = [
-  { value: 1, label: '1 ngày' },
-  { value: 7, label: '7 ngày' },
-  { value: 30, label: '30 ngày' },
-  { value: 90, label: '90 ngày' },
+const expiryOptions = () => [
+  { value: 1, label: t('n_1_day') },
+  { value: 7, label: t('n_7_days') },
+  { value: 30, label: t('n_30_days') },
+  { value: 90, label: t('n_90_days') },
 ] as const;
 
-const RATINGS = [
-  { value: 0, label: 'Mọi ảnh' },
-  { value: 3, label: '3★+', a11y: 'Từ 3 sao' },
-  { value: 4, label: '4★+', a11y: 'Từ 4 sao' },
-  { value: 5, label: '5★', a11y: '5 sao' },
+const ratingOptions = () => [
+  { value: 0, label: t('all_photos') },
+  { value: 3, label: '3★+', a11y: t('from_3_stars') },
+  { value: 4, label: '4★+', a11y: t('from_4_stars') },
+  { value: 5, label: '5★', a11y: t('five_stars_a11y') },
 ] as const;
 
 /**
@@ -145,33 +146,33 @@ export function SharePanel({
   return (
     <ScrollView style={s.wrap} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
       <PanelHeader
-        title="Chia sẻ cho khách"
-        subtitle="Khách mở link trên trình duyệt để xem, chọn ảnh thích và để lại góp ý."
+        title={t('share_with_client')}
+        subtitle={t('clients_open_the_link_in_a_browser_to_view_photo')}
       />
 
       <Card style={s.card}>
-        <Field label="Tiêu đề khách nhìn thấy">
+        <Field label={t('title_clients_see')}>
           <Input
             value={title}
             onChangeText={setTitle}
-            aria-label="Tiêu đề khách nhìn thấy"
+            aria-label={t('title_clients_see')}
             maxLength={120}
           />
         </Field>
-        <Field label="Link hết hạn sau">
-          <ChipGroup label="Link hết hạn sau" options={EXPIRY} value={days} onChange={setDays} />
+        <Field label={t('link_expires_after')}>
+          <ChipGroup label={t('link_expires_after')} options={expiryOptions()} value={days} onChange={setDays} />
         </Field>
-        <Field label="Ảnh được chia sẻ" hint="Ảnh đã loại không bao giờ hiện cho khách.">
-          <ChipGroup label="Ảnh được chia sẻ" options={RATINGS} value={minRating} onChange={setMinRating} />
-          <ToggleRow label="Chỉ ảnh có cờ" value={flaggedOnly} onChange={setFlaggedOnly} />
+        <Field label={t('shared_photos')} hint={t('rejected_photos_never_appear_for_clients')}>
+          <ChipGroup label={t('shared_photos')} options={ratingOptions()} value={minRating} onChange={setMinRating} />
+          <ToggleRow label={t('flagged_only')} value={flaggedOnly} onChange={setFlaggedOnly} />
         </Field>
-        <ToggleRow label="Hiện tên file" value={showFilenames} onChange={setShowFilenames} />
+        <ToggleRow label={t('show_file_names')} value={showFilenames} onChange={setShowFilenames} />
         <ToggleRow
-          label="Hiện màu đã chỉnh"
+          label={t('show_edited_color')}
           hint={
             graded
-              ? 'Khách thấy preset và chỉnh sửa của bạn. Ảnh chụp thêm sau khi tạo link hiện đúng màu bạn đặt cho ảnh chụp tiếp, không đặt thì là màu gốc.'
-              : 'Khách thấy ảnh màu gốc từ máy ảnh.'
+              ? t('clients_see_your_preset_and_edits_photos_taken_a')
+              : t('clients_see_the_original_camera_color')
           }
           value={graded}
           onChange={setGraded}
@@ -191,42 +192,42 @@ export function SharePanel({
           onRemoved={() => setLogoOn(false)}
         />
         <ToggleRow
-          label="Cho khách tải ảnh"
+          label={t('allow_clients_to_download')}
           hint={downloadHint(allowDownload, watermark, logoOn && hasLogo)}
           value={allowDownload}
           onChange={setAllowDownload}
         />
         <ToggleRow
-          label="Album trực tiếp"
-          hint="Trang khách tự cập nhật ảnh mới lọt bộ lọc mà không tải lại, và có chế độ trình chiếu cho màn hình lớn."
+          label={t('live_album')}
+          hint={t('the_client_page_updates_with_new_photos_matching')}
           value={liveOn}
           onChange={setLiveOn}
         />
         <ToggleRow
-          label="Cho khách chốt ảnh"
-          hint="Khách chọn xong bấm chốt, danh sách khoá lại và bạn nhận được ngay. Mỗi link chỉ một người chốt được."
+          label={t('allow_clients_to_finalize_selection')}
+          hint={t('clients_pick_photos_and_finalize_the_list_locks')}
           value={selectionOn}
           onChange={setSelectionOn}
         />
         {selectionOn ? (
-          <Field label="Số ảnh được chọn" hint="Khách không chốt được quá số này, chọn ít hơn thì vẫn được. Bỏ trống là không giới hạn.">
+          <Field label={t('photo_limit')} hint={t('clients_cannot_finalize_more_than_this_fewer_is')}>
             <Input
               value={selectionText}
               onChangeText={setSelectionText}
-              aria-label="Số ảnh được chọn"
+              aria-label={t('photo_limit')}
               inputMode="numeric"
               maxLength={4}
             />
           </Field>
         ) : null}
         <Field
-          label="Mật khẩu (không bắt buộc)"
-          hint={`Ít nhất ${MIN_PASSWORD} ký tự. Đặt xong sẽ không xem lại được.`}
+          label={t('password_optional')}
+          hint={t('at_least_p0_characters_it_cannot_be_viewed_again', { p0: MIN_PASSWORD })}
         >
           <Input
             value={password}
             onChangeText={setPassword}
-            aria-label="Mật khẩu, không bắt buộc"
+            aria-label={t('password_optional_2')}
             secureTextEntry
             autoCapitalize="none"
             autoComplete="new-password"
@@ -237,20 +238,20 @@ export function SharePanel({
         {badSelection ? <ErrorText>{badSelection}</ErrorText> : null}
         {badPassword ? <ErrorText>{badPassword}</ErrorText> : null}
         {create.error ? <ErrorText>{create.error}</ErrorText> : null}
-        <Button label="Tạo link" loading={create.busy} disabled={badPassword !== null || logoGap !== null || badSelection !== null}
+        <Button label={t('create_link')} loading={create.busy} disabled={badPassword !== null || logoGap !== null || badSelection !== null}
           onPress={() => void create.run(submit)} />
       </Card>
 
       {created ? (
         <Card style={[s.card, s.created]}>
-          <Text style={s.name}>Link đã sẵn sàng</Text>
+          <Text style={s.name}>{t('link_is_ready')}</Text>
           <Text style={s.url} selectable>
             {created.url}
           </Text>
           {onCopy ? (
             <CopyButton url={created.url} onCopy={onCopy} />
           ) : (
-            <Text style={s.caption}>Nhấn giữ link ở trên để chọn và chép.</Text>
+            <Text style={s.caption}>{t('hold_the_link_above_to_select_and_copy')}</Text>
           )}
           <QrBlock
             shareId={created.id}
@@ -260,17 +261,17 @@ export function SharePanel({
           />
           <Notice>
             {created.locked
-              ? 'Hãy chép ngay: link chỉ hiện một lần. Gửi mật khẩu cho khách qua kênh khác với link.'
-              : 'Hãy chép ngay: link chỉ hiện một lần. Link chưa đặt mật khẩu nên ai có link cũng xem được ảnh.'}
+              ? t('copy_it_now_the_link_is_shown_only_once_send_the')
+              : t('copy_it_now_the_link_is_shown_only_once_the_link')}
           </Notice>
         </Card>
       ) : null}
 
       <View style={s.section}>
-        <SectionLabel>{`Các link đã tạo (${shares.length})`}</SectionLabel>
+        <SectionLabel>{t('created_links_p0', { p0: shares.length })}</SectionLabel>
         {error ? <ErrorText>{error}</ErrorText> : null}
         {!loading && !error && shares.length === 0 ? (
-          <EmptyState icon="↗" title="Chưa có link nào" body="Tạo link ở trên rồi gửi cho khách." />
+          <EmptyState icon="↗" title={t('no_links_yet')} body={t('create_a_link_above_and_send_it_to_the_client')} />
         ) : null}
         {shares.map(share => (
           <ShareCard
@@ -338,7 +339,7 @@ function LogoField({
       try {
         picked = logoPicker ? await logoPicker() : null;
       } catch (e) {
-        throw new UserError(e instanceof Error ? e.message : 'Không chọn được logo.');
+        throw new UserError(e instanceof Error ? e.message : t('could_not_select_a_logo'));
       }
       if (!picked || !onUpload) return;
       await onUpload(picked.pngBase64);
@@ -347,8 +348,8 @@ function LogoField({
 
   return (
     <>
-      <Field label="Logo studio (không bắt buộc)">
-        {loading ? <Text style={s.caption}>Đang tải logo…</Text> : null}
+      <Field label={t('studio_logo_optional')}>
+        {loading ? <Text style={s.caption}>{t('loading_logo')}</Text> : null}
         {!loading && loadError ? <ErrorText>{loadError}</ErrorText> : null}
         {!loading && !loadError && logo ? (
           <View style={s.logoRow}>
@@ -356,14 +357,14 @@ function LogoField({
               source={{ uri: logoDataUrl(logo.pngBase64) }}
               style={s.logoPreview}
               resizeMode="contain"
-              accessibilityLabel="Logo studio hiện tại"
+              accessibilityLabel={t('current_studio_logo')}
             />
             <View style={s.logoMeta}>
               <Text style={s.caption}>{`${logo.width}×${logo.height} px · ${formatBytes(logo.byteSize)}`}</Text>
               <View style={s.logoButtons}>
                 {logoPicker ? (
                   <Button
-                    label="Đổi logo"
+                    label={t('change_logo')}
                     variant="secondary"
                     loading={upload.busy}
                     onPress={() => void pickAndUpload()}
@@ -371,7 +372,7 @@ function LogoField({
                 ) : null}
                 {onRemove ? (
                   <Button
-                    label="Xoá logo"
+                    label={t('remove_logo')}
                     variant="danger"
                     loading={remove.busy}
                     onPress={() =>
@@ -389,13 +390,12 @@ function LogoField({
         {!loading && !loadError && !logo ? (
           <View style={s.logoEmpty}>
             {logoPicker && onUpload ? (
-              <Button label="Chọn logo" variant="secondary" loading={upload.busy} onPress={() => void pickAndUpload()} />
+              <Button label={t('choose_logo')} variant="secondary" loading={upload.busy} onPress={() => void pickAndUpload()} />
             ) : (
               <Text style={s.caption}>
-                Bản này chưa chọn được ảnh từ thư viện. Trên iOS, logo chọn qua module ảnh của ứng dụng.
-              </Text>
+                {t('this_build_cannot_pick_photos_from_the_library_o_2')}</Text>
             )}
-            <Text style={s.caption}>PNG hoặc JPEG, tối đa 2 MB. Máy chủ chuẩn hoá lại ảnh trước khi lưu.</Text>
+            <Text style={s.caption}>{t('png_or_jpeg_up_to_2_mb_the_server_normalizes_the')}</Text>
           </View>
         ) : null}
         {upload.error ? <ErrorText>{upload.error}</ErrorText> : null}
@@ -403,13 +403,13 @@ function LogoField({
       </Field>
 
       <ToggleRow
-        label="Đóng logo lên ảnh"
+        label={t('overlay_logo_on_photos')}
         hint={
           !logo
-            ? 'Tải logo lên trước, rồi bật để đóng lên mọi ảnh khách xem.'
+            ? t('upload_the_logo_first_then_turn_this_on_to_overl')
             : enabled
-              ? 'Logo được chụp vào link lúc tạo. Chữ đóng dấu vẫn ở góc dưới bên phải.'
-              : 'Logo hiện không đóng lên ảnh của link mới.'
+              ? t('the_logo_is_captured_into_the_link_when_created')
+              : t('the_logo_is_not_overlaid_on_photos_in_new_links')
         }
         value={enabled}
         onChange={onEnabledChange}
@@ -417,26 +417,26 @@ function LogoField({
       />
       {logo && enabled ? (
         <>
-          <Field label="Vị trí logo" hint={logoPlacementHint(choice.position)}>
+          <Field label={t('logo_position')} hint={logoPlacementHint(choice.position)}>
             <ChipGroup
-              label="Vị trí logo"
+              label={t('logo_position')}
               options={LOGO_POSITIONS}
               value={choice.position}
               onChange={position => onChoiceChange({ ...choice, position })}
               scroll
             />
           </Field>
-          <Field label="Cỡ logo">
+          <Field label={t('logo_size')}>
             <ChipGroup
-              label="Cỡ logo"
+              label={t('logo_size')}
               options={LOGO_SIZES}
               value={choice.scale}
               onChange={scale => onChoiceChange({ ...choice, scale })}
             />
           </Field>
-          <Field label="Độ rõ logo">
+          <Field label={t('logo_opacity')}>
             <ChipGroup
-              label="Độ rõ logo"
+              label={t('logo_opacity')}
               options={LOGO_OPACITIES}
               value={choice.opacity}
               onChange={opacity => onChoiceChange({ ...choice, opacity })}
@@ -459,7 +459,7 @@ function CopyButton({ url, onCopy }: { url: string; onCopy: (url: string) => Pro
   return (
     <>
       <Button
-        label={copied ? 'Đã chép link' : 'Chép link'}
+        label={copied ? t('link_copied') : t('copy_link')}
         variant="secondary"
         loading={copy.busy}
         onPress={() => void run()}
@@ -504,17 +504,17 @@ function ShareCard({
     <Card style={s.card}>
       <View style={s.head}>
         <Text style={[s.name, s.grow]} numberOfLines={1}>
-          {share.title || 'Không có tiêu đề'}
+          {share.title || t('untitled')}
         </Text>
         {shareHasLogo(share) ? <Pill label="Logo" tone="accent" /> : null}
         {share.live ? <Pill label="Live" tone="accent" /> : null}
-        {share.hasPassword ? <Pill label="Có mật khẩu" /> : null}
+        {share.hasPassword ? <Pill label={t('password_protected')} /> : null}
         <Pill label={expiryText(share, now)} tone={active ? 'success' : 'neutral'} dot={active} />
       </View>
 
       {share.photoCount !== undefined ? (
         <Text style={s.caption}>
-          {`${share.photoCount} ảnh · ♥ ${share.favouriteCount ?? 0} · ${share.commentCount ?? 0} góp ý`}
+          {t('p0_photos_p1_p2_comments', { p0: share.photoCount, p1: share.favouriteCount ?? 0, p2: share.commentCount ?? 0 })}
         </Text>
       ) : null}
       {traits ? <Text style={s.caption}>{traits}</Text> : null}
@@ -525,7 +525,7 @@ function ShareCard({
 
       {insights ? (
         <Button
-          label={showInsights ? 'Ẩn thống kê xem ảnh' : 'Thống kê xem ảnh'}
+          label={showInsights ? t('hide_view_stats') : t('view_stats')}
           variant="secondary"
           onPress={() => setShowInsights(v => !v)}
         />
@@ -553,11 +553,11 @@ function ShareCard({
         // Hỏi lại ngay tại chỗ: thu hồi là không đảo ngược được, và khách đang mở
         // link sẽ mất quyền xem.
         <View style={s.confirm}>
-          <Text style={s.caption}>Khách sẽ không mở được link này nữa. Không thể khôi phục.</Text>
+          <Text style={s.caption}>{t('clients_will_no_longer_be_able_to_open_this_link')}</Text>
           <View style={s.actions}>
-            <Button label="Giữ lại" variant="secondary" onPress={() => setConfirming(false)} style={s.grow} />
+            <Button label={t('keep_it')} variant="secondary" onPress={() => setConfirming(false)} style={s.grow} />
             <Button
-              label="Thu hồi link"
+              label={t('revoke_link')}
               variant="danger"
               loading={revoke.busy}
               onPress={() =>
@@ -573,7 +573,7 @@ function ShareCard({
       ) : (
         <View style={s.actions}>
           <Button
-            label={feedback ? 'Tải lại góp ý' : 'Xem góp ý'}
+            label={feedback ? t('reload_feedback') : t('view_feedback')}
             variant="secondary"
             loading={load.busy}
             onPress={() =>
@@ -582,7 +582,7 @@ function ShareCard({
             style={s.grow}
           />
           {active ? (
-            <Button label="Thu hồi" variant="danger" onPress={() => setConfirming(true)} style={s.grow} />
+            <Button label={t('revoke')} variant="danger" onPress={() => setConfirming(true)} style={s.grow} />
           ) : null}
         </View>
       )}
@@ -614,34 +614,34 @@ function InsightsPanel({
 
   const report = state.report;
   const summary = useMemo(() => (report ? rankAttention(report.photos) : null), [report]);
-  const nameOf = (id: string, fallback?: string) => shotOf(id)?.filename ?? fallback ?? 'Ảnh';
+  const nameOf = (id: string, fallback?: string) => shotOf(id)?.filename ?? fallback ?? t('photo_noun');
   return (
     <View style={s.section}>
       <View style={s.head}>
-        <Text style={[s.label, s.grow]}>Khách đang xem</Text>
+        <Text style={[s.label, s.grow]}>{t('viewing_now')}</Text>
         <Button
-          label="Làm mới"
+          label={t('refresh')}
           variant="secondary"
           loading={state.loading}
           onPress={() => void ctrl.reload()}
         />
       </View>
       {state.error ? <ErrorText>{state.error}</ErrorText> : null}
-      {!report && state.loading ? <Text style={s.caption}>Đang tải thống kê…</Text> : null}
+      {!report && state.loading ? <Text style={s.caption}>{t('loading_stats')}</Text> : null}
       {report && summary ? (
         <>
           <Text style={s.attentionTitle}>{watchingText(report.watching.count)}</Text>
           {report.watching.images.length > 0 ? (
             <Text style={s.caption}>
-              {`Đang xem: ${report.watching.images.map(x => `${nameOf(x.imageId)} (${x.count})`).join(', ')}`}
+              {t('viewing_p0', { p0: report.watching.images.map(x => `${nameOf(x.imageId)} (${x.count})`).join(', ') })}
             </Text>
           ) : null}
           <Text style={s.caption}>
-            {`${summary.totalOpens} lượt mở · tổng thời gian dừng ${formatDwell(summary.totalDwellMs)}`}
+            {t('p0_views_total_dwell_p1', { p0: summary.totalOpens, p1: formatDwell(summary.totalDwellMs) })}
           </Text>
           {summary.longest.length > 0 ? (
             <View style={s.section}>
-              <Text style={s.label}>Xem lâu nhất</Text>
+              <Text style={s.label}>{t('viewed_longest')}</Text>
               {summary.longest.map(row => (
                 <View key={row.imageId} style={s.attentionRow}>
                   <Text style={[s.caption, s.grow]} numberOfLines={1}>{nameOf(row.imageId, row.filename)}</Text>
@@ -650,11 +650,11 @@ function InsightsPanel({
               ))}
             </View>
           ) : (
-            <Text style={s.caption}>Chưa có lượt xem ảnh lớn nào.</Text>
+            <Text style={s.caption}>{t('no_long_photo_views_yet')}</Text>
           )}
           {summary.skippedCount > 0 ? (
             <View style={s.section}>
-              <Text style={s.label}>{`Bị bỏ qua (${summary.skippedCount})`}</Text>
+              <Text style={s.label}>{t('overlooked_p0', { p0: summary.skippedCount })}</Text>
               {summary.skipped.map(row => (
                 <View key={row.imageId} style={s.attentionRow}>
                   <Text style={[s.caption, s.grow]} numberOfLines={1}>{nameOf(row.imageId, row.filename)}</Text>
@@ -662,13 +662,13 @@ function InsightsPanel({
                 </View>
               ))}
               {summary.skippedCount > summary.skipped.length ? (
-                <Text style={s.caption}>{`… và ${summary.skippedCount - summary.skipped.length} ảnh nữa`}</Text>
+                <Text style={s.caption}>{t('and_p0_more_photos_2', { p0: summary.skippedCount - summary.skipped.length })}</Text>
               ) : null}
             </View>
           ) : null}
           {report.hiddenImages > 0 ? (
             <Text style={s.caption}>
-              {`${report.hiddenImages} ảnh đã có số liệu nhưng không còn hiện trong link.`}
+              {t('p0_photos_have_data_but_no_longer_appear_in_the', { p0: report.hiddenImages })}
             </Text>
           ) : null}
         </>
@@ -688,13 +688,13 @@ function Feedback({
 }) {
   const picks = rankPicks(feedback.favourites);
   if (picks.length === 0 && feedback.comments.length === 0) {
-    return <Text style={s.caption}>Khách chưa chọn ảnh hay góp ý gì.</Text>;
+    return <Text style={s.caption}>{t('clients_have_not_selected_photos_or_left_feedbac')}</Text>;
   }
   return (
     <View style={s.section}>
       {picks.length > 0 ? (
         <>
-          <Text style={s.label}>{`Khách thích ${picks.length} ảnh`}</Text>
+          <Text style={s.label}>{t('clients_liked_p0_photos', { p0: picks.length })}</Text>
           <View style={s.clip}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.picks}>
               {picks.map(p => {
@@ -704,7 +704,7 @@ function Feedback({
                     key={p.imageId}
                     style={s.pick}
                     accessible
-                    aria-label={`${shot?.filename ?? 'Ảnh đã xoá'}, ${p.count} lượt thích`}
+                    aria-label={t('p0_p1_likes', { p0: shot?.filename ?? t('photo_deleted'), p1: p.count })}
                   >
                     <View style={s.pickImg}>
                       <Thumb uri={shot?.uri ?? ''} size={64} />
@@ -717,7 +717,7 @@ function Feedback({
           </View>
           {onFlagPicks ? (
             <Button
-              label={`Gắn cờ ${picks.length} ảnh khách thích`}
+              label={t('flag_p0_photos_clients_liked', { p0: picks.length })}
               variant="secondary"
               onPress={() => onFlagPicks(picks.map(p => p.imageId))}
             />
@@ -728,7 +728,7 @@ function Feedback({
       {feedback.comments.map((c, i) => (
         <View key={`${c.imageId}-${c.createdAt}-${i}`} style={s.comment}>
           <Text style={s.caption}>
-            {`${c.author || 'Khách'} · ${shotOf(c.imageId)?.filename ?? 'ảnh đã xoá'}`}
+            {`${c.author || t('client')} · ${shotOf(c.imageId)?.filename ?? t('deleted_photo')}`}
           </Text>
           <Text style={s.commentText}>{c.text}</Text>
         </View>

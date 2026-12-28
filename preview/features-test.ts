@@ -466,11 +466,15 @@ console.log('\nKhách chốt ảnh');
 // Đúng đoạn mã trang khách chạy, không phải bản chép lại.
 console.log('\nTrang khách: câu chữ khi chốt');
 {
+  const i18nSrc = readFileSync(new URL('../backend/internal/gallery/web/i18n.js', import.meta.url), 'utf8');
   const src = readFileSync(new URL('../backend/internal/gallery/web/picks.js', import.meta.url), 'utf8');
-  const picks = new Function(`${src}; return picks;`)() as {
-    bar(count: number, limit: number): { ready: boolean; over: boolean; text: string };
-    confirm(count: number, limit: number): string;
-    locked(sub: { mine: boolean; name: string; count: number; shown: number }, when: string): string;
+  const { picks, i18n } = new Function(`${i18nSrc}; ${src}; return { picks, i18n: galleryI18n };`)() as {
+    picks: {
+      bar(count: number, limit: number): { ready: boolean; over: boolean; text: string };
+      confirm(count: number, limit: number): string;
+      locked(sub: { mine: boolean; name: string; count: number; shown: number }, when: string): string;
+    };
+    i18n: { setLang(lang: string): void; t(key: string, params?: Record<string, string | number>): string; messages: Record<string, Record<string, string>> };
   };
   eq('đếm sống', picks.bar(28, 30), { ready: true, over: false, text: 'Đã chọn 28/30 ảnh' });
   eq('đúng bằng số ảnh thì chốt được', picks.bar(30, 30).ready, true);
@@ -482,6 +486,18 @@ console.log('\nTrang khách: câu chữ khi chốt');
   check('ảnh rời album sau khi chốt được nói ra',
     picks.locked({ mine: false, name: 'Lan', count: 28, shown: 27 }, 'X').startsWith('Lan đã chốt 28 ảnh lúc X. 1 ảnh') &&
       picks.locked({ mine: true, name: 'Lan', count: 2, shown: 2 }, 'X').startsWith('Bạn đã chốt 2 ảnh lúc X. Muốn'));
+
+  i18n.setLang('en');
+  eq('tiếng Anh: đếm sống', picks.bar(28, 30), { ready: true, over: false, text: 'Selected 28/30 photos' });
+  eq('tiếng Anh: vượt giới hạn nói bỏ bớt mấy ảnh', picks.bar(32, 30),
+    { ready: false, over: true, text: 'Selected 32/30 photos. Remove 2 photos.' });
+  check('tiếng Anh: chọn thiếu nhắc thêm ảnh', picks.confirm(28, 30).includes('2 more photos') && !picks.confirm(30, 30).includes('more'));
+  check('tiếng Anh: đã chốt nói rõ người chốt', picks.locked({ mine: true, name: 'Lan', count: 2, shown: 2 }, 'X')
+    .startsWith('You finalized 2 photos at X. To change it'));
+  const enKeys = Object.keys(i18n.messages.en).sort();
+  const viKeys = Object.keys(i18n.messages.vi).sort();
+  eq('từ điển trang khách en/vi đủ khoá như nhau', enKeys, viKeys);
+  i18n.setLang('vi');
 }
 
 // --- API ---

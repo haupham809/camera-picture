@@ -1,3 +1,4 @@
+import { localeTag, t } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Notice } from '../../ui/components';
@@ -21,7 +22,7 @@ type ShotOf = (id: string) => { uri: string; filename: string; rejected?: boolea
 /** Hàng ảnh không ảo hoá, nên cắt bớt thay vì dựng hàng nghìn ô. */
 const MAX_THUMBS = 60;
 
-const at = (iso: string) => new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+const at = (iso: string) => new Date(iso).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' });
 
 /** Phần chốt ảnh của một link: bản đang có hiệu lực, việc làm được với nó, và các lần trước. */
 export function SubmissionBlock({
@@ -58,7 +59,7 @@ export function SubmissionBlock({
           <Text style={s.caption}>{at(share.submission.submittedAt)}</Text>
         </>
       ) : (
-        <Text style={s.caption}>Khách chưa chốt danh sách.</Text>
+        <Text style={s.caption}>{t('the_client_has_not_finalized_a_list')}</Text>
       )}
       {current ? (
         <Current
@@ -73,13 +74,13 @@ export function SubmissionBlock({
       {load.error ? (
         <>
           <ErrorText>{load.error}</ErrorText>
-          <Button label="Thử lại" variant="secondary" onPress={() => void reload()} />
+          <Button label={t('try_again')} variant="secondary" onPress={() => void reload()} />
         </>
       ) : null}
 
       {!list && !openId && !load.error ? (
         <Button
-          label="Xem các lần chốt trước"
+          label={t('view_previous_finalizations')}
           variant="ghost"
           loading={load.busy}
           onPress={() => {
@@ -89,23 +90,23 @@ export function SubmissionBlock({
         />
       ) : null}
       {list && past.length > 0 && !showPast ? (
-        <Button label={`Xem ${past.length} lần chốt trước`} variant="ghost" onPress={() => setShowPast(true)} />
+        <Button label={t('view_p0_previous_finalizations', { p0: past.length })} variant="ghost" onPress={() => setShowPast(true)} />
       ) : null}
-      {list && showPast && past.length === 0 ? <Text style={s.caption}>Chưa có lần chốt nào trước đây.</Text> : null}
+      {list && showPast && past.length === 0 ? <Text style={s.caption}>{t('no_previous_finalizations_yet')}</Text> : null}
       {showPast
         ? past.map(x => {
             const { present } = submissionPhotos(x.photos, shotOf);
             return (
               <View key={x.id} style={s.past}>
                 <Text style={s.caption}>
-                  {`${submissionHeadline({ name: x.name, count: x.photos.length })} lúc ${at(x.submittedAt)}, mở lại ${at(x.reopenedAt!)}`}
+                  {t('p0_at_p1_reopened_p2', { p0: submissionHeadline({ name: x.name, count: x.photos.length }), p1: at(x.submittedAt), p2: at(x.reopenedAt!) })}
                 </Text>
                 {x.note ? <Text style={s.note}>{x.note}</Text> : null}
                 {present.length > 0 ? (
                   <Button
-                    label={`Xem ${present.length} ảnh trong lưới`}
+                    label={t('view_p0_photos_in_grid', { p0: present.length })}
                     variant="ghost"
-                    onPress={() => actions.onShowInGrid(present, 'Ảnh khách chốt lần trước')}
+                    onPress={() => actions.onShowInGrid(present, t('photos_the_client_finalized_before'))}
                   />
                 ) : null}
               </View>
@@ -148,7 +149,7 @@ function Current({
                 key={p.imageId}
                 style={[s.thumb, (!shot || shot.rejected) && s.dim]}
                 accessible
-                aria-label={`${p.filename}${shot ? (shot.rejected ? ', bạn đã loại' : '') : ', không còn trong buổi chụp'}`}
+                aria-label={`${p.filename}${shot ? (shot.rejected ? t('you_rejected') : '') : t('no_longer_in_the_session')}`}
               >
                 <Thumb uri={shot?.uri ?? ''} size={64} />
               </View>
@@ -156,37 +157,37 @@ function Current({
           })}
         </ScrollView>
       </View>
-      {extra > 0 ? <Text style={s.caption}>{`và ${extra} ảnh khác`}</Text> : null}
+      {extra > 0 ? <Text style={s.caption}>{t('and_p0_more_photos', { p0: extra })}</Text> : null}
       {gap ? <Notice>{gap}</Notice> : null}
 
       {photos.present.length > 0 ? (
         <Button
-          label="Xem các ảnh này trong lưới"
+          label={t('view_these_photos_in_grid')}
           variant="secondary"
-          onPress={() => actions.onShowInGrid(photos.present, 'Ảnh khách chốt')}
+          onPress={() => actions.onShowInGrid(photos.present, t('photos_the_client_finalized'))}
         />
       ) : null}
       {n > 0 ? (
         <View style={s.actions}>
           {onFlagPicks ? (
-            <Button label={`Gắn cờ ${n} ảnh`} variant="secondary" onPress={() => onFlagPicks(photos.usable)} style={s.grow} />
+            <Button label={t('flag_p0_photos', { p0: n })} variant="secondary" onPress={() => onFlagPicks(photos.usable)} style={s.grow} />
           ) : null}
           {actions.onExport ? (
-            <Button label={`Xuất ${n} ảnh`} onPress={() => actions.onExport?.(photos.usable)} style={s.grow} />
+            <Button label={t('export_p0_photos', { p0: n })} onPress={() => actions.onExport?.(photos.usable)} style={s.grow} />
           ) : null}
         </View>
       ) : null}
 
       {confirming ? (
         <View style={s.wrap}>
-          <Text style={s.caption}>Khách sẽ chọn và chốt lại được. Danh sách này vẫn được giữ trong các lần chốt trước.</Text>
+          <Text style={s.caption}>{t('the_client_will_be_able_to_choose_and_finalize_a')}</Text>
           <View style={s.actions}>
-            <Button label="Giữ nguyên" variant="secondary" onPress={() => setConfirming(false)} style={s.grow} />
-            <Button label="Mở lại" loading={reopen.busy} onPress={() => void reopen.run(onReopen)} style={s.grow} />
+            <Button label={t('original_size')} variant="secondary" onPress={() => setConfirming(false)} style={s.grow} />
+            <Button label={t('reopen')} loading={reopen.busy} onPress={() => void reopen.run(onReopen)} style={s.grow} />
           </View>
         </View>
       ) : (
-        <Button label="Mở lại cho khách chọn" variant="ghost" onPress={() => setConfirming(true)} />
+        <Button label={t('reopen_for_client_selection')} variant="ghost" onPress={() => setConfirming(true)} />
       )}
       {reopen.error ? <ErrorText>{reopen.error}</ErrorText> : null}
     </>

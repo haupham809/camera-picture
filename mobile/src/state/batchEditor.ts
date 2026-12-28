@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { ApiError } from '../api/client';
 import { runBatch } from '../features/batch';
 import { invertPlan, toPatch, type PlannedEdit } from '../features/cull/selection';
@@ -32,7 +33,7 @@ export class BatchEditor extends Observable<BatchState> {
     // Hai lô chồng nhau thì "bản cũ" của lô sau là trạng thái dở dang của lô trước.
     if (this.getSnapshot().progress) return false;
     if (plan.length === 0) {
-      this.set({ ...IDLE_BATCH, message: 'Các ảnh này đã đúng như vậy rồi.' });
+      this.set({ ...IDLE_BATCH, message: t('these_photos_are_already_like_that') });
       return false;
     }
     this.set({ ...IDLE_BATCH, progress: { finished: 0, total: plan.length } });
@@ -45,7 +46,7 @@ export class BatchEditor extends Observable<BatchState> {
       { onProgress: (finished, total) => this.set({ progress: { finished, total } }) },
     );
     const bad = res.failed.map(f => f.item);
-    const ok = `${label} ${res.succeeded.length} ảnh.`;
+    const ok = t('p0_p1_photos_2', { p0: label, p1: res.succeeded.length });
     this.set({
       progress: null,
       failed: bad,
@@ -53,7 +54,7 @@ export class BatchEditor extends Observable<BatchState> {
       message:
         bad.length === 0
           ? ok
-          : `${res.succeeded.length > 0 ? `${ok} ` : ''}${bad.length} ảnh chưa lưu được. ${errorText(res.failed[0]!.error)}`,
+          : t('p0_p1_photos_could_not_be_saved_p2', { p0: res.succeeded.length > 0 ? `${ok} ` : '', p1: bad.length, p2: errorText(res.failed[0]!.error) }),
     });
     return bad.length === 0;
   }
@@ -61,13 +62,13 @@ export class BatchEditor extends Observable<BatchState> {
   async undo(): Promise<void> {
     const { undo, progress } = this.getSnapshot();
     if (progress || undo.length === 0) return;
-    await this.apply(undo, 'Đã hoàn tác', false);
+    await this.apply(undo, t('undone'), false);
   }
 
   async retry(): Promise<void> {
     const { failed, undo, progress } = this.getSnapshot();
     if (progress || failed.length === 0) return;
-    await this.apply(failed, 'Đã lưu');
+    await this.apply(failed, t('saved'));
     // Lô thử lại thuộc về cùng một thao tác, nên hoàn tác phải lùi cả hai phần.
     this.set({ undo: [...undo, ...this.getSnapshot().undo] });
   }

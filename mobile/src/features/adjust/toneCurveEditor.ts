@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 /**
  * Thao tác thuần trên đường cong cho bảng chỉnh màu: thêm, kéo, xoá, đặt lại.
  *
@@ -23,10 +24,10 @@ export interface CurveChannelInfo {
 }
 
 export const CURVE_CHANNELS: readonly CurveChannelInfo[] = [
-  { channel: 'master', key: 'toneCurve', label: 'Tổng', colour: '#f2f2f4' },
-  { channel: 'red', key: 'toneCurveRed', label: 'Đỏ', colour: '#e5484d' },
-  { channel: 'green', key: 'toneCurveGreen', label: 'Lục', colour: '#46a758' },
-  { channel: 'blue', key: 'toneCurveBlue', label: 'Lam', colour: '#3b82f6' },
+  { channel: 'master', key: 'toneCurve', get label() { return t('master'); }, colour: '#f2f2f4' },
+  { channel: 'red', key: 'toneCurveRed', get label() { return t('red'); }, colour: '#e5484d' },
+  { channel: 'green', key: 'toneCurveGreen', get label() { return t('green_2'); }, colour: '#46a758' },
+  { channel: 'blue', key: 'toneCurveBlue', get label() { return t('blue_color'); }, colour: '#3b82f6' },
 ];
 
 /** Khoảng x tối thiểu giữa hai điểm để kéo không chồng lên nhau. */

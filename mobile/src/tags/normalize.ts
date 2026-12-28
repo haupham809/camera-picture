@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Chuẩn hoá thẻ ảnh — bản TypeScript của `backend/internal/tags`.
  *
@@ -20,11 +21,11 @@ export const MAX_TAG_LENGTH = 32;
 
 /** Câu báo lỗi thân thiện; không cần khớp chữ của server, chỉ cần đúng luật. */
 export const TAG_MESSAGES = {
-  empty: 'Thẻ không được để trống.',
-  invalid: 'Thẻ chỉ gồm chữ, số, dấu - và _.',
-  tooLong: `Thẻ dài quá ${MAX_TAG_LENGTH} ký tự.`,
-  tooMany: `Mỗi ảnh chỉ có tối đa ${MAX_TAGS} thẻ.`,
-  duplicate: 'Thẻ này đã có rồi.',
+  get empty() { return t('tag_must_not_be_empty'); },
+  get invalid() { return t('tag_may_only_contain_letters_digits_and'); },
+  get tooLong() { return t('tag_is_longer_than_p0_characters', { p0: MAX_TAG_LENGTH }); },
+  get tooMany() { return t('each_photo_may_have_at_most_p0_tags', { p0: MAX_TAGS }); },
+  get duplicate() { return t('this_tag_already_exists'); },
 } as const;
 
 const LETTER = /^\p{L}$/u;

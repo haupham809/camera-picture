@@ -1,3 +1,5 @@
+import { t } from '../../i18n';
+import { useLocale } from '../../i18n/useLocale';
 import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { IDLE_SHARE_QR, ShareQrController, type ShareQrTarget } from '../../state/shareQr';
@@ -15,7 +17,7 @@ function buildFor(target: ShareQrTarget): Built {
   try {
     return { sheet: buildPrintSheet(target) };
   } catch (e) {
-    return { error: e instanceof Error && e.message ? e.message : 'Không dựng được mã QR cho link này.' };
+    return { error: e instanceof Error && e.message ? e.message : t('could_not_create_a_qr_code_for_this_link') };
   }
 }
 
@@ -41,7 +43,8 @@ export function QrBlock({
     () => ({ id: shareId, sessionName, shareTitle, url }),
     [shareId, sessionName, shareTitle, url],
   );
-  const built = useMemo(() => buildFor(target), [target]);
+  const locale = useLocale();
+  const built = useMemo(() => buildFor(target), [target, locale]);
   const controller = useMemo(() => new ShareQrController(printSheet), []);
   const state = useObservable(controller, IDLE_SHARE_QR);
   const ready = 'sheet' in built;
@@ -60,11 +63,10 @@ export function QrBlock({
         {'sheet' in built ? <QrView code={built.sheet.code} size={104} /> : null}
         <View style={s.info}>
           <Text style={s.caption}>
-            Khách quét mã để mở album. Phiếu in A6 có tên buổi, mã và link để đặt trên bàn.
-          </Text>
+            {t('clients_scan_the_code_to_open_the_album_the_a6_p')}</Text>
           <View style={s.buttons}>
             <Button
-              label={preview ? 'Đóng phiếu in' : 'Xem phiếu in'}
+              label={preview ? t('close_print_sheet') : t('view_print_sheet')}
               variant="secondary"
               disabled={!ready}
               onPress={() => controller.togglePreview(target)}
@@ -72,14 +74,14 @@ export function QrBlock({
             {printSheet ? (
               <>
                 <Button
-                  label="Mở phiếu in"
+                  label={t('open_print_sheet')}
                   variant="secondary"
                   loading={busy}
                   disabled={!ready}
                   onPress={() => void controller.openSheet(target)}
                 />
                 <Button
-                  label="Tải phiếu in"
+                  label={t('download_print_sheet')}
                   variant="secondary"
                   loading={busy}
                   disabled={!ready}
@@ -90,8 +92,7 @@ export function QrBlock({
           </View>
           {!printSheet ? (
             <Text style={s.caption}>
-              Trên điện thoại xem trước phiếu tại đây; mở trên trình duyệt để in hoặc lưu PDF khổ A6.
-            </Text>
+              {t('on_a_phone_preview_the_sheet_here_open_in_a_brow')}</Text>
           ) : null}
           {error ? <ErrorText>{error}</ErrorText> : null}
         </View>
@@ -105,7 +106,7 @@ export function QrBlock({
 function SheetPreview({ sheet }: { sheet: BuiltPrintSheet }) {
   const sub = sheet.shareTitle && sheet.shareTitle !== sheet.sessionName ? sheet.shareTitle : '';
   return (
-    <View style={s.sheet} accessible aria-label="Xem trước phiếu in A6">
+    <View style={s.sheet} accessible aria-label={t('preview_a6_print_sheet')}>
       <Text style={s.sheetTitle} numberOfLines={3}>
         {sheet.sessionName}
       </Text>
@@ -116,7 +117,7 @@ function SheetPreview({ sheet }: { sheet: BuiltPrintSheet }) {
       ) : null}
       <View style={s.sheetQr}>
         <QrView code={sheet.code} size={176} />
-        <Text style={s.sheetHint}>Quét mã để mở album</Text>
+        <Text style={s.sheetHint}>{t('scan_the_code_to_open_the_album')}</Text>
       </View>
       <Text style={s.sheetLink} numberOfLines={3}>
         {sheet.shortLink}

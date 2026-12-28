@@ -1,3 +1,5 @@
+import { localeTag, t } from '../i18n';
+import { useLocale } from '../i18n/useLocale';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { captureErrorText, type CardItem } from '../state/tetherController';
@@ -17,8 +19,8 @@ interface DayRow {
 type Row = DayRow | { kind: 'item'; key: string; entry: CardItem };
 
 const OLD: Record<Exclude<CardItem['status'], 'new'>, string> = {
-  here: 'Đã có trong buổi này',
-  elsewhere: 'Đã vào buổi chụp khác',
+  get here() { return t('already_in_this_session'); },
+  get elsewhere() { return t('in_another_session'); },
 };
 
 /**
@@ -67,7 +69,8 @@ export function ImportScreen({
     };
   }, [cameraId, load, attempt]);
 
-  const rows = useMemo(() => toRows(items ?? []), [items]);
+  const locale = useLocale();
+  const rows = useMemo(() => toRows(items ?? []), [items, locale]);
 
   const toggle = useCallback((ids: readonly string[], on: boolean) => {
     setPicked(old => {
@@ -80,7 +83,7 @@ export function ImportScreen({
     });
   }, []);
 
-  const problem = cameraId ? error : (tetherError ?? 'Chưa kết nối máy ảnh.');
+  const problem = cameraId ? error : (tetherError ?? t('no_camera_connected'));
 
   return (
     <Frame
@@ -90,7 +93,7 @@ export function ImportScreen({
         items && items.length > 0 ? (
           <View style={s.footer}>
             <Button
-              label={picked.size === 0 ? 'Chọn ảnh để nhập' : `Nhập ${picked.size.toLocaleString('vi-VN')} ảnh`}
+              label={picked.size === 0 ? t('choose_photos_to_import') : t('import_p0_photos', { p0: picked.size.toLocaleString(localeTag()) })}
               disabled={picked.size === 0}
               onPress={() => onImport([...picked])}
             />
@@ -106,27 +109,24 @@ export function ImportScreen({
         ListHeaderComponent={
           <View style={s.intro}>
             <Text role="heading" style={typography.heading}>
-              Nhập ảnh có sẵn trên thẻ
-            </Text>
+              {t('import_photos_on_card')}</Text>
             <Text style={s.caption}>
-              Chỉ những ảnh bạn chọn mới vào buổi chụp này. Hãy kiểm tra ngày giờ nếu thẻ còn ảnh của
-              khách khác.
-            </Text>
+              {t('only_the_photos_you_choose_enter_this_session_ch')}</Text>
             {problem ? (
               <>
                 <Notice tone="danger">{problem}</Notice>
                 {cameraId ? (
-                  <Button label="Thử lại" variant="secondary" onPress={() => setAttempt(n => n + 1)} />
+                  <Button label={t('try_again')} variant="secondary" onPress={() => setAttempt(n => n + 1)} />
                 ) : null}
               </>
             ) : items === null ? (
-              <Text style={s.caption}>Đang đọc thẻ nhớ…</Text>
+              <Text style={s.caption}>{t('reading_memory_card')}</Text>
             ) : null}
           </View>
         }
         ListEmptyComponent={
           items && !problem ? (
-            <EmptyState icon="▢" title="Thẻ chưa có ảnh nào" body="Ảnh bạn chụp từ bây giờ sẽ tự về buổi này." />
+            <EmptyState icon="▢" title={t('no_photos_on_the_card_yet')} body={t('photos_you_take_from_now_on_will_arrive_in_this')} />
           ) : null
         }
         renderItem={({ item: row }) => {
@@ -136,12 +136,12 @@ export function ImportScreen({
               <Check
                 checked={all}
                 disabled={row.ids.length === 0}
-                label={`${row.label}, ${row.count} ảnh`}
+                label={t('p0_p1_photos', { p0: row.label, p1: row.count })}
                 onPress={() => toggle(row.ids, !all)}
               >
                 <Text style={s.day}>{row.label}</Text>
                 <Text style={s.caption}>
-                  {row.ids.length === row.count ? `${row.count} ảnh` : `${row.ids.length}/${row.count} ảnh mới`}
+                  {row.ids.length === row.count ? t('p0_photos', { p0: row.count }) : t('p0_p1_new_photos', { p0: row.ids.length, p1: row.count })}
                 </Text>
               </Check>
             );
@@ -223,14 +223,14 @@ function toRows(items: readonly CardItem[]): Row[] {
 
 function dayLabel(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? 'Không rõ ngày' : d.toLocaleDateString('vi-VN');
+  return Number.isNaN(d.getTime()) ? t('unknown_date') : d.toLocaleDateString(localeTag());
 }
 
 function clock(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? ''
-    : d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    : d.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' });
 }
 
 const s = StyleSheet.create({

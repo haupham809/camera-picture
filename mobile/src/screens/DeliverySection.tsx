@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet } from 'react-native';
 import type { DeliveryProfile } from '../export/jpegMeta';
@@ -47,37 +48,34 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
 
   return (
     <Card style={s.card}>
-      <SectionLabel>THÔNG TIN GIAO ẢNH</SectionLabel>
+      <SectionLabel>{t('delivery_info_section')}</SectionLabel>
       <Notice tone="info">
-        Thông tin này được nhúng vào mọi ảnh xuất JPEG (EXIF, XMP, IPTC) — cả bản máy chủ kết
-        xuất lẫn bản xuất ngay trên máy. Để trống thì ảnh xuất giữ nguyên như cũ. Ảnh xem trước
-        trong album cho khách không mang thông tin này.
-      </Notice>
+        {t('this_information_is_embedded_into_every_exported')}</Notice>
       {delivery.error ? (
         <>
           <Notice tone="danger">{delivery.error}</Notice>
           {delivery.onRetry ? (
-            <Button label="Thử lại" variant="secondary" onPress={delivery.onRetry} />
+            <Button label={t('try_again')} variant="secondary" onPress={delivery.onRetry} />
           ) : null}
         </>
       ) : delivery.loading ? (
         <ActivityIndicator color={colors.textMuted} />
       ) : (
         <>
-          <Field label="Tác giả" hint="Tên nhiếp ảnh gia hoặc studio. Ghi vào EXIF Artist, XMP dc:creator, IPTC By-line.">
+          <Field label={t('author')} hint={t('photographer_or_studio_name_written_to_exif_arti')}>
             <Input
               value={form.creator}
               onChangeText={v => set('creator', v)}
               maxLength={LIMITS.creator}
-              placeholder="Nguyễn Văn A / Studio Ảnh Việt"
+              placeholder={t('jane_doe_studio_name')}
             />
           </Field>
-          <Field label="Bản quyền">
+          <Field label={t('copyright')}>
             <Input
               value={form.copyright}
               onChangeText={v => set('copyright', v)}
               maxLength={LIMITS.copyright}
-              placeholder="© 2026 Nguyễn Văn A"
+              placeholder={t('n_2026_jane_doe')}
             />
           </Field>
           <Field label="Credit">
@@ -85,10 +83,10 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
               value={form.credit}
               onChangeText={v => set('credit', v)}
               maxLength={LIMITS.credit}
-              placeholder="Ảnh: Studio Ảnh Việt"
+              placeholder={t('photo_studio_name')}
             />
           </Field>
-          <Field label="Email liên hệ" hint="Email nằm trong file gửi khách — chỉ điền nếu bạn muốn khách thấy.">
+          <Field label={t('contact_email')} hint={t('the_email_is_in_files_sent_to_clients_only_fill')}>
             <Input
               value={form.email}
               onChangeText={v => set('email', v)}
@@ -96,7 +94,7 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
-              placeholder="ten@studio.vn"
+              placeholder={t('email_placeholder')}
             />
           </Field>
           <Field label="Website">
@@ -110,15 +108,15 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
               placeholder="https://studio.vn"
             />
           </Field>
-          <Field label="Điều khoản sử dụng">
+          <Field label={t('terms_of_use')}>
             <Input
               value={form.usageTerms}
               onChangeText={v => set('usageTerms', v)}
               maxLength={LIMITS.usageTerms}
-              placeholder="Chỉ dùng cho mục đích cá nhân, không chỉnh sửa"
+              placeholder={t('for_personal_use_only_no_edits')}
             />
           </Field>
-          <Field label="Đường dẫn giấy phép">
+          <Field label={t('license_url')}>
             <Input
               value={form.licenseUrl}
               onChangeText={v => set('licenseUrl', v)}
@@ -129,7 +127,7 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
               placeholder="https://creativecommons.org/licenses/by-nc/4.0/"
             />
           </Field>
-          <Field label="Mô tả ngắn" hint="Tuỳ chọn. Một câu mô tả chung, nằm trong Caption/Abstract của mọi ảnh xuất.">
+          <Field label={t('short_description')} hint={t('optional_one_general_description_sentence_placed')}>
             <Input
               value={form.caption}
               onChangeText={v => set('caption', v)}
@@ -137,9 +135,9 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
             />
           </Field>
           {error ? <Notice tone="danger">{error}</Notice> : null}
-          {saved ? <Notice tone="info">Đã lưu. Ảnh xuất từ bây giờ sẽ mang thông tin này.</Notice> : null}
+          {saved ? <Notice tone="info">{t('saved_photos_exported_from_now_on_will_carry_thi')}</Notice> : null}
           <Button
-            label="Lưu thông tin giao ảnh"
+            label={t('save_delivery_info')}
             loading={busy}
             onPress={() =>
               void run(async () => {

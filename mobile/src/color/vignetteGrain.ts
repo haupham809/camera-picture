@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Tối góc (vignette) và hạt phim (film grain) — công thức theo khung SAU khi cắt.
  *
@@ -35,13 +36,13 @@ export interface VignetteGrainKeyInfo {
 
 /** Bảy thanh trong bảng chỉnh; PHẢI khớp Range/Limit và FromOverrides trong Go. */
 export const VIGNETTE_GRAIN_KEYS: readonly VignetteGrainKeyInfo[] = [
-  { key: 'vignetteAmount', label: 'Tối góc', min: -1, max: 1, step: 0.01 },
-  { key: 'vignetteMidpoint', label: 'Tâm tối góc', min: -1, max: 1, step: 0.01 },
-  { key: 'vignetteRoundness', label: 'Độ tròn', min: -1, max: 1, step: 0.01 },
-  { key: 'vignetteFeather', label: 'Độ mềm', min: -1, max: 1, step: 0.01 },
-  { key: 'grainAmount', label: 'Hạt phim', min: 0, max: 1, step: 0.01 },
-  { key: 'grainSize', label: 'Cỡ hạt', min: -1, max: 1, step: 0.01 },
-  { key: 'grainRoughness', label: 'Độ gắt hạt', min: -1, max: 1, step: 0.01 },
+  { key: 'vignetteAmount', get label() { return t('vignette'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'vignetteMidpoint', get label() { return t('vignette_center'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'vignetteRoundness', get label() { return t('roundness'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'vignetteFeather', get label() { return t('feather'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'grainAmount', get label() { return t('film_grain'); }, min: 0, max: 1, step: 0.01 },
+  { key: 'grainSize', get label() { return t('grain_size'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'grainRoughness', get label() { return t('grain_roughness'); }, min: -1, max: 1, step: 0.01 },
 ];
 
 export const ZERO_VIGNETTE_GRAIN: Readonly<VignetteGrainAdjustments> = Object.freeze({

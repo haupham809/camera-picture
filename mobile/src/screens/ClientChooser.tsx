@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ClientInput } from '../api/client';
@@ -41,14 +42,14 @@ export function ClientChooser({
 
   return (
     <View style={s.wrap}>
-      <Text style={s.label}>Khách hàng (không bắt buộc)</Text>
+      <Text style={s.label}>{t('client_optional')}</Text>
       {clients.length > 0 ? (
         <>
           <Input
             value={filter}
             onChangeText={setFilter}
-            placeholder="Tìm trong sổ khách"
-            aria-label="Tìm trong sổ khách"
+            placeholder={t('search_clients')}
+            aria-label={t('search_clients')}
             autoCorrect={false}
             autoCapitalize="none"
             editable={!disabled}
@@ -60,7 +61,7 @@ export function ClientChooser({
                 <Pressable
                   key={c.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`Chọn khách ${c.name}`}
+                  accessibilityLabel={t('choose_client_p0', { p0: c.name })}
                   disabled={disabled}
                   onPress={() => onSelect(c.id)}
                   style={({ pressed }) => [s.option, active && s.optionActive, pressed && { opacity: 0.75 }]}
@@ -71,7 +72,7 @@ export function ClientChooser({
                       <Text style={s.sub} numberOfLines={1}>{[c.phone, c.email].filter(Boolean).join(' · ')}</Text>
                     ) : null}
                   </View>
-                  {active ? <Pill label="ĐÃ CHỌN" tone="accent" /> : null}
+                  {active ? <Pill label={t('selected')} tone="accent" /> : null}
                 </Pressable>
               );
             })}
@@ -80,20 +81,20 @@ export function ClientChooser({
       ) : null}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Dùng tên khách tự do"
+        accessibilityLabel={t('use_free_form_client_name')}
         disabled={disabled}
         onPress={() => onSelect(null)}
         style={({ pressed }) => [s.option, selectedId === null && s.optionActive, pressed && { opacity: 0.75 }]}
       >
-        <Text style={s.sub}>Tên tự do (không gắn sổ khách)</Text>
-        {selectedId === null ? <Pill label="ĐÃ CHỌN" tone="accent" /> : null}
+        <Text style={s.sub}>{t('free_form_name_not_linked_to_client_book')}</Text>
+        {selectedId === null ? <Pill label={t('selected')} tone="accent" /> : null}
       </Pressable>
       {selectedId === null ? (
         <Input
           value={freeText}
           onChangeText={onFreeTextChange}
-          placeholder="Tên khách, ví dụ Chị Lan"
-          aria-label="Tên khách tự do"
+          placeholder={t('client_name_e_g_ms_lan')}
+          aria-label={t('free_form_client_name')}
           editable={!disabled}
           maxLength={120}
         />
@@ -110,7 +111,7 @@ export function ClientChooser({
             }}
           />
         ) : (
-          <Button label="Khách mới" variant="secondary" disabled={disabled} onPress={() => setNewOpen(true)} />
+          <Button label={t('new_client')} variant="secondary" disabled={disabled} onPress={() => setNewOpen(true)} />
         )
       ) : null}
     </View>
@@ -142,11 +143,11 @@ function NewClientInline({
 
   return (
     <View style={s.newBox}>
-      <Text style={s.name}>Khách mới</Text>
-      <Field label="Tên">
+      <Text style={s.name}>{t('new_client')}</Text>
+      <Field label={t('name')}>
         <Input value={input.name} onChangeText={name => set({ name })} editable={!locked} maxLength={120} />
       </Field>
-      <Field label="Điện thoại">
+      <Field label={t('phone')}>
         <Input
           value={input.phone}
           onChangeText={phone => set({ phone })}
@@ -166,12 +167,12 @@ function NewClientInline({
           maxLength={254}
         />
       </Field>
-      <Field label="Ghi chú">
+      <Field label={t('notes')}>
         <Input value={input.note} onChangeText={note => set({ note })} editable={!locked} multiline maxLength={2000} />
       </Field>
       {error ? <Notice tone="danger">{error}</Notice> : null}
-      <Button label="Tạo và chọn" loading={busy} disabled={disabled} onPress={submit} />
-      <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onCancel} />
+      <Button label={t('create_and_select')} loading={busy} disabled={disabled} onPress={submit} />
+      <Button label={t('cancel')} variant="ghost" disabled={busy} onPress={onCancel} />
     </View>
   );
 }

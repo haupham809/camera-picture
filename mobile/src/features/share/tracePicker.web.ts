@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 export interface PickedTraceImage {
   imageBase64: string;
 }
@@ -19,17 +20,17 @@ export const tracePicker: (() => Promise<PickedTraceImage | null>) | null = () =
       const file = input.files?.[0];
       if (!file) return resolve(null);
       if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
-        return reject(new Error('Ảnh phải là JPEG hoặc PNG.'));
+        return reject(new Error(t('photo_must_be_jpeg_or_png')));
       }
       if (file.size > MAX_TRACE_BYTES) {
-        return reject(new Error('Ảnh lớn hơn 8 MB. Hãy chọn ảnh nhỏ hơn.'));
+        return reject(new Error(t('image_is_larger_than_8_mb_choose_a_smaller_image')));
       }
       const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Không đọc được file ảnh.'));
+      reader.onerror = () => reject(new Error(t('could_not_read_the_image_file')));
       reader.onload = () => {
         const url = String(reader.result ?? '');
         const comma = url.indexOf(',');
-        if (!url.startsWith('data:') || comma < 0) return reject(new Error('Không đọc được file ảnh.'));
+        if (!url.startsWith('data:') || comma < 0) return reject(new Error(t('could_not_read_the_image_file')));
         resolve({ imageBase64: url.slice(comma + 1) });
       };
       reader.readAsDataURL(file);

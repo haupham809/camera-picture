@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { addTag, removeTag } from '../../tags/normalize';
@@ -41,15 +42,15 @@ export function TagEditor({
   return (
     <View style={s.wrap}>
       <View style={s.row}>
-        <Text style={s.label}>Thẻ</Text>
+        <Text style={s.label}>{t('tag')}</Text>
         <View style={s.chipsClip}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
-            {tags.length === 0 ? <Text style={s.empty}>Chưa có thẻ</Text> : null}
+            {tags.length === 0 ? <Text style={s.empty}>{t('no_tags_yet')}</Text> : null}
             {tags.map(tag => (
               <Pressable
                 key={tag}
                 role="button"
-                aria-label={`Xoá thẻ ${tag}`}
+                aria-label={t('remove_tag_p0', { p0: tag })}
                 onPress={() => remove(tag)}
                 style={({ pressed }) => [s.chip, pressed && s.pressed]}
               >
@@ -68,14 +69,14 @@ export function TagEditor({
             if (error) setError(null);
           }}
           onSubmitEditing={submit}
-          placeholder="Thêm thẻ"
-          accessibilityLabel="Thêm thẻ"
+          placeholder={t('add_tag')}
+          accessibilityLabel={t('add_tag')}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="done"
           style={s.input}
         />
-        <IconButton icon="+" label="Thêm thẻ" onPress={submit} disabled={draft === ''} />
+        <IconButton icon="+" label={t('add_tag')} onPress={submit} disabled={draft === ''} />
       </View>
       {error ? <ErrorText>{error}</ErrorText> : null}
     </View>

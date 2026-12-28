@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Xem trước mẫu đổi tên hàng loạt phía máy.
  *
@@ -24,10 +25,10 @@ export const MIN_SEQ_DIGITS = 4;
 export const MAX_NAME_LENGTH = 200;
 
 export const PLACEHOLDER_HINTS: readonly { token: string; label: string }[] = [
-  { token: '{ten}', label: 'tên buổi chụp (không dấu)' },
-  { token: '{ngay}', label: 'ngày chụp YYYYMMDD (UTC)' },
-  { token: '{so}', label: 'số thứ tự, ít nhất 4 chữ số' },
-  { token: '{goc}', label: 'tên gốc của file' },
+  { token: '{ten}', get label() { return t('session_name_no_accents'); } },
+  { token: '{ngay}', get label() { return t('shooting_date_yyyymmdd_utc'); } },
+  { token: '{so}', get label() { return t('sequence_number_at_least_4_digits'); } },
+  { token: '{goc}', get label() { return t('original_file_name'); } },
 ];
 
 export interface RenameCandidate {
@@ -124,11 +125,11 @@ function parsePattern(pattern: string): { ok: true; tokens: Token[] } | { ok: fa
       }
       flush();
       const end = pattern.indexOf('}', i + 1);
-      if (end < 0) return { ok: false, error: "thiếu '}' đóng placeholder" };
+      if (end < 0) return { ok: false, error: t('missing_closing_for_placeholder') };
       const name = pattern.slice(i + 1, end);
-      if (name === '') return { ok: false, error: "placeholder rỗng '{}'" };
+      if (name === '') return { ok: false, error: t('empty_placeholder') };
       if (!(PLACEHOLDERS as readonly string[]).includes(name)) {
-        return { ok: false, error: `placeholder không hợp lệ: {${name}}` };
+        return { ok: false, error: t('invalid_placeholder_p0', { p0: name }) };
       }
       tokens.push({ kind: name as Placeholder });
       i = end + 1;
@@ -138,18 +139,18 @@ function parsePattern(pattern: string): { ok: true; tokens: Token[] } | { ok: fa
         i += 2;
         continue;
       }
-      return { ok: false, error: "dấu '}' lẻ — dùng '}}' nếu muốn chữ '}'" };
+      return { ok: false, error: t('stray_use_for_a_literal') };
     } else {
       lit += ch;
       i++;
     }
   }
   flush();
-  for (const t of tokens) {
-    if (t.kind !== 'lit') continue;
-    for (const ch of t.text) {
+  for (const tok of tokens) {
+    if (tok.kind !== 'lit') continue;
+    for (const ch of tok.text) {
       if (isForbiddenChar(ch)) {
-        return { ok: false, error: `mẫu chứa ký tự không được phép: ${JSON.stringify(ch)}` };
+        return { ok: false, error: t('pattern_contains_disallowed_characters_p0', { p0: JSON.stringify(ch) }) };
       }
     }
   }
@@ -165,11 +166,11 @@ function utcDate(capturedAt: string): string {
 
 function validateName(name: string): string | null {
   const len = [...name].length;
-  if (len > MAX_NAME_LENGTH) return `tên dài ${len} ký tự, vượt quá ${MAX_NAME_LENGTH}`;
+  if (len > MAX_NAME_LENGTH) return t('name_is_p0_characters_long_exceeding_p1', { p0: len, p1: MAX_NAME_LENGTH });
   for (const ch of name) {
-    if (isForbiddenChar(ch)) return `tên chứa ký tự không được phép: ${JSON.stringify(ch)}`;
+    if (isForbiddenChar(ch)) return t('name_contains_disallowed_characters_p0', { p0: JSON.stringify(ch) });
   }
-  if (name === '.' || name === '..') return 'tên không hợp lệ';
+  if (name === '.' || name === '..') return t('invalid_name');
   return null;
 }
 
@@ -197,9 +198,9 @@ export function evaluatePattern(
   images: readonly RenameCandidate[],
   start: number = DEFAULT_START,
 ): PatternResult {
-  if (pattern.trim() === '') return { ok: false, error: 'mẫu không được rỗng' };
+  if (pattern.trim() === '') return { ok: false, error: t('pattern_must_not_be_empty') };
   if (!Number.isInteger(start) || start < 1 || start > MAX_START) {
-    return { ok: false, error: `start phải trong khoảng 1..${MAX_START}` };
+    return { ok: false, error: t('start_must_be_in_range_1_p0', { p0: MAX_START }) };
   }
   const parsed = parsePattern(pattern);
   if (!parsed.ok) return parsed;
@@ -232,13 +233,13 @@ export function evaluatePattern(
           break;
       }
     }
-    if (expanded.trim() === '') return { ok: false, error: 'mẫu cho ra tên rỗng' };
+    if (expanded.trim() === '') return { ok: false, error: t('pattern_produces_an_empty_name') };
     const name = expanded + ext;
     const bad = validateName(name);
     if (bad) return { ok: false, error: bad };
     const dupAt = seen.get(name);
     if (dupAt !== undefined) {
-      return { ok: false, error: `tên "${name}" bị trùng (ảnh thứ ${dupAt + 1} và thứ ${i + 1})` };
+      return { ok: false, error: t('name_p0_is_duplicated_photo_p1_and_p2', { p0: name, p1: dupAt + 1, p2: i + 1 }) };
     }
     seen.set(name, i);
     names.push({ id: img.id, oldFilename: img.filename, newFilename: name });

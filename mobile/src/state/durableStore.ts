@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Kho ghi hàng đợi xuống đĩa.
  *
@@ -118,7 +119,7 @@ export class DurableRecords {
     this.warn =
       opts.onWarning ??
       (w => {
-        if (typeof console !== 'undefined') console.warn(`[hàng đợi] ${w.message}`);
+        if (typeof console !== 'undefined') console.warn(t('queue_p0', { p0: w.message }));
       });
   }
 
@@ -138,7 +139,7 @@ export class DurableRecords {
       this.emit({
         kind: 'read_failed',
         name,
-        message: `Không đọc được hàng đợi đã lưu (${shortError(e)}).`,
+        message: t('could_not_read_the_saved_queue_p0', { p0: shortError(e) }),
       });
       return null;
     }
@@ -147,7 +148,7 @@ export class DurableRecords {
       this.emit({
         kind: 'too_large',
         name,
-        message: 'Bản ghi hàng đợi vượt giới hạn kích thước nên bị bỏ.',
+        message: t('queue_record_exceeded_the_size_limit_and_was_dro'),
       });
       await this.removeQuietly(name);
       return null;
@@ -159,7 +160,7 @@ export class DurableRecords {
       this.emit({
         kind: 'corrupt',
         name,
-        message: 'Bản ghi hàng đợi bị hỏng (không phải JSON hợp lệ) nên bị bỏ.',
+        message: t('queue_record_was_corrupt_not_valid_json_and_was'),
       });
       await this.removeQuietly(name);
       return null;
@@ -174,7 +175,7 @@ export class DurableRecords {
       this.emit({
         kind: 'corrupt',
         name,
-        message: 'Bản ghi hàng đợi sai định dạng nên bị bỏ.',
+        message: t('queue_record_had_the_wrong_format_and_was_droppe'),
       });
       await this.removeQuietly(name);
     }
@@ -190,7 +191,7 @@ export class DurableRecords {
       this.emit({
         kind: 'write_failed',
         name,
-        message: `Không tuần tự hoá được hàng đợi (${shortError(e)}).`,
+        message: t('could_not_serialize_the_queue_p0', { p0: shortError(e) }),
       });
       return false;
     }
@@ -198,7 +199,7 @@ export class DurableRecords {
       this.emit({
         kind: 'too_large',
         name,
-        message: 'Hàng đợi vượt giới hạn kích thước nên chưa ghi bản mới xuống đĩa.',
+        message: t('queue_exceeded_the_size_limit_so_the_new_record'),
       });
       return false;
     }
@@ -208,7 +209,7 @@ export class DurableRecords {
       this.emit({
         kind: 'write_failed',
         name,
-        message: `Không ghi được hàng đợi xuống đĩa (${shortError(e)}). Hàng đợi vẫn giữ trong bộ nhớ.`,
+        message: t('could_not_write_the_queue_to_disk_p0_the_queue_i', { p0: shortError(e) }),
       });
       return false;
     }
@@ -224,7 +225,7 @@ export class DurableRecords {
       this.emit({
         kind: 'write_failed',
         name,
-        message: `Không xoá được bản ghi hàng đợi đã xong (${shortError(e)}).`,
+        message: t('could_not_delete_the_completed_queue_record_p0', { p0: shortError(e) }),
       });
       return false;
     }

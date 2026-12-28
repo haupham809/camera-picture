@@ -7,26 +7,38 @@ const picks = {
     if (count === 0) {
       return {
         ready: false, over: false,
-        text: limit ? `Chạm trái tim để chọn, tối đa ${limit} ảnh` : 'Chạm trái tim để chọn ảnh',
+        text: limit ? galleryI18n.t('picks.barEmptyLimit', { p0: limit }) : galleryI18n.t('picks.barEmpty'),
       };
     }
     if (limit && count > limit) {
-      return { ready: false, over: true, text: `Đã chọn ${count}/${limit} ảnh. Hãy bỏ bớt ${count - limit} ảnh.` };
+      return {
+        ready: false, over: true,
+        text: galleryI18n.t('picks.barOver', { p0: count, p1: limit, p2: count - limit }),
+      };
     }
-    return { ready: true, over: false, text: limit ? `Đã chọn ${count}/${limit} ảnh` : `Đã chọn ${count} ảnh` };
+    return {
+      ready: true, over: false,
+      text: limit
+        ? galleryI18n.t('picks.barChosenLimit', { p0: count, p1: limit })
+        : galleryI18n.t('picks.barChosen', { p0: count }),
+    };
   },
 
   // Chọn thiếu vẫn chốt được, nhưng phải nói ra: khách có thể tưởng đã đủ.
   confirm(count, limit) {
-    const missing = limit > count ? ` Bạn còn được chọn thêm ${limit - count} ảnh.` : '';
-    return `Nhiếp ảnh gia sẽ nhận đúng ${count} ảnh bạn đã thích trên máy này.${missing}` +
-      ' Chốt xong, mọi người mở link này đều không đổi được nữa.';
+    const missing = limit > count
+      ? galleryI18n.t('picks.confirmMissing', { p0: limit - count })
+      : '';
+    return galleryI18n.t('picks.confirm', { p0: count, p1: missing });
   },
 
   locked(sub, when) {
     const gone = sub.count - sub.shown;
-    return `${sub.mine ? 'Bạn' : sub.name} đã chốt ${sub.count} ảnh lúc ${when}.` +
-      (gone > 0 ? ` ${gone} ảnh trong đó không còn hiện trong album.` : '') +
-      ' Muốn đổi, hãy nhờ nhiếp ảnh gia mở lại.';
+    const head = sub.mine
+      ? galleryI18n.t('picks.lockedMine', { p0: sub.count, p1: when })
+      : galleryI18n.t('picks.lockedOther', { p0: sub.name, p1: sub.count, p2: when });
+    return head +
+      (gone > 0 ? galleryI18n.t('picks.lockedGone', { p0: gone }) : '') +
+      galleryI18n.t('picks.lockedReopen');
   },
 };

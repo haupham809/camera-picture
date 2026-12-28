@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b0b0d">
-<title>Album ảnh</title>
+<title>{{title}}</title>
 <style>/*APP_CSS*/</style>
 </head>
 <body>
@@ -20,22 +20,22 @@
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 </svg>
 
-<noscript><div class="center"><h1>Cần bật JavaScript</h1><p>Album này cần JavaScript để hiển thị ảnh và lưu lựa chọn của bạn.</p></div></noscript>
+<noscript><div class="center"><h1>{{noscript.title}}</h1><p>{{noscript.text}}</p></div></noscript>
 
 <main id="message" class="center" hidden>
 <h1 id="message-title" tabindex="-1"></h1>
 <p id="message-text"></p>
-<button id="message-retry" class="btn primary" type="button" hidden>Thử lại</button>
+<button id="message-retry" class="btn primary" type="button" hidden>{{retry}}</button>
 </main>
 
 <main id="lock" class="center" hidden>
-<h1 id="lock-title" tabindex="-1">Album có mật khẩu</h1>
-<p>Nhập mật khẩu nhiếp ảnh gia đã gửi cho bạn.</p>
+<h1 id="lock-title" tabindex="-1">{{lock.title}}</h1>
+<p>{{lock.prompt}}</p>
 <form id="lock-form">
-<label for="password">Mật khẩu</label>
+<label for="password">{{lock.password}}</label>
 <input id="password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="72" aria-describedby="lock-error">
 <p id="lock-error" class="error" role="alert"></p>
-<button class="btn primary" type="submit">Mở album</button>
+<button class="btn primary" type="submit">{{lock.submit}}</button>
 </form>
 </main>
 
@@ -51,30 +51,30 @@
 </div>
 </div>
 </div>
-<h1 id="title" tabindex="-1">Album ảnh</h1>
+<h1 id="title" tabindex="-1">{{title}}</h1>
 <p id="summary"></p>
 <p id="picked" class="picked" tabindex="-1" hidden></p>
-<div class="filters" role="group" aria-label="Lọc ảnh">
-<button id="filter-all" class="btn" type="button" aria-pressed="true">Tất cả</button>
-<button id="filter-fav" class="btn" type="button" aria-pressed="false"><span id="fav-label">Yêu thích</span> <span id="fav-count">0</span></button>
+<div class="filters" role="group" aria-label="{{filters.label}}">
+<button id="filter-all" class="btn" type="button" aria-pressed="true">{{filter.all}}</button>
+<button id="filter-fav" class="btn" type="button" aria-pressed="false"><span id="fav-label">{{filter.fav}}</span> <span id="fav-count">0</span></button>
 </div>
-<div id="downloads" class="downloads" role="group" aria-label="Tải ảnh về máy" hidden>
-<button id="download-all" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>Tải tất cả</button>
-<button id="download-fav" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg><span id="download-fav-label">Tải ảnh yêu thích</span></button>
+<div id="downloads" class="downloads" role="group" aria-label="{{downloads.label}}" hidden>
+<button id="download-all" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>{{download.all}}</button>
+<button id="download-fav" class="btn" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg><span id="download-fav-label">{{download.fav}}</span></button>
 </div>
-<div id="live-tools" class="downloads" role="group" aria-label="Album trực tiếp" hidden>
-<button id="present-open" class="btn" type="button"><svg aria-hidden="true"><use href="#i-next"/></svg>Trình chiếu</button>
+<div id="live-tools" class="downloads" role="group" aria-label="{{live.label}}" hidden>
+<button id="present-open" class="btn" type="button"><svg aria-hidden="true"><use href="#i-next"/></svg>{{present.open}}</button>
 </div>
 </header>
 <button id="live-new" class="live-new" type="button" role="status" aria-live="polite" hidden></button>
 <main>
-<ul id="grid" aria-label="Ảnh trong album"></ul>
+<ul id="grid" aria-label="{{grid.label}}"></ul>
 <p id="empty" class="empty" hidden></p>
-<div id="more-wrap"><button id="more" class="btn" type="button" hidden>Xem thêm ảnh</button></div>
+<div id="more-wrap"><button id="more" class="btn" type="button" hidden>{{more}}</button></div>
 </main>
-<section id="pick-bar" aria-label="Chốt danh sách ảnh" hidden>
+<section id="pick-bar" aria-label="{{pickbar.label}}" hidden>
 <p id="pick-count" role="status"></p>
-<button id="pick-open" class="btn primary" type="button">Chốt ảnh</button>
+<button id="pick-open" class="btn primary" type="button">{{pick.open}}</button>
 </section>
 </div>
 
@@ -82,32 +82,32 @@
 <div class="viewer-bar">
 <h2 id="viewer-title"></h2>
 <p id="viewer-picks" class="viewer-picks" hidden></p>
-<button id="download-one" class="icon" type="button" aria-label="Tải ảnh này" hidden><svg aria-hidden="true"><use href="#i-down"/></svg></button>
-<button id="close" class="icon" type="button" aria-label="Đóng ảnh"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+<button id="download-one" class="icon" type="button" aria-label="{{viewer.download}}" hidden><svg aria-hidden="true"><use href="#i-down"/></svg></button>
+<button id="close" class="icon" type="button" aria-label="{{viewer.close}}"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
 </div>
 <div class="viewer-body">
 <div id="stage" class="stage">
 <img id="photo" alt="">
 <p id="photo-status" role="status"></p>
-<button id="photo-retry" class="btn" type="button" hidden>Tải lại ảnh</button>
+<button id="photo-retry" class="btn" type="button" hidden>{{photo.retry}}</button>
 </div>
 <div class="viewer-actions">
-<button id="prev" class="icon" type="button" aria-label="Ảnh trước"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
-<button id="fav" class="btn heart" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-heart"/></svg>Yêu thích</button>
-<button id="notes-toggle" class="btn" type="button" aria-expanded="false" aria-controls="notes"><svg aria-hidden="true"><use href="#i-note"/></svg>Nhận xét <span id="notes-count"></span></button>
-<button id="next" class="icon" type="button" aria-label="Ảnh sau"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+<button id="prev" class="icon" type="button" aria-label="{{viewer.prev}}"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+<button id="fav" class="btn heart" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-heart"/></svg>{{viewer.fav}}</button>
+<button id="notes-toggle" class="btn" type="button" aria-expanded="false" aria-controls="notes"><svg aria-hidden="true"><use href="#i-note"/></svg>{{viewer.notes}} <span id="notes-count"></span></button>
+<button id="next" class="icon" type="button" aria-label="{{viewer.next}}"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
 </div>
 <section id="notes" aria-labelledby="notes-title">
-<h3 id="notes-title">Nhận xét</h3>
+<h3 id="notes-title">{{notes.title}}</h3>
 <ul id="notes-list"></ul>
 <form id="note-form">
-<label for="author">Tên của bạn</label>
-<input id="author" type="text" maxlength="60" autocomplete="name" placeholder="Khách">
-<label for="text">Nhận xét về ảnh này</label>
+<label for="author">{{notes.author}}</label>
+<input id="author" type="text" maxlength="60" autocomplete="name" placeholder="{{notes.guest}}">
+<label for="text">{{notes.text}}</label>
 <textarea id="text" rows="3" maxlength="1000" required aria-describedby="note-hint note-error"></textarea>
-<p id="note-hint" class="hint">Mọi người có link album đều đọc được nhận xét.</p>
+<p id="note-hint" class="hint">{{notes.hint}}</p>
 <p id="note-error" class="error" role="alert"></p>
-<button class="btn primary" type="submit">Gửi nhận xét</button>
+<button class="btn primary" type="submit">{{notes.submit}}</button>
 </form>
 </section>
 </div>
@@ -117,26 +117,26 @@
 <form id="confirm-form">
 <h2 id="confirm-title" tabindex="-1"></h2>
 <p id="confirm-text"></p>
-<ul id="confirm-photos" aria-label="Ảnh sẽ chốt"></ul>
-<label for="confirm-name">Tên của bạn</label>
-<input id="confirm-name" type="text" maxlength="60" autocomplete="name" placeholder="Khách">
-<label for="confirm-note">Lời nhắn cho nhiếp ảnh gia (không bắt buộc)</label>
+<ul id="confirm-photos" aria-label="{{confirm.photos}}"></ul>
+<label for="confirm-name">{{confirm.name}}</label>
+<input id="confirm-name" type="text" maxlength="60" autocomplete="name" placeholder="{{confirm.guest}}">
+<label for="confirm-note">{{confirm.note}}</label>
 <textarea id="confirm-note" rows="3" maxlength="1000" aria-describedby="confirm-hint confirm-error"></textarea>
-<p id="confirm-hint" class="hint">Chỉ nhiếp ảnh gia đọc được lời nhắn. Ai có link album cũng thấy tên bạn.</p>
+<p id="confirm-hint" class="hint">{{confirm.hint}}</p>
 <p id="confirm-error" class="error" role="alert"></p>
 <div class="confirm-actions">
-<button id="confirm-cancel" class="btn" type="button">Xem lại</button>
+<button id="confirm-cancel" class="btn" type="button">{{confirm.review}}</button>
 <button id="confirm-submit" class="btn primary" type="submit"></button>
 </div>
 </form>
 </dialog>
-<dialog id="present" aria-label="Trình chiếu ảnh">
+<dialog id="present" aria-label="{{present.label}}">
 <img id="present-photo" alt="">
-<button id="present-close" class="icon present-close" type="button" aria-label="Thoát trình chiếu"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+<button id="present-close" class="icon present-close" type="button" aria-label="{{present.exit}}"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
 <div class="present-bar">
-<button id="present-prev" class="icon" type="button" aria-label="Ảnh trước"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+<button id="present-prev" class="icon" type="button" aria-label="{{present.prev}}"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
 <p id="present-status" role="status"></p>
-<button id="present-next" class="icon" type="button" aria-label="Ảnh sau"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+<button id="present-next" class="icon" type="button" aria-label="{{present.next}}"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
 </div>
 </dialog>
 <p id="toast" class="toast" role="status"></p>

@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { StyleSheet, View } from 'react-native';
 import { cropWithAspect, isNeutralCrop, MAX_ANGLE, type Crop } from '../../color/crop';
 import { Button } from '../../ui/components';
@@ -12,7 +13,7 @@ interface AspectOption {
 }
 
 const ASPECTS: readonly AspectOption[] = [
-  { value: 'free', label: 'Tự do', ratio: null },
+  { value: 'free', get label() { return t('free'); }, ratio: null },
   { value: '1:1', label: '1:1', ratio: 1 },
   { value: '4:5', label: '4:5', ratio: 4 / 5 },
   { value: '3:2', label: '3:2', ratio: 3 / 2 },
@@ -69,12 +70,12 @@ export function CropPanel({
 
   return (
     <View style={s.wrap}>
-      <PanelHeader title="Cắt & xoay" subtitle="Kéo khung để cắt, kéo thanh để xoay thẳng." />
+      <PanelHeader title={t('crop_rotate')} subtitle={t('drag_the_frame_to_crop_drag_the_bar_to_straighte')} />
 
-      <ChipGroup label="Tỉ lệ khung" options={ASPECTS} value={aspect} onChange={pickAspect} scroll />
+      <ChipGroup label={t('frame_ratio')} options={ASPECTS} value={aspect} onChange={pickAspect} scroll />
 
       <AdjustSlider
-        label="Góc xoay"
+        label={t('rotation_angle')}
         value={value.angle}
         min={-MAX_ANGLE}
         max={MAX_ANGLE}
@@ -91,14 +92,14 @@ export function CropPanel({
 
       <View style={s.actions}>
         <Button
-          label="Đặt lại"
+          label={t('reset')}
           variant="ghost"
           disabled={isNeutralCrop(value)}
           onPress={onReset}
           style={s.action}
         />
-        <Button label="Huỷ" variant="secondary" onPress={onCancel} style={s.action} />
-        <Button label="Áp dụng" onPress={onApply} style={s.action} />
+        <Button label={t('cancel')} variant="secondary" onPress={onCancel} style={s.action} />
+        <Button label={t('apply')} onPress={onApply} style={s.action} />
       </View>
     </View>
   );

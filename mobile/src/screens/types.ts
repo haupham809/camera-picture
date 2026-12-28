@@ -1,4 +1,4 @@
-import type { Client, EditRecord, ImageRecord, SessionSummary } from '../api/client';
+import { localeTag } from '../i18n';import type { Client, EditRecord, ImageRecord, SessionSummary } from '../api/client';
 import type { Adjustments } from '../color/adjust';
 import { isNeutralCrop, type Crop } from '../color/crop';
 import { effectiveLook } from '../state/look';
@@ -64,7 +64,7 @@ export function toSessionView(s: SessionSummary, live = false): SessionView {
     name: s.Name,
     client: s.ClientName,
     ...(s.ClientID ? { clientId: s.ClientID } : {}),
-    date: new Date(s.StartedAt).toLocaleDateString('vi-VN'),
+    date: new Date(s.StartedAt).toLocaleDateString(localeTag()),
     shots: s.ShotCount ?? 0,
     live,
   };

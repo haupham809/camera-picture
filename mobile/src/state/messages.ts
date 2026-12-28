@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { toApiError } from '../api/client';
 
 /**
@@ -36,45 +37,45 @@ export function errorText(e: unknown, context: Context = 'general'): string {
   const err = toApiError(e);
   switch (err.code) {
     case 'network':
-      return 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.';
+      return t('could_not_connect_to_the_server_check_your_netwo');
     case 'unauthorized':
-      if (context === 'signin') return 'Email hoặc mật khẩu không đúng.';
-      if (context === 'mfa') return 'Mã xác thực không đúng hoặc phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.';
-      if (context === 'totp') return 'Mật khẩu hoặc mã xác thực không đúng.';
-      if (context === 'code') return 'Mã không đúng hoặc đã hết hạn. Kiểm tra lại, hoặc gửi mã mới.';
-      if (context === 'password') return 'Mật khẩu hiện tại không đúng.';
+      if (context === 'signin') return t('incorrect_email_or_password');
+      if (context === 'mfa') return t('incorrect_authentication_code_or_the_session_has');
+      if (context === 'totp') return t('password_or_authentication_code_is_incorrect');
+      if (context === 'code') return t('the_code_is_incorrect_or_expired_check_it_or_sen');
+      if (context === 'password') return t('current_password_is_incorrect');
       if (context === 'oidc' || context === 'link') {
-        return 'Không xác minh được tài khoản. Hãy thử lại.';
+        return t('could_not_verify_the_account_try_again');
       }
-      return 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.';
+      return t('your_session_has_expired_please_sign_in_again');
     case 'conflict':
-      if (context === 'signup') return 'Email này đã có tài khoản. Hãy đăng nhập.';
-      if (context === 'link') return 'Tài khoản này đã liên kết với một người dùng khác.';
-      if (context === 'totp') return 'Xác thực hai lớp vừa thay đổi ở nơi khác. Hãy tải lại rồi thử lại.';
-      return 'Dữ liệu vừa bị thay đổi ở nơi khác. Hãy thử lại.';
+      if (context === 'signup') return t('an_account_with_this_email_already_exists_please');
+      if (context === 'link') return t('this_account_is_already_linked_to_another_user');
+      if (context === 'totp') return t('two_factor_authentication_just_changed_elsewhere');
+      return t('data_was_just_changed_elsewhere_try_again');
     case 'link_required':
       return (
-        'Email này đã có tài khoản với cách đăng nhập khác. Hãy đăng nhập bằng cách cũ, ' +
-        'rồi vào Cài đặt → Tài khoản để liên kết.'
+        t('this_email_already_has_an_account_with_a_differe') +
+        t('then_go_to_settings_account_to_link_it')
       );
     case 'not_configured':
-      return 'Tính năng này chưa được bật trên máy chủ.';
+      return t('this_feature_has_not_been_enabled_on_the_server');
     case 'quota_exceeded':
-      return 'Đã hết dung lượng lưu trữ. Mua thêm hoặc chọn nơi lưu khác.';
+      return t('storage_is_full_buy_more_or_choose_another_stora');
     case 'not_linked':
-      return 'Chưa liên kết Google Drive. Bấm "Liên kết Google Drive" trước.';
+      return t('google_drive_is_not_connected_tap_link_google_dr');
     case 'rate_limited':
-      return 'Bạn đã thử quá nhiều lần. Hãy đợi vài phút rồi thử lại.';
+      return t('you_tried_too_many_times_wait_a_few_minutes_and');
     case 'busy':
-      return 'Máy chủ đang bận. Hãy thử lại sau vài giây.';
+      return t('the_server_is_busy_try_again_in_a_few_seconds');
     case 'not_found':
-      return 'Mục này không còn tồn tại.';
+      return t('this_item_no_longer_exists');
     case 'forbidden':
-      return 'Vai trò của bạn trong studio không đủ cho thao tác này.';
+      return t('your_studio_role_is_not_sufficient_for_this_acti');
     case 'invalid_input':
-      return err.message ? `Dữ liệu không hợp lệ: ${err.message}` : 'Dữ liệu không hợp lệ.';
+      return err.message ? t('invalid_input_p0', { p0: err.message }) : t('invalid_input');
     default:
-      return 'Máy chủ gặp sự cố. Hãy thử lại sau ít phút.';
+      return t('the_server_encountered_an_error_try_again_in_a_f');
   }
 }
 
@@ -84,10 +85,10 @@ export function credentialProblem(
   password: string,
   isSignUp: boolean,
 ): string | null {
-  if (!/^[^\s@]+@[^\s@]+$/.test(email.trim())) return 'Email chưa đúng định dạng.';
-  if (!password) return 'Hãy nhập mật khẩu.';
+  if (!/^[^\s@]+@[^\s@]+$/.test(email.trim())) return t('email_format_is_invalid');
+  if (!password) return t('please_enter_a_password');
   // Chỉ áp cho đăng ký: tài khoản cũ có thể theo quy định khác, và chặn ở đây sẽ
   // khoá họ ngoài cửa.
-  if (isSignUp && [...password].length < 12) return 'Mật khẩu cần ít nhất 12 ký tự.';
+  if (isSignUp && [...password].length < 12) return t('password_must_be_at_least_12_characters');
   return null;
 }

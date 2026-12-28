@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { StyleSheet, Text, View } from 'react-native';
 import type { LeakTraceShare } from '../api';
 import { leakTraceStatusLabel, type LeakTraceState } from '../../state/leakTrace';
@@ -14,13 +15,13 @@ export interface LeakTraceActions {
 function FoundShare({ share }: { share: LeakTraceShare }) {
   return (
     <View style={s.result}>
-      <Text style={s.resultTitle}>Tìm thấy link khớp</Text>
+      <Text style={s.resultTitle}>{t('matching_link_found')}</Text>
       <Text style={s.row}>
-        <Text style={s.key}>Tiêu đề: </Text>
-        {share.title.trim() || '(không có tiêu đề)'}
+        <Text style={s.key}>{t('title')}</Text>
+        {share.title.trim() || t('no_title')}
       </Text>
       <Text style={s.row}>
-        <Text style={s.key}>Trạng thái: </Text>
+        <Text style={s.key}>{t('status')}</Text>
         {leakTraceStatusLabel(share.status)}
       </Text>
       <Text style={s.row} selectable>
@@ -28,7 +29,7 @@ function FoundShare({ share }: { share: LeakTraceShare }) {
         {share.id}
       </Text>
       <Text style={s.row} selectable>
-        <Text style={s.key}>Buổi: </Text>
+        <Text style={s.key}>{t('session')}</Text>
         {share.sessionId}
       </Text>
     </View>
@@ -47,30 +48,27 @@ export function LeakTraceSection({ trace }: { trace?: LeakTraceActions }) {
   const { busy, found, notFound, error } = trace.state;
   return (
     <Card style={s.card}>
-      <SectionLabel>TRUY VẾT ẢNH RÒ RỈ</SectionLabel>
+      <SectionLabel>{t('photo_leak_trace')}</SectionLabel>
       <Text style={s.body}>
-        Chọn ảnh khách gửi hoặc ảnh bị phát tán để biết nó thuộc link nào bạn đã chia sẻ. Ảnh chỉ được đọc
-        để tìm dấu chìm vô hình, không được lưu lại.
-      </Text>
+        {t('choose_a_photo_a_client_sent_or_one_that_leaked')}</Text>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {found ? <FoundShare share={found} /> : null}
-      {notFound ? <Notice tone="info">Không tìm thấy dấu truy vết trong ảnh này.</Notice> : null}
+      {notFound ? <Notice tone="info">{t('no_trace_marker_found_in_this_photo')}</Notice> : null}
       {!found && !notFound ? (
         trace.canPick ? (
           <Button
-            label={busy ? 'Đang kiểm tra…' : 'Chọn ảnh nghi rò rỉ'}
+            label={busy ? t('checking') : t('choose_a_suspected_leak_photo')}
             variant="secondary"
             loading={busy}
             onPress={trace.onRun}
           />
         ) : (
           <Text style={s.caption}>
-            Bản này chưa chọn được ảnh từ thư viện. Trên iOS, ảnh chọn qua module ảnh của ứng dụng.
-          </Text>
+            {t('this_build_cannot_pick_photos_from_the_library_o')}</Text>
         )
       ) : trace.canPick ? (
         <Button
-          label="Kiểm tra ảnh khác"
+          label={t('check_another_photo')}
           variant="secondary"
           loading={busy}
           onPress={trace.onRun}

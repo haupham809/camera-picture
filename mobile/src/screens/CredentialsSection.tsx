@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import type { AccountStatus } from '../account/types';
@@ -53,9 +54,9 @@ export function CredentialsSection({ actions }: { actions: CredentialsActions })
   if (failed) {
     return (
       <Card style={s.card}>
-        <SectionLabel>EMAIL VÀ MẬT KHẨU</SectionLabel>
-        <Notice tone="danger">Không tải được thông tin tài khoản.</Notice>
-        <Button label="Thử lại" variant="secondary" onPress={() => void load()} />
+        <SectionLabel>{t('email_password_section')}</SectionLabel>
+        <Notice tone="danger">{t('could_not_load_account_information')}</Notice>
+        <Button label={t('try_again')} variant="secondary" onPress={() => void load()} />
       </Card>
     );
   }
@@ -65,7 +66,7 @@ export function CredentialsSection({ actions }: { actions: CredentialsActions })
 
   return (
     <Card style={s.card}>
-      <SectionLabel>EMAIL VÀ MẬT KHẨU</SectionLabel>
+      <SectionLabel>{t('email_password_section')}</SectionLabel>
       {done ? <Notice tone="info">{done}</Notice> : null}
       {view.verify ? (
         <VerifyEmail
@@ -73,7 +74,7 @@ export function CredentialsSection({ actions }: { actions: CredentialsActions })
           actions={actions}
           onVerified={() => {
             setMe({ ...me, emailVerified: true });
-            setDone('Đã xác minh email.');
+            setDone(t('email_verified'));
           }}
         />
       ) : null}
@@ -85,12 +86,12 @@ export function CredentialsSection({ actions }: { actions: CredentialsActions })
             onCancel={() => setChanging(false)}
             onDone={() => {
               setChanging(false);
-              setDone('Đã đổi mật khẩu. Các thiết bị khác đã bị đăng xuất.');
+              setDone(t('password_changed_other_devices_have_been_signed'));
             }}
           />
         ) : (
           <Button
-            label="Đổi mật khẩu"
+            label={t('change_password')}
             variant="secondary"
             onPress={() => {
               setDone(null);
@@ -146,13 +147,12 @@ function VerifyEmail({
   return (
     <>
       <Notice tone="warning">
-        Email {email} chưa được xác minh. Nếu địa chỉ này gõ sai, bạn sẽ không lấy lại được tài khoản khi
-        quên mật khẩu.
+        {t('email_p0_unverified_if_this_address_is_mistyped_yo', { p0: email })}
       </Notice>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {sent ? (
         <>
-          <Field label="Mã trong thư" hint="Mã dùng được trong 15 phút. Không thấy thư thì xem cả mục thư rác.">
+          <Field label={t('code_from_email')} hint={t('the_code_is_valid_for_15_minutes_if_you_don_t_se')}>
             <Input
               value={code}
               onChangeText={setCode}
@@ -164,16 +164,16 @@ function VerifyEmail({
               onSubmitEditing={submit}
             />
           </Field>
-          <Button label="Xác minh" loading={busy} onPress={submit} />
+          <Button label={t('verify')} loading={busy} onPress={submit} />
           <Button
-            label={wait > 0 ? `Gửi lại mã sau ${wait} giây` : 'Gửi lại mã'}
+            label={wait > 0 ? t('resend_code_in_p0_seconds', { p0: wait }) : t('resend_code')}
             variant="ghost"
             disabled={busy || wait > 0}
             onPress={send}
           />
         </>
       ) : (
-        <Button label="Gửi mã xác minh" variant="secondary" loading={busy} onPress={send} />
+        <Button label={t('send_verification_code')} variant="secondary" loading={busy} onPress={send} />
       )}
     </>
   );
@@ -195,7 +195,7 @@ function ChangePassword({
   const { busy, error, setError, run } = useAction();
 
   const submit = () => {
-    const problem = current ? newPasswordProblem(next) : 'Hãy nhập mật khẩu hiện tại.';
+    const problem = current ? newPasswordProblem(next) : t('please_enter_your_current_password');
     if (problem) {
       setError(problem);
       return;
@@ -208,14 +208,14 @@ function ChangePassword({
 
   return (
     <>
-      <Text style={s.body}>Đổi xong, các thiết bị khác sẽ bị đăng xuất. Máy này vẫn giữ đăng nhập.</Text>
+      <Text style={s.body}>{t('after_changing_other_devices_will_be_signed_out')}</Text>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {email ? (
         <Field label="Email">
           <Input value={email} editable={false} textContentType="username" autoComplete="username" />
         </Field>
       ) : null}
-      <Field label="Mật khẩu hiện tại">
+      <Field label={t('current_password')}>
         <Input
           value={current}
           onChangeText={setCurrent}
@@ -226,7 +226,7 @@ function ChangePassword({
           placeholder="••••••••••••"
         />
       </Field>
-      <Field label="Mật khẩu mới" hint="Tối thiểu 12 ký tự.">
+      <Field label={t('new_password')} hint={t('at_least_12_characters')}>
         <Input
           value={next}
           onChangeText={setNext}
@@ -239,8 +239,8 @@ function ChangePassword({
           onSubmitEditing={submit}
         />
       </Field>
-      <Button label="Lưu mật khẩu mới" loading={busy} onPress={submit} />
-      <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onCancel} />
+      <Button label={t('save_new_password')} loading={busy} onPress={submit} />
+      <Button label={t('cancel')} variant="ghost" disabled={busy} onPress={onCancel} />
     </>
   );
 }
