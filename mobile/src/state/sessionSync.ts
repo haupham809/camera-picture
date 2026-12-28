@@ -10,6 +10,16 @@ import {
   type RenameImagesResponse,
 } from '../api/client';
 import { Observable } from './observable';
+import {
+  DurableRecords,
+  isBool,
+  isNum,
+  isObject,
+  isStr,
+  recordName,
+  type QueueStorage,
+  type StorageWarning,
+} from './durableStore';
 
 /** Phần chỉnh sửa mà người dùng vừa đổi. Trường vắng mặt nghĩa là GIỮ NGUYÊN. */
 export type EditPatch = Partial<
@@ -36,6 +46,17 @@ export interface SessionSyncState {
   /** Màu cho ảnh chụp tiếp, ĐÚNG như máy chủ đang giữ: máy chủ mới là bên gắn màu lên
    *  ảnh mới, nên hiện trước khi nó nhận là hứa điều chưa chắc xảy ra. */
   sessionLook: LookRecord | null;
+  /** Cảnh báo của hàng đợi ghi đĩa (file hỏng, đĩa đầy...). `null` khi bình thường. */
+  storageError: string | null;
+}
+
+export interface SessionSyncOptions {
+  /** Nơi ghi hàng đợi xuống đĩa. Thiếu thì hàng đợi chỉ sống trong RAM như trước. */
+  storage?: QueueStorage | null;
+  /** Chủ của hàng đợi. Bắt buộc cùng `storage`: đổi tài khoản không gửi nhầm. */
+  accountId?: string | null;
+  maxStorageBytes?: number;
+  onStorageWarning?: (warning: StorageWarning) => void;
 }
 
 /**
@@ -44,9 +65,22 @@ export interface SessionSyncState {
  * Khôi phục đi CHUNG hàng đợi với putEdit: một lệnh PUT đang bay không được về đích
  * sau lệnh khôi phục rồi đè lên bản vừa khôi phục.
  */
-type EditOp =
-  | { kind: 'patch'; patch: EditPatch; waiters: Array<(error: ApiError | null) => void> }
-  | { kind: 'restore'; entryId: string; waiters: Array<(error: ApiError | null) => void> };
+type EditOp = (
+  | { kind: 'patch'; patch: EditPatch }
+  | { kind: 'restore'; entryId: string }
+) & {
+  /** Thứ tự người dùng bấm. Giữ qua lần tắt app để gửi lại đúng thứ tự. */
+  seq: number;
+  waiters: Array<(error: ApiError | null) => void>;
+};
+
+interface PersistedEditSession {
+  v: 1;
+  ops: Array<
+    | { imageId: string; seq: number; kind: 'patch'; patch: EditPatch }
+    | { imageId: string; seq: number; kind: 'restore'; entryId: string }
+  >;
+}
 
 interface PendingEdit {
   inflight: EditOp | null;
@@ -54,6 +88,7 @@ interface PendingEdit {
   queue: EditOp[];
   /** Kết thúc khi không còn gì để gửi; mang lỗi cuối cùng, nếu có. */
   running: Promise<ApiError | null>;
+  started?: boolean;
 }
 
 /**
@@ -76,9 +111,17 @@ export class SessionSync extends Observable<SessionSyncState> {
   private readonly confirmed = new Map<string, EditRecord>();
   private readonly pending = new Map<string, PendingEdit>();
 
+  private readonly records: DurableRecords | null;
+  private readonly storageName: string | null;
+  private readonly restored: Promise<void>;
+  private restoredDone = false;
+  private nextSeq = 1;
+  private persistTail: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly client: ApiClient,
     readonly sessionId: string,
+    opts: SessionSyncOptions = {},
   ) {
     super({
       images: [],
@@ -90,7 +133,24 @@ export class SessionSync extends Observable<SessionSyncState> {
       editError: null,
       editErrorImageId: null,
       sessionLook: null,
+      storageError: null,
     });
+    if (opts.storage && opts.accountId) {
+      this.records = new DurableRecords(opts.storage, {
+        maxBytes: opts.maxStorageBytes,
+        onWarning: w => {
+          this.publish({ storageError: w.message });
+          opts.onStorageWarning?.(w);
+        },
+      });
+      this.storageName = recordName(opts.accountId, 'edits', sessionId);
+      this.restored = this.restorePending();
+    } else {
+      this.records = null;
+      this.storageName = null;
+      this.restoredDone = true;
+      this.restored = Promise.resolve();
+    }
   }
 
   /**
@@ -211,10 +271,11 @@ export class SessionSync extends Observable<SessionSyncState> {
       last.patch = mergePatch(last.patch, patch);
       target = last;
     } else {
-      target = { kind: 'patch', patch, waiters: [] };
+      target = { kind: 'patch', patch, seq: this.nextSeq++, waiters: [] };
       p.queue.push(target);
     }
-    return this.enqueue(imageId, p, have, target);
+    this.persistSoon();
+    return this.enqueue(imageId, p, target);
   }
 
   /**
@@ -227,22 +288,28 @@ export class SessionSync extends Observable<SessionSyncState> {
   restoreEdit(imageId: string, entryId: string): Promise<ApiError | null> {
     const have = this.pending.get(imageId);
     const p: PendingEdit = have ?? { inflight: null, queue: [], running: Promise.resolve(null) };
-    const op: EditOp = { kind: 'restore', entryId, waiters: [] };
+    const op: EditOp = { kind: 'restore', entryId, seq: this.nextSeq++, waiters: [] };
     p.queue.push(op);
-    return this.enqueue(imageId, p, have, op);
+    this.persistSoon();
+    return this.enqueue(imageId, p, op);
   }
 
-  private enqueue(
-    imageId: string,
-    p: PendingEdit,
-    have: PendingEdit | undefined,
-    op: EditOp,
-  ): Promise<ApiError | null> {
+  private enqueue(imageId: string, p: PendingEdit, op: EditOp): Promise<ApiError | null> {
     this.pending.set(imageId, p);
     this.publish({});
     const done = new Promise<ApiError | null>(resolve => op.waiters.push(resolve));
-    if (!have) p.running = this.pump(imageId, p);
+    this.ensurePump(imageId, p);
     return done;
+  }
+
+  private ensurePump(imageId: string, p: PendingEdit): void {
+    if (p.started) return;
+    p.started = true;
+    // Chưa nạp xong hàng đợi trên đĩa thì chưa gửi: thao tác cũ phải đi trước
+    // thao tác mới thêm, và bản ghi cũ chưa được ghi đè.
+    p.running = this.restoredDone
+      ? this.pump(imageId, p)
+      : this.restored.then(() => this.pump(imageId, p));
   }
 
   /**
@@ -252,7 +319,9 @@ export class SessionSync extends Observable<SessionSyncState> {
    * mà không chờ thì file ra mang màu cũ.
    */
   async flush(): Promise<ApiError | null> {
+    await this.restored;
     const results = await Promise.all([...this.pending.values()].map(p => p.running));
+    await this.persistTail;
     return results.find(e => e !== null) ?? null;
   }
 
@@ -266,6 +335,9 @@ export class SessionSync extends Observable<SessionSyncState> {
       const op = p.queue.shift()!;
       const waiters = op.waiters;
       p.inflight = op;
+      // Ghi trạng thái TRƯỚC khi gửi: app bị tắt lúc request còn treo thì lần mở
+      // sau vẫn thấy thao tác này. Bản ghi còn thao tác đang bay cho tới lúc xong.
+      await this.persistNow();
 
       let error: ApiError | null = null;
       try {
@@ -298,10 +370,86 @@ export class SessionSync extends Observable<SessionSyncState> {
         this.publish({ editError: null, editErrorImageId: null });
       } else this.publish({});
       last = error;
+      await this.persistNow();
       for (const w of waiters) w(error);
     }
     if (this.pending.get(imageId) === p) this.pending.delete(imageId);
+    this.persistSoon();
     return last;
+  }
+
+  // --- hàng đợi bền ---------------------------------------------------------
+
+  private async restorePending(): Promise<void> {
+    try {
+      if (this.records && this.storageName) {
+        const saved = await this.records.read(this.storageName, parsePersisted);
+        if (saved) {
+          const byImage = new Map<string, EditOp[]>();
+          const sorted = [...saved.ops].sort((a, b) => a.seq - b.seq);
+          for (const op of sorted) {
+            this.nextSeq = Math.max(this.nextSeq, op.seq + 1);
+            const made: EditOp =
+              op.kind === 'restore'
+                ? { kind: 'restore', entryId: op.entryId, seq: op.seq, waiters: [] }
+                : { kind: 'patch', patch: op.patch, seq: op.seq, waiters: [] };
+            const list = byImage.get(op.imageId) ?? [];
+            list.push(made);
+            byImage.set(op.imageId, list);
+          }
+          for (const [imageId, ops] of byImage) {
+            if (this.pending.has(imageId)) continue;
+            const p: PendingEdit = { inflight: null, queue: ops, running: Promise.resolve(null) };
+            this.pending.set(imageId, p);
+          }
+          if (this.pending.size > 0) this.publish({});
+        }
+      }
+    } finally {
+      this.restoredDone = true;
+      // Chỉ bắt đầu những hàng đợi có từ đĩa; cái nào người dùng vừa thêm đã có
+      // lượt chờ `restored` của riêng nó.
+      for (const [imageId, p] of [...this.pending]) {
+        if (p.started) continue;
+        this.ensurePump(imageId, p);
+      }
+    }
+  }
+
+  private snapshotOps(): PersistedEditSession['ops'] {
+    const out: PersistedEditSession['ops'] = [];
+    for (const [imageId, p] of this.pending) {
+      const list = p.inflight ? [p.inflight, ...p.queue] : p.queue;
+      for (const op of list) {
+        if (op.kind === 'restore') out.push({ imageId, seq: op.seq, kind: 'restore', entryId: op.entryId });
+        else out.push({ imageId, seq: op.seq, kind: 'patch', patch: op.patch });
+      }
+    }
+    return out.sort((a, b) => a.seq - b.seq);
+  }
+
+  private persistSoon(): void {
+    void this.persistNow();
+  }
+
+  /** Ghi tuần tự; snapshot lấy lúc tới lượt nên nhiều thay đổi liền nhau gộp một lần ghi. */
+  private persistNow(): Promise<void> {
+    if (!this.records || !this.storageName) return Promise.resolve();
+    const name = this.storageName;
+    const records = this.records;
+    this.persistTail = this.persistTail
+      .then(async () => {
+        // Thao tác thêm trước khi nạp xong phải chờ nạp, nhưng vẫn phải được ghi.
+        if (!this.restoredDone) await this.restored;
+        const ops = this.snapshotOps();
+        const ok =
+          ops.length === 0
+            ? await records.remove(name)
+            : await records.write(name, { v: 1, ops } satisfies PersistedEditSession);
+        if (ok && this.getSnapshot().storageError !== null) this.publish({ storageError: null });
+      })
+      .catch(() => {});
+    return this.persistTail;
   }
 
   private send(imageId: string, patch: EditPatch): Promise<EditRecord> {
@@ -381,4 +529,52 @@ function sortNewestFirst(images: Map<string, ImageRecord>): ImageRecord[] {
   return [...images.values()].sort(
     (a, b) => at.get(b.id)! - at.get(a.id)! || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
   );
+}
+
+function parsePersisted(raw: unknown): PersistedEditSession | null {
+  if (!isObject(raw) || raw.v !== 1 || !Array.isArray(raw.ops)) return null;
+  if (raw.ops.length > 20_000) return null;
+  const ops: PersistedEditSession['ops'] = [];
+  for (const item of raw.ops) {
+    if (!isObject(item) || !isStr(item.imageId) || !isNum(item.seq)) return null;
+    if (item.kind === 'restore') {
+      if (!isStr(item.entryId)) return null;
+      ops.push({ imageId: item.imageId, seq: item.seq, kind: 'restore', entryId: item.entryId });
+    } else if (item.kind === 'patch') {
+      const patch = parsePatch(item.patch);
+      if (!patch) return null;
+      ops.push({ imageId: item.imageId, seq: item.seq, kind: 'patch', patch });
+    } else return null;
+  }
+  return { v: 1, ops };
+}
+
+function parsePatch(raw: unknown): EditPatch | null {
+  if (!isObject(raw)) return null;
+  const patch: EditPatch = {};
+  if ('rating' in raw) {
+    if (!isNum(raw.rating)) return null;
+    patch.rating = raw.rating;
+  }
+  if ('flagged' in raw) {
+    if (!isBool(raw.flagged)) return null;
+    patch.flagged = raw.flagged;
+  }
+  if ('rejected' in raw) {
+    if (!isBool(raw.rejected)) return null;
+    patch.rejected = raw.rejected;
+  }
+  if ('presetId' in raw) {
+    if (!isStr(raw.presetId)) return null;
+    patch.presetId = raw.presetId;
+  }
+  if ('overrides' in raw) {
+    if (!isObject(raw.overrides)) return null;
+    patch.overrides = raw.overrides;
+  }
+  if ('tags' in raw) {
+    if (!Array.isArray(raw.tags) || !raw.tags.every(isStr)) return null;
+    patch.tags = raw.tags;
+  }
+  return patch;
 }

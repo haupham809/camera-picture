@@ -283,7 +283,7 @@ final class ImageExportModule: NSObject {
 
     /// Xoá mọi ảnh app đã để lại trên máy, khi người dùng xoá tài khoản.
     ///
-    /// Gồm cả thư mục tạm: đường chụp để preview của ảnh khách ở đó.
+    /// Gồm cả thư mục tạm (preview ảnh khách) và hàng đợi đồng bộ còn sót.
     @objc(removeAll:rejecter:)
     func removeAll(resolve: @escaping RCTPromiseResolveBlock,
                    reject: @escaping RCTPromiseRejectBlock) {
@@ -292,11 +292,146 @@ final class ImageExportModule: NSObject {
             try LocalFiles.empty([
                 Self.exportDirectory(),
                 Self.previewDirectory.get(),
+                try Self.queueDirectory(),
                 FileManager.default.temporaryDirectory,
             ])
             resolve(nil)
         } catch {
             reject("removeFailed", error.localizedDescription, error)
+        }
+    }
+
+    // MARK: - Hàng đợi đồng bộ (TN-09)
+
+    /// File hàng đợi nằm trong Application Support, KHÔNG ở thư mục tạm (iOS xoá
+    /// bất cứ lúc nào) và KHÔNG sao lưu iCloud — đây là hàng đợi sẽ gửi lại.
+    private static func queueDirectory() throws -> URL {
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let dir = support.appendingPathComponent("HangDoi", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var mutable = dir
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? mutable.setResourceValues(values)
+        }
+        return dir
+    }
+
+    /// JavaScript đã mã hoá từng đoạn; vẫn kiểm lại để một tên lạ không thoát ra ngoài.
+    private static let queueNameCharacters =
+        CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-%")
+    private static let queueMaxBytes = 8 << 20
+
+    private static func queueURL(_ name: String, in root: URL) throws -> URL {
+        let bad = NSError(domain: "ImageExport", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Tên hàng đợi không hợp lệ"])
+        guard !name.isEmpty, name.count <= 512, !name.hasPrefix("/"), !name.hasSuffix("/"),
+              !name.contains("\\"), !name.contains("\0") else { throw bad }
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." &&
+            $0.unicodeScalars.allSatisfy { queueNameCharacters.contains($0) } }) else { throw bad }
+        let url = root.appendingPathComponent(name, isDirectory: false).standardizedFileURL
+        guard url.path.hasPrefix(root.standardizedFileURL.path + "/") else { throw bad }
+        return url
+    }
+
+    private static func queueFileURL(_ name: String) throws -> URL {
+        try queueURL(name, in: try queueDirectory())
+    }
+
+    /// Đọc một file hàng đợi; `nil` nếu chưa có.
+    @objc(queueRead:resolver:rejecter:)
+    func queueRead(name: String,
+                   resolve: @escaping RCTPromiseResolveBlock,
+                   reject: @escaping RCTPromiseRejectBlock) {
+        do {
+            let url = try Self.queueFileURL(name)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                resolve(nil)
+                return
+            }
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size <= Self.queueMaxBytes else {
+                reject("tooLarge", "Tệp hàng đợi vượt giới hạn kích thước", nil)
+                return
+            }
+            let data = try Data(contentsOf: url)
+            guard data.count <= Self.queueMaxBytes else {
+                reject("tooLarge", "Tệp hàng đợi vượt giới hạn kích thước", nil)
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8) else {
+                reject("corrupt", "Tệp hàng đợi không phải UTF-8 hợp lệ", nil)
+                return
+            }
+            resolve(text)
+        } catch {
+            reject("queueReadFailed", "Không đọc được hàng đợi: \(error.localizedDescription)", error)
+        }
+    }
+
+    /// Ghi nguyên tử: file tạm trong cùng thư mục rồi đổi tên, app bị tắt giữa
+    /// chừng chỉ thấy bản cũ hoặc bản mới trọn vẹn.
+    @objc(queueWrite:data:resolver:rejecter:)
+    func queueWrite(name: String,
+                    data dataString: String,
+                    resolve: @escaping RCTPromiseResolveBlock,
+                    reject: @escaping RCTPromiseRejectBlock) {
+        do {
+            guard let data = dataString.data(using: .utf8), data.count <= Self.queueMaxBytes else {
+                reject("tooLarge", "Hàng đợi vượt giới hạn kích thước", nil)
+                return
+            }
+            let url = try Self.queueFileURL(name)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            resolve(nil)
+        } catch {
+            reject("queueWriteFailed", "Không ghi được hàng đợi: \(error.localizedDescription)", error)
+        }
+    }
+
+    @objc(queueRemove:resolver:rejecter:)
+    func queueRemove(name: String,
+                     resolve: @escaping RCTPromiseResolveBlock,
+                     reject: @escaping RCTPromiseRejectBlock) {
+        do {
+            let url = try Self.queueFileURL(name)
+            // Bản ghi đã xong: không có thì coi như đã xoá.
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            resolve(nil)
+        } catch {
+            reject("queueRemoveFailed", "Không xoá được hàng đợi: \(error.localizedDescription)", error)
+        }
+    }
+
+    /// Liệt kê tên file (tương đối với thư mục hàng đợi) bắt đầu bằng `prefix`.
+    @objc(queueList:resolver:rejecter:)
+    func queueList(prefix: String,
+                   resolve: @escaping RCTPromiseResolveBlock,
+                   reject: @escaping RCTPromiseRejectBlock) {
+        do {
+            let root = try Self.queueDirectory()
+            let rootPath = root.standardizedFileURL.path
+            var out: [String] = []
+            if let walker = FileManager.default.enumerator(
+                at: root, includingPropertiesForKeys: [.isRegularFileKey], options: []) {
+                for case let url as URL in walker {
+                    guard url.pathExtension == "json" else { continue }
+                    let full = url.standardizedFileURL.path
+                    guard full.hasPrefix(rootPath + "/") else { continue }
+                    let rel = String(full.dropFirst(rootPath.count + 1))
+                    if rel.hasPrefix(prefix) { out.append(rel) }
+                }
+            }
+            resolve(out.sorted())
+        } catch {
+            reject("queueListFailed", "Không liệt kê được hàng đợi: \(error.localizedDescription)", error)
         }
     }
 }
