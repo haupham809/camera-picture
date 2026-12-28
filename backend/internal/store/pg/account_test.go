@@ -59,7 +59,7 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 	t.Helper()
 	ctx := context.Background()
 	id := map[string]string{}
-	for _, k := range []string{"user", "session", "camera", "image", "preset", "share", "row", "submission"} {
+	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission"} {
 		id[k] = ids.New()
 	}
 	for _, q := range []string{
@@ -81,7 +81,8 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		 VALUES (:user, 'png', sha256('png'), 1, 1, now())`,
 		`INSERT INTO cameras (id, user_id, manufacturer, model, transport) VALUES (:camera, :user, 'Nikon', 'Z8', 'usb')`,
 		`INSERT INTO presets (id, user_id, name, version, body) VALUES (:preset, :user, 'Ấm', 1, '{"version": 1}')`,
-		`INSERT INTO sessions (id, user_id, name, started_at) VALUES (:session, :user, 'Cưới của NAME', now())`,
+		`INSERT INTO clients (id, user_id, name, phone, email, note) VALUES (:client, :user, 'Khách NAME', '0912345678', 'NAME@example.test', 'Ghi chú NAME')`,
+		`INSERT INTO sessions (id, user_id, name, client_id, client_name, started_at) VALUES (:session, :user, 'Cưới của NAME', :client, 'Khách NAME', now())`,
 		`INSERT INTO images (id, session_id, client_id, filename, format, byte_size, captured_at, is_raw, camera_id, revision)
 		 VALUES (:image, :session, 'c', 'NAME.NEF', 'NEF', 1, now(), true, :camera, 1)`,
 		`INSERT INTO image_assets (image_id, tier, storage_key, byte_size, provider) VALUES

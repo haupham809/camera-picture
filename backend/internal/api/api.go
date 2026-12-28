@@ -150,6 +150,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("PUT /v1/sessions/{sessionID}/look", s.requireAuth(s.putSessionLook))
 	mux.HandleFunc("DELETE /v1/sessions/{sessionID}/look", s.requireAuth(s.clearSessionLook))
 	mux.HandleFunc("DELETE /v1/sessions/{sessionID}", s.requireAuth(s.deleteSession))
+	s.clientRoutes(mux)
 	mux.HandleFunc("POST /v1/sessions/{sessionID}/images/batch", s.requireAuth(s.batchImages))
 	mux.HandleFunc("POST /v1/sessions/{sessionID}/rename-images", s.requireAuth(s.renameImages))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/changes", s.requireAuth(s.changes))
@@ -182,6 +183,7 @@ func (s *Server) Routes() http.Handler {
 type createSessionRequest struct {
 	Name       string    `json:"name"`
 	ClientName string    `json:"clientName,omitempty"`
+	ClientID   string    `json:"clientId,omitempty"`
 	StartedAt  time.Time `json:"startedAt"`
 }
 
@@ -204,7 +206,14 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, err := s.store.CreateSession(r.Context(), user.ID, req.Name, req.ClientName, req.StartedAt)
+	if req.ClientID != "" {
+		cl, err := s.store.GetClient(r.Context(), req.ClientID)
+		if err != nil || cl.UserID != user.ID {
+			fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+			return
+		}
+	}
+	sess, err := s.store.CreateSessionWithClient(r.Context(), user.ID, req.Name, req.ClientName, req.ClientID, req.StartedAt)
 	if err != nil {
 		s.failStore(w, err, "CreateSession")
 		return
@@ -254,8 +263,9 @@ func (s *Server) registerCamera(w http.ResponseWriter, r *http.Request) {
 const maxSearchBytes = 200
 
 type renameSessionRequest struct {
-	Name       string `json:"name"`
-	ClientName string `json:"clientName"`
+	Name       string  `json:"name"`
+	ClientName string  `json:"clientName"`
+	ClientID   *string `json:"clientId,omitempty"`
 }
 
 func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
@@ -267,13 +277,26 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Name, req.ClientName = strings.TrimSpace(req.Name), strings.TrimSpace(req.ClientName)
-	if req.Name == "" || strings.Contains(req.Name+req.ClientName, "\x00") {
+	if req.Name == "" || strings.Contains(req.Name+req.ClientName, "\x00") ||
+		(req.ClientID != nil && strings.Contains(*req.ClientID, "\x00")) {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, "tên buổi chụp không hợp lệ")
 		return
 	}
-	sess, err := s.store.RenameSession(r.Context(), r.PathValue("sessionID"), req.Name, req.ClientName)
+	if req.ClientID != nil && *req.ClientID != "" {
+		user, ok := userFrom(r.Context())
+		if !ok {
+			fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
+			return
+		}
+		cl, err := s.store.GetClient(r.Context(), *req.ClientID)
+		if err != nil || cl.UserID != user.ID {
+			fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+			return
+		}
+	}
+	sess, err := s.store.UpdateSession(r.Context(), r.PathValue("sessionID"), req.Name, req.ClientName, req.ClientID)
 	if err != nil {
-		s.failStore(w, err, "RenameSession")
+		s.failStore(w, err, "UpdateSession")
 		return
 	}
 	respond(w, http.StatusOK, sess)
