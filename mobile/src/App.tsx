@@ -26,6 +26,8 @@ import { PhotoScreen } from './screens/PhotoScreen';
 import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
 import type { StudioActions } from './screens/StudioSection';
+import type { BrandingActions } from './screens/AlbumBrandingSection';
+import { logoPicker } from './features/share/logoPicker';
 import type { CredentialsActions } from './screens/CredentialsSection';
 import type { TotpActions } from './screens/TotpSection';
 import type { DeletionActions } from './screens/DeleteAccountSection';
@@ -44,6 +46,7 @@ import {
 import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
 import { IDLE_STUDIO, parseStudioInviteToken, StudioController } from './state/studio';
+import { AlbumBrandingStore, IDLE_ALBUM_BRANDING } from './state/albumBranding';
 import { previewFiles } from './platform/previewFiles';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
 import {
@@ -201,13 +204,19 @@ function Shell({
 
   const studio = useMemo(() => new StudioController(client), [client]);
   const studioState = useObservable(studio, IDLE_STUDIO);
+  const albumBranding = useMemo(() => new AlbumBrandingStore(client), [client]);
+  const brandingState = useObservable(albumBranding, IDLE_ALBUM_BRANDING);
   const [pendingInvite, setPendingInvite] = useState<string | null>(null);
   useEffect(() => {
     studio.reset();
-  }, [studio, user?.id]);
+    albumBranding.reset();
+  }, [studio, albumBranding, user?.id]);
   useEffect(() => {
     if (user && route.name === 'storage') void studio.reload();
   }, [studio, user, route.name]);
+  useEffect(() => {
+    if (user && route.name === 'storage') void albumBranding.reload();
+  }, [albumBranding, user, route.name]);
 
   const enter = useCallback((next: User) => {
     setUser(next);
@@ -631,6 +640,26 @@ function Shell({
       onDismiss={() => tools.batch?.dismiss()}
     />
   );
+
+  const brandingActions: BrandingActions = {
+    branding: brandingState.branding,
+    loading: brandingState.loading,
+    loaded: brandingState.loaded,
+    error: brandingState.error ? errorText(brandingState.error) : null,
+    saving: brandingState.saving,
+    uploading: brandingState.uploading,
+    onRetry: () => void albumBranding.reload(),
+    save: async input => {
+      await albumBranding.save(input);
+    },
+    uploadImage: async (kind, pngBase64) => {
+      await albumBranding.uploadImage(kind, pngBase64);
+    },
+    removeImage: async kind => {
+      await albumBranding.removeImage(kind);
+    },
+    pickImage: logoPicker,
+  };
 
   const studioActions: StudioActions = {
     ownerId: studioState.ownerId,
@@ -1061,6 +1090,7 @@ function Shell({
             totp={totpActions}
             deletion={deletion}
             studio={studioActions}
+            branding={brandingState.enabled ? brandingActions : undefined}
             audit={{
               events: auditLog.events,
               loading: auditLog.loading,

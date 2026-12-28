@@ -288,6 +288,8 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   đổi hay xoá logo sau đó không đổi link cũ. Chữ đóng dấu vẫn ở góc dưới phải nên nếu logo
   cũng chọn dưới phải thì hai thứ chồng lên nhau (chữ vẽ đè lên logo). App iOS chọn logo
   qua `ImageExport.pickImage` (PHPicker, thu về tối đa 1024 px).
+- **Thương hiệu album** cho trang khách (tên studio, logo, bìa, lời chào, màu nhấn) qua
+  `/v1/me/album-branding` (+ `/logo`, `/cover`), đổi có hiệu lực cả link cũ; màu tự đủ tương phản — [docs/album-branding.md](docs/album-branding.md).
 - **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
   ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
   ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.

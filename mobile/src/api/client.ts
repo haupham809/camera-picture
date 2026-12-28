@@ -366,6 +366,39 @@ export interface StudioMembership {
   role: StudioRole;
 }
 
+// --- thương hiệu album (phản chiếu gallery/branding.go) ---
+
+export type BrandingImageKind = 'logo' | 'cover';
+
+export interface AlbumBrandingImageInfo {
+  width: number;
+  height: number;
+  byteSize: number;
+  sha256: string;
+  updatedAt: string;
+  /** PNG đã chuẩn hoá (mất EXIF/ICC), base64. */
+  pngBase64: string;
+}
+
+export interface AlbumBranding {
+  studioName: string;
+  /** Màu người dùng chọn (#rrggbb) hoặc rỗng = mặc định. */
+  accent: string;
+  /** Màu máy chủ đã điều chỉnh để đủ tương phản trên nền album khách. */
+  resolvedAccent: string;
+  /** Màu chữ (#000000 hoặc #ffffff) đặt trên nền màu nhấn. */
+  accentInk: string;
+  greeting: string;
+  logo: AlbumBrandingImageInfo | null;
+  cover: AlbumBrandingImageInfo | null;
+}
+
+export interface AlbumBrandingInput {
+  studioName: string;
+  accent: string;
+  greeting: string;
+}
+
 // ---------------------------------------------------------------------------
 // Lỗi
 // ---------------------------------------------------------------------------
@@ -792,6 +825,28 @@ export class ApiClient {
 
   acceptStudioInvite(token: string): Promise<StudioMembership> {
     return this.request<StudioMembership>('POST', '/v1/studio/invites/accept', { token });
+  }
+
+  // --- thương hiệu album ---
+
+  albumBranding(): Promise<AlbumBranding> {
+    return this.request<AlbumBranding>('GET', '/v1/me/album-branding');
+  }
+
+  putAlbumBranding(input: AlbumBrandingInput): Promise<AlbumBranding> {
+    return this.request<AlbumBranding>('PUT', '/v1/me/album-branding', input);
+  }
+
+  deleteAlbumBranding(): Promise<void> {
+    return this.request<void>('DELETE', '/v1/me/album-branding');
+  }
+
+  putAlbumBrandingImage(kind: BrandingImageKind, pngBase64: string): Promise<AlbumBrandingImageInfo> {
+    return this.request<AlbumBrandingImageInfo>('PUT', `/v1/me/album-branding/${kind}`, { pngBase64 });
+  }
+
+  deleteAlbumBrandingImage(kind: BrandingImageKind): Promise<void> {
+    return this.request<void>('DELETE', `/v1/me/album-branding/${kind}`);
   }
 
   /** Nhật ký hoạt động của tài khoản, mới nhất trước. `before` là `nextBefore` trang trước. */
