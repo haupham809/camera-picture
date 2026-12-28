@@ -69,6 +69,8 @@ export function errorText(e: unknown, context: Context = 'general'): string {
       return 'Máy chủ đang bận. Hãy thử lại sau vài giây.';
     case 'not_found':
       return 'Mục này không còn tồn tại.';
+    case 'forbidden':
+      return 'Vai trò của bạn trong studio không đủ cho thao tác này.';
     case 'invalid_input':
       return err.message ? `Dữ liệu không hợp lệ: ${err.message}` : 'Dữ liệu không hợp lệ.';
     default:

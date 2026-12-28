@@ -183,6 +183,16 @@ func (m *MemRepo) SharesOfOwner(_ context.Context, ownerID string) ([]Share, err
 	return out, nil
 }
 
+func (m *MemRepo) ShareOwner(_ context.Context, shareID string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.shares[shareID]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return s.OwnerID, nil
+}
+
 func (m *MemRepo) RevokeShare(_ context.Context, ownerID, shareID string, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

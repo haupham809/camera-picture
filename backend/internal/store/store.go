@@ -25,6 +25,9 @@ var (
 	// ảnh trỏ tới máy ảnh của người khác. Tách khỏi ErrNotFound để tầng HTTP trả
 	// 400 chứ không phải 404: đây là lỗi của client, không phải thiếu tài nguyên.
 	ErrInvalidInput = errors.New("dữ liệu không hợp lệ")
+	// ErrForbidden: người gọi là thành viên thật của studio nhưng vai trò không đủ
+	// cho thao tác. Người ngoài studio vẫn nhận ErrNotFound, không phải lỗi này.
+	ErrForbidden = errors.New("không đủ quyền")
 )
 
 const (
@@ -295,6 +298,9 @@ type Store interface {
 	// SoftDeleteImage giữ lại bản ghi nhưng giải phóng asset managed: trả lại dung
 	// lượng ngay và lên lịch xoá object. File trong Drive của người dùng không bị đụng.
 	SoftDeleteImage(ctx context.Context, imageID string) error
+
+	// StudioStore gom thành viên và lời mời của studio.
+	StudioStore
 }
 
 // IDGen tách ra để test sinh id xác định, thay vì phải so khớp UUID ngẫu nhiên.

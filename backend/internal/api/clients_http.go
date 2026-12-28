@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/clients"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/store"
@@ -45,17 +46,21 @@ type listClientsResponse struct {
 	NextBefore string         `json:"nextBefore"`
 }
 
-// ownsClient kiểm tra khách thuộc người đang gọi. Không tồn tại và của người khác
-// trả cùng một 404, cùng lý do với ownsSession.
-func (s *Server) ownsClient(w http.ResponseWriter, r *http.Request, clientID string) (store.Client, bool) {
-	user, ok := userFrom(r.Context())
+// authorizeClient kiểm quyền trên studio sở hữu khách, đi qua đúng lớp authz
+// dùng chung như mọi tài nguyên khác: người ngoài studio 404, thành viên thiếu
+// vai trò 403. Khách thuộc studio nào là khách của chủ studio đó (UserID).
+func (s *Server) authorizeClient(w http.ResponseWriter, r *http.Request, clientID string, action authz.Action) (store.Client, bool) {
+	actor, ok := s.actorID(w, r)
 	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return store.Client{}, false
 	}
 	cl, err := s.store.GetClient(r.Context(), clientID)
-	if err != nil || cl.UserID != user.ID {
-		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+	if err != nil {
+		s.failStore(w, err, "GetClient")
+		return store.Client{}, false
+	}
+	if _, err := s.authz.Authorize(r.Context(), actor, cl.UserID, action); err != nil {
+		s.failAuthz(w, err, "AuthorizeClient")
 		return store.Client{}, false
 	}
 	return cl, true
@@ -71,12 +76,11 @@ func (s *Server) createClient(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
 		return
 	}
-	user, ok := userFrom(r.Context())
+	ownerID, ok := s.authorizeActive(w, r, authz.ActionWrite)
 	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return
 	}
-	cl, err := s.store.CreateClient(r.Context(), user.ID, in.Name, in.Phone, in.Email, in.Note)
+	cl, err := s.store.CreateClient(r.Context(), ownerID, in.Name, in.Phone, in.Email, in.Note)
 	if err != nil {
 		s.failStore(w, err, "CreateClient")
 		return
@@ -85,9 +89,8 @@ func (s *Server) createClient(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listClients(w http.ResponseWriter, r *http.Request) {
-	user, ok := userFrom(r.Context())
+	ownerID, ok := s.authorizeActive(w, r, authz.ActionRead)
 	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return
 	}
 	limit, err := parseInt64(r.URL.Query().Get("limit"), 0)
@@ -106,7 +109,7 @@ func (s *Server) listClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := store.ClampClientLimit(int(min(limit, store.MaxClientLimit)))
-	list, err := s.store.ListClients(r.Context(), user.ID, query, n, before)
+	list, err := s.store.ListClients(r.Context(), ownerID, query, n, before)
 	if err != nil {
 		s.failStore(w, err, "ListClients")
 		return
@@ -146,7 +149,7 @@ func decodeClientCursor(raw string) (*store.ClientCursor, error) {
 }
 
 func (s *Server) getClient(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.ownsClient(w, r, r.PathValue("clientID"))
+	cl, ok := s.authorizeClient(w, r, r.PathValue("clientID"), authz.ActionRead)
 	if !ok {
 		return
 	}
@@ -154,7 +157,7 @@ func (s *Server) getClient(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateClient(w http.ResponseWriter, r *http.Request) {
-	cur, ok := s.ownsClient(w, r, r.PathValue("clientID"))
+	cur, ok := s.authorizeClient(w, r, r.PathValue("clientID"), authz.ActionWrite)
 	if !ok {
 		return
 	}
@@ -190,7 +193,7 @@ func (s *Server) updateClient(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteClient(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ownsClient(w, r, r.PathValue("clientID")); !ok {
+	if _, ok := s.authorizeClient(w, r, r.PathValue("clientID"), authz.ActionWrite); !ok {
 		return
 	}
 	if err := s.store.DeleteClient(r.Context(), r.PathValue("clientID")); err != nil {
@@ -201,12 +204,11 @@ func (s *Server) deleteClient(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listClientSessions(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.ownsClient(w, r, r.PathValue("clientID"))
+	cl, ok := s.authorizeClient(w, r, r.PathValue("clientID"), authz.ActionRead)
 	if !ok {
 		return
 	}
-	user, _ := userFrom(r.Context())
-	list, err := s.store.ListClientSessions(r.Context(), user.ID, cl.ID)
+	list, err := s.store.ListClientSessions(r.Context(), cl.UserID, cl.ID)
 	if err != nil {
 		s.failStore(w, err, "ListClientSessions")
 		return
@@ -218,34 +220,40 @@ func (s *Server) listClientSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) attachClientSession(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.ownsClient(w, r, r.PathValue("clientID"))
+	cl, ok := s.authorizeClient(w, r, r.PathValue("clientID"), authz.ActionWrite)
 	if !ok {
 		return
 	}
 	sessionID := r.PathValue("sessionID")
-	if !s.ownsSession(w, r, sessionID) {
+	sess, ok := s.authorizeSession(w, r, sessionID, authz.ActionWrite)
+	if !ok {
 		return
 	}
-	sess, err := s.store.SetSessionClient(r.Context(), sessionID, cl.ID)
+	// Khách và buổi chụp phải cùng một studio; trộn hai studio là 404 như không có cặp.
+	if cl.UserID != sess.UserID {
+		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+		return
+	}
+	updated, err := s.store.SetSessionClient(r.Context(), sessionID, cl.ID)
 	if err != nil {
 		s.failStore(w, err, "SetSessionClient")
 		return
 	}
-	respond(w, http.StatusOK, sess)
+	respond(w, http.StatusOK, updated)
 }
 
 func (s *Server) detachClientSession(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.ownsClient(w, r, r.PathValue("clientID"))
+	cl, ok := s.authorizeClient(w, r, r.PathValue("clientID"), authz.ActionWrite)
 	if !ok {
 		return
 	}
 	sessionID := r.PathValue("sessionID")
-	if !s.ownsSession(w, r, sessionID) {
+	sess, ok := s.authorizeSession(w, r, sessionID, authz.ActionWrite)
+	if !ok {
 		return
 	}
-	sess, err := s.store.GetSession(r.Context(), sessionID)
-	if err != nil {
-		s.failStore(w, err, "GetSession")
+	if cl.UserID != sess.UserID {
+		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 		return
 	}
 	if sess.ClientID == "" {

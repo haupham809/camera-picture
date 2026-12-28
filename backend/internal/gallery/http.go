@@ -76,8 +76,17 @@ type Deps struct {
 	Now         func() time.Time
 	RequireAuth func(http.HandlerFunc) http.HandlerFunc
 	UserID      func(context.Context) (string, bool)
-	Log         *slog.Logger
+	// Resolve đổi actor đã đăng nhập thành chủ tài khoản của request sau khi kiểm
+	// quyền (studio). Nil nghĩa là actor thao tác trên tài khoản của chính mình.
+	Resolve func(ctx context.Context, actorID, sessionID, shareID, action string) (ownerID string, err error)
+	Log     *slog.Logger
 }
+
+// Hai hành động của route chủ album; chuỗi khớp với lớp authz của API.
+const (
+	AccessRead   = "read"
+	AccessManage = "manage"
+)
 
 type RenderRequest struct {
 	OwnerID, ImageID string
@@ -179,17 +188,17 @@ func normalizeOrigin(o string) (string, error) {
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/sessions/{sessionID}/shares", h.owner(h.createShare))
-	mux.HandleFunc("GET /v1/sessions/{sessionID}/shares", h.owner(h.listShares))
-	mux.HandleFunc("DELETE /v1/shares/{shareID}", h.owner(h.revokeShare))
-	mux.HandleFunc("GET /v1/shares/{shareID}/feedback", h.owner(h.feedback))
-	mux.HandleFunc("GET /v1/shares/{shareID}/insights", h.owner(h.ownerInsights))
-	mux.HandleFunc("GET /v1/shares/{shareID}/submissions", h.owner(h.submissions))
-	mux.HandleFunc("POST /v1/shares/{shareID}/submissions/{submissionID}/reopen", h.owner(h.reopenSubmission))
-	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(h.getLogo))
-	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(h.putLogo))
-	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(h.deleteLogo))
-	mux.HandleFunc("POST /v1/leak-trace", h.owner(h.traceImage))
+	mux.HandleFunc("POST /v1/sessions/{sessionID}/shares", h.owner(AccessManage, h.createShare))
+	mux.HandleFunc("GET /v1/sessions/{sessionID}/shares", h.owner(AccessRead, h.listShares))
+	mux.HandleFunc("DELETE /v1/shares/{shareID}", h.owner(AccessManage, h.revokeShare))
+	mux.HandleFunc("GET /v1/shares/{shareID}/feedback", h.owner(AccessRead, h.feedback))
+	mux.HandleFunc("GET /v1/shares/{shareID}/insights", h.owner(AccessRead, h.ownerInsights))
+	mux.HandleFunc("GET /v1/shares/{shareID}/submissions", h.owner(AccessRead, h.submissions))
+	mux.HandleFunc("POST /v1/shares/{shareID}/submissions/{submissionID}/reopen", h.owner(AccessManage, h.reopenSubmission))
+	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(AccessRead, h.getLogo))
+	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(AccessManage, h.putLogo))
+	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(AccessManage, h.deleteLogo))
+	mux.HandleFunc("POST /v1/leak-trace", h.owner(AccessManage, h.traceImage))
 
 	mux.HandleFunc("GET /g/{token}", h.public(h.page))
 	mux.HandleFunc("GET /g/{token}/info", h.public(h.info))
@@ -213,7 +222,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 // ---- phía chủ album ----
 
-func (h *Handler) owner(next func(w http.ResponseWriter, r *http.Request, userID string) error) http.HandlerFunc {
+func (h *Handler) owner(action string, next func(w http.ResponseWriter, r *http.Request, userID string) error) http.HandlerFunc {
 	return h.d.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		// Phản hồi tạo link chứa token; không để proxy hay URLCache của iOS giữ lại.
 		w.Header().Set("Cache-Control", "no-store")
@@ -221,6 +230,14 @@ func (h *Handler) owner(next func(w http.ResponseWriter, r *http.Request, userID
 		if !ok {
 			fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 			return
+		}
+		if h.d.Resolve != nil {
+			ownerID, err := h.d.Resolve(r.Context(), uid, r.PathValue("sessionID"), r.PathValue("shareID"), action)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			uid = ownerID
 		}
 		if err := next(w, r, uid); err != nil {
 			h.fail(w, r, err)
@@ -808,6 +825,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusUnauthorized, codePasswordRequired, ErrLocked.Error())
 	case errors.Is(err, ErrWrongPassword):
 		fail(w, http.StatusUnauthorized, codeWrongPassword, ErrWrongPassword.Error())
+	case errors.Is(err, ErrForbidden):
+		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, err.Error())
 	case errors.Is(err, errDownloadOff), errors.Is(err, ErrSelectionOff):
 		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, err.Error())
 	case errors.Is(err, ErrSelectionLocked):

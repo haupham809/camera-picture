@@ -46,8 +46,13 @@ nhẹ hơn để báo lỗi tại chỗ):
 
 ## API
 
-Mọi route đều cần xác thực và **scope theo chủ**; id không tồn tại và id của người
-khác trả cùng một `404 not_found` (không bao giờ `403`).
+Mọi route đều cần xác thực và đi qua **lớp phân quyền studio** (`internal/authz`) như
+mọi tài nguyên khác: owner/editor đọc và ghi (tạo/sửa/xoá khách, gắn/gỡ buổi), viewer
+chỉ đọc (danh sách, chi tiết, buổi chụp của khách), thành viên thiếu vai trò nhận `403
+forbidden`, người ngoài studio và id không tồn tại nhận cùng một `404 not_found`. Khách
+do thành viên tạo thuộc **chủ studio** (`clients.user_id`), không thuộc tài khoản cá
+nhân của người tạo; khách và buổi chụp gắn nhau phải cùng một studio. Ma trận đầy đủ ở
+[docs/studio-team.md](studio-team.md).
 
 ```
 GET    /v1/clients?q=&limit=&before=      danh sách/tìm (tên, SĐT, email, ghi chú)

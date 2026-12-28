@@ -84,6 +84,8 @@ var disclosed = map[string]string{
 	"auth_email_codes":          "Mã đặt lại mật khẩu và xác minh email",
 	"clients":                   "Sổ khách hàng:",
 	"sessions":                  "tên khách bạn nhập",
+	"studio_members":            "Thành viên studio:",
+	"studio_invites":            "Lời mời vào studio:",
 	"images":                    "tên file, định dạng, dung lượng",
 	"cameras":                   "hãng, đời máy, phiên bản firmware",
 	"image_assets":              "ảnh xem trước JPEG và bản xuất",

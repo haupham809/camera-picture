@@ -44,6 +44,9 @@ type Store struct {
 	history map[string][]protocol.EditHistoryEntry
 	// gc là hàng đợi object chờ xoá, đối ứng của bảng storage_gc.
 	gc map[gcKey]gcEntry
+	// studioMembers theo studioOwnerID -> userID; studioInvites theo id.
+	studioMembers map[string]map[string]store.StudioMember
+	studioInvites map[string]store.StudioInvite
 
 	onRevision func(sessionID string, revision int64)
 }
@@ -64,16 +67,18 @@ type gcEntry struct {
 
 func New(idGen store.IDGen, clock store.Clock) *Store {
 	return &Store{
-		newID:    idGen,
-		now:      clock,
-		sessions: map[string]*store.Session{},
-		clients:  map[string]*store.Client{},
-		cameras:  map[string]*store.Camera{},
-		images:   map[string]*imageRow{},
-		byClient: map[string]string{},
-		edits:    map[string]*protocol.EditRecord{},
-		history:  map[string][]protocol.EditHistoryEntry{},
-		gc:       map[gcKey]gcEntry{},
+		newID:         idGen,
+		now:           clock,
+		sessions:      map[string]*store.Session{},
+		clients:       map[string]*store.Client{},
+		cameras:       map[string]*store.Camera{},
+		images:        map[string]*imageRow{},
+		byClient:      map[string]string{},
+		edits:         map[string]*protocol.EditRecord{},
+		history:       map[string][]protocol.EditHistoryEntry{},
+		gc:            map[gcKey]gcEntry{},
+		studioMembers: map[string]map[string]store.StudioMember{},
+		studioInvites: map[string]store.StudioInvite{},
 	}
 }
 
@@ -295,6 +300,8 @@ func (s *Store) DeleteUser(_ context.Context, userID string) error {
 			delete(s.clients, id)
 		}
 	}
+	// Tài khoản bị xoá biến mất khỏi mọi studio, và studio của họ bị gỡ cùng.
+	s.deleteUserStudioRows(userID)
 	soon := s.now().Add(store.ObjectGCDelay)
 	for k, e := range s.gc {
 		switch {

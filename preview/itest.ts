@@ -31,6 +31,7 @@ import { PresetStore } from '@app/state/presets';
 import { deleteAccount } from '@app/state/accountDeletion';
 import { ShareInbox } from '@app/state/shareInbox';
 import { EventFeed, type HintKind } from '@app/state/eventFeed';
+import { parseStudioInviteToken } from '@app/state/studio';
 import { SessionSync } from '@app/state/sessionSync';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -1053,6 +1054,57 @@ async function recoveryTests(mailEnabled: boolean) {
   await expectError('phiên ở máy khác bị thu hồi', () => elsewhere.me(), 'unauthorized');
 }
 
+async function studioTests() {
+  console.log('\nStudio / nhóm');
+  const owner = newClient();
+  const guest = newClient();
+  const outsider = newClient();
+  await owner.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  await guest.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  await outsider.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const ownerMe = await owner.me();
+  const guestMe = await guest.me();
+
+  const info = await owner.studioInfo();
+  check('studio cá nhân: chủ, một thành viên', info.role === 'owner' && info.members.length === 1 && info.studioOwnerId === ownerMe.id);
+
+  const inv = await owner.createStudioInvite('viewer', { maxUses: 1, expiresInDays: 2 });
+  check('link mời tách được token', parseStudioInviteToken(inv.url) === inv.token && inv.token.length === 43);
+  const accepted = await guest.acceptStudioInvite(inv.token);
+  check('nhận lời mời vào studio', accepted.studioOwnerId === ownerMe.id && accepted.role === 'viewer');
+  await expectError('hết lượt lời mời', () => outsider.acceptStudioInvite(inv.token), 'conflict');
+
+  const revoked = await owner.createStudioInvite('editor');
+  await owner.revokeStudioInvite(revoked.id);
+  await expectError('lời mời đã thu hồi', () => outsider.acceptStudioInvite(revoked.token), 'not_found');
+
+  const guestInfo = await guest.studioInfo();
+  check('viewer thấy thành viên nhưng không thấy lời mời', guestInfo.role === 'viewer' && guestInfo.members.length === 2 && !guestInfo.invites);
+
+  const sess = await owner.createSession('Buổi của studio');
+  const guestSessions = await guest.listSessions();
+  check('viewer thấy buổi chụp của studio', guestSessions.sessions.some(s => s.ID === sess.ID));
+  await expectError('viewer không tạo được buổi chụp', () => guest.createSession('Không được'), 'forbidden');
+  await expectError('người ngoài không đọc được buổi chụp', () => outsider.changes(sess.ID, 0), 'not_found');
+
+  const preset = await owner.createBasicPreset('Studio ấm', { exposure: 0.1 });
+  const guestPresets = await guest.listPresets();
+  check('viewer thấy preset của studio', guestPresets.some(p => p.id === preset.id));
+  await expectError('viewer không tạo được preset', () => guest.createBasicPreset('Không được', { exposure: 0.1 }), 'forbidden');
+
+  await owner.changeStudioMemberRole(guestMe.id, 'editor');
+  const edited = await guest.createSession('Buổi do editor tạo');
+  check('editor tạo được buổi chụp thuộc studio', edited.UserID === ownerMe.id, edited.UserID);
+  await expectError('editor không quản lý được thành viên', () => guest.createStudioInvite('viewer'), 'forbidden');
+
+  await owner.transferStudioOwnership(guestMe.id);
+  const afterTransfer = await guest.studioInfo();
+  const oldOwner = await owner.studioInfo();
+  check('chuyển quyền chủ: chủ mới là guest, chủ cũ thành editor', afterTransfer.role === 'owner' && oldOwner.role === 'editor');
+  await expectError('chủ cũ không mời được nữa', () => owner.createStudioInvite('viewer'), 'forbidden');
+  await expectError('không xoá được tài khoản gốc của studio', () => guest.removeStudioMember(ownerMe.id), 'conflict');
+}
+
 async function main() {
   console.log(`Kiểm thử tích hợp ApiClient với ${BASE}\n`);
 
@@ -1715,6 +1767,9 @@ async function main() {
     check('token đã thu hồi không mở được luồng', res.status === 401, `HTTP ${res.status}`);
     await res.body?.cancel();
   }
+
+  // --- studio / nhóm ---
+  await studioTests();
 
   // --- xoá tài khoản ---
   await deletionTests();

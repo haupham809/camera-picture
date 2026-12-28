@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/delivery"
 	"github.com/hauph/camera/backend/internal/export"
@@ -74,7 +76,48 @@ func (s *Server) featureRoutes(mux *http.ServeMux) {
 func (s *Server) SetCulling(svc *culling.Service) {
 	s.culling = culling.NewHandler(culling.Deps{
 		Service: svc, RequireAuth: s.requireAuth, UserID: currentUserID, Log: s.log,
+		Resolve: func(ctx context.Context, r *http.Request, actorID string, write bool) (string, error) {
+			action := authz.ActionRead
+			if write {
+				action = authz.ActionWrite
+			}
+			sess, _, err := s.authz.AuthorizeSession(ctx, actorID, r.PathValue("sessionID"), action)
+			if err != nil {
+				return "", cullingAuthzErr(err)
+			}
+			return sess.UserID, nil
+		},
 	})
+}
+
+func cullingAuthzErr(err error) error {
+	switch {
+	case errors.Is(err, authz.ErrNotFound):
+		return culling.ErrNotFound
+	case errors.Is(err, authz.ErrForbidden):
+		return culling.ErrForbidden
+	}
+	return err
+}
+
+func exportAuthzErr(err error) error {
+	switch {
+	case errors.Is(err, authz.ErrNotFound):
+		return export.ErrNotFound
+	case errors.Is(err, authz.ErrForbidden):
+		return export.ErrForbidden
+	}
+	return err
+}
+
+func galleryAuthzErr(err error) error {
+	switch {
+	case errors.Is(err, authz.ErrNotFound):
+		return gallery.ErrNotFound
+	case errors.Is(err, authz.ErrForbidden):
+		return gallery.ErrForbidden
+	}
+	return err
 }
 
 // SetExportRecipes bật các route công thức xuất. Gọi trước hoặc sau SetExport đều được.
@@ -136,6 +179,62 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 	s.export = export.NewHandler(export.Deps{
 		Repo: repo, Lookup: lookup, Objects: files, Recipes: s.recipes, Wake: w.Wake,
 		RequireAuth: s.requireAuth, UserID: currentUserID, Log: s.log,
+		Resolve: func(ctx context.Context, r *http.Request, actorID string) (string, error) {
+			id := r.PathValue("id")
+			switch {
+			case strings.HasPrefix(r.URL.Path, "/v1/export-recipes"):
+				action := authz.ActionRead
+				if r.Method != http.MethodGet {
+					action = authz.ActionExport
+				}
+				ownerID, _, err := s.authz.AuthorizeActive(ctx, actorID, action)
+				if err != nil {
+					return "", exportAuthzErr(err)
+				}
+				return ownerID, nil
+			case strings.HasPrefix(r.URL.Path, "/v1/export-runs/"):
+				owners, err := s.authz.OwnersWithAction(ctx, actorID, authz.ActionRead)
+				if err != nil {
+					return "", exportAuthzErr(err)
+				}
+				for _, ownerID := range owners {
+					jobs, err := repo.RunJobs(ctx, ownerID, id)
+					if err != nil {
+						return "", err
+					}
+					if len(jobs) > 0 {
+						return ownerID, nil
+					}
+				}
+				return "", export.ErrNotFound
+			case strings.HasPrefix(r.URL.Path, "/v1/jobs/"):
+				// Việc xuất đã gắn chủ studio; tìm trong các studio actor được xem.
+				owners, err := s.authz.OwnersWithAction(ctx, actorID, authz.ActionRead)
+				if err != nil {
+					return "", exportAuthzErr(err)
+				}
+				for _, ownerID := range owners {
+					if _, err := repo.Get(ctx, ownerID, id); err == nil {
+						return ownerID, nil
+					} else if !errors.Is(err, export.ErrNotFound) {
+						return "", err
+					}
+				}
+				return "", export.ErrNotFound
+			case strings.HasPrefix(r.URL.Path, "/v1/sessions/"):
+				sess, _, err := s.authz.AuthorizeSession(ctx, actorID, id, authz.ActionExport)
+				if err != nil {
+					return "", exportAuthzErr(err)
+				}
+				return sess.UserID, nil
+			default:
+				_, ownerID, _, err := s.authz.AuthorizeImage(ctx, actorID, id, authz.ActionExport)
+				if err != nil {
+					return "", exportAuthzErr(err)
+				}
+				return ownerID, nil
+			}
+		},
 	})
 	return w
 }
@@ -167,6 +266,36 @@ func (l exportLogos) WatermarkLogo(ctx context.Context, userID string) ([]byte, 
 func (s *Server) SetGallery(d gallery.Deps, objects ObjectStore) error {
 	d.RequireAuth, d.UserID, d.Log = s.requireAuth, currentUserID, s.log
 	d.DownloadURL = s.galleryURL
+	d.Resolve = func(ctx context.Context, actorID, sessionID, shareID, action string) (string, error) {
+		act := authz.ActionRead
+		if action == gallery.AccessManage {
+			act = authz.ActionShareManage
+		}
+		switch {
+		case sessionID != "":
+			sess, _, err := s.authz.AuthorizeSession(ctx, actorID, sessionID, act)
+			if err != nil {
+				return "", galleryAuthzErr(err)
+			}
+			return sess.UserID, nil
+		case shareID != "":
+			ownerID, err := d.Repo.ShareOwner(ctx, shareID)
+			if err != nil {
+				return "", galleryAuthzErr(err)
+			}
+			if _, err := s.authz.Authorize(ctx, actorID, ownerID, act); err != nil {
+				return "", galleryAuthzErr(err)
+			}
+			return ownerID, nil
+		default:
+			// Route cấp tài khoản (logo, truy vết): dùng studio đang thao tác.
+			ownerID, _, err := s.authz.AuthorizeActive(ctx, actorID, act)
+			if err != nil {
+				return "", galleryAuthzErr(err)
+			}
+			return ownerID, nil
+		}
+	}
 	if objects != nil {
 		files := s.Files(objects)
 		g := newGalleryRenderer(s.store, files.Ref, files, exportLUTs{s.presets})

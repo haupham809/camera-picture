@@ -47,6 +47,14 @@ func (h *Handler) recipesRoute(next func(w http.ResponseWriter, r *http.Request,
 			fail(w, http.StatusNotImplemented, protocol.ErrCodeNotConfigured, "công thức xuất chưa được bật")
 			return
 		}
+		if h.d.Resolve != nil {
+			ownerID, err := h.d.Resolve(r.Context(), r, userID)
+			if err != nil {
+				h.failErr(w, err, "recipesRoute")
+				return
+			}
+			userID = ownerID
+		}
 		next(w, r, userID, r.PathValue("id"))
 	})
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/hauph/camera/backend/internal/account"
 	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/delivery"
 	"github.com/hauph/camera/backend/internal/events"
@@ -40,6 +41,7 @@ const maxBodyBytes = 8 << 20
 type Server struct {
 	store   store.Store
 	auth    *auth.Service
+	authz   *authz.Authorizer
 	storage StorageDeps
 	log     *slog.Logger
 	presets preset.Repo
@@ -53,6 +55,10 @@ type Server struct {
 	audit *audit.Service
 	// clientIP lấy địa chỉ người gọi để giới hạn lượt đăng nhập.
 	clientIP func(*http.Request) string
+	// publicBase dựng link mời studio đầy đủ; rỗng thì trả đường dẫn tương đối.
+	publicBase string
+	// studioLimit giới hạn tốc độ nhận lời mời.
+	studioLimit studioLimiter
 
 	// Tính năng tuỳ cấu hình; nil thì route trả 501. Xem features.go.
 	export  *export.Handler
@@ -82,7 +88,7 @@ func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Serv
 	if sd.Selection == nil {
 		sd.Selection = storage.NewMemSelection()
 	}
-	return &Server{store: s, auth: a, storage: sd, log: log, clientIP: remoteIP}
+	return &Server{store: s, auth: a, authz: authz.New(s), storage: sd, log: log, clientIP: remoteIP}
 }
 
 // SetClientIP thay cách đọc địa chỉ người gọi. Đứng sau reverse proxy thì PHẢI gọi, nếu
@@ -171,6 +177,7 @@ func (s *Server) Routes() http.Handler {
 
 	s.storageRoutes(mux)
 	s.presetRoutes(mux)
+	s.studioRoutes(mux)
 	s.featureRoutes(mux)
 	if s.legal != nil {
 		s.legal.Register(mux)
@@ -203,20 +210,19 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		req.StartedAt = time.Now()
 	}
 
-	user, ok := userFrom(r.Context())
+	ownerID, ok := s.authorizeActive(w, r, authz.ActionWrite)
 	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return
 	}
 
 	if req.ClientID != "" {
 		cl, err := s.store.GetClient(r.Context(), req.ClientID)
-		if err != nil || cl.UserID != user.ID {
+		if err != nil || cl.UserID != ownerID {
 			fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 			return
 		}
 	}
-	sess, err := s.store.CreateSessionWithClient(r.Context(), user.ID, req.Name, req.ClientName, req.ClientID, req.StartedAt)
+	sess, err := s.store.CreateSessionWithClient(r.Context(), ownerID, req.Name, req.ClientName, req.ClientID, req.StartedAt)
 	if err != nil {
 		s.failStore(w, err, "CreateSession")
 		return
@@ -249,13 +255,12 @@ func (s *Server) registerCamera(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, ok := userFrom(r.Context())
+	ownerID, ok := s.authorizeActive(w, r, authz.ActionWrite)
 	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return
 	}
 
-	cam, err := s.store.RegisterCamera(r.Context(), user.ID, req)
+	cam, err := s.store.RegisterCamera(r.Context(), ownerID, req)
 	if err != nil {
 		s.failStore(w, err, "RegisterCamera")
 		return
@@ -272,7 +277,8 @@ type renameSessionRequest struct {
 }
 
 func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+	cur, ok := s.authorizeSession(w, r, r.PathValue("sessionID"), authz.ActionWrite)
+	if !ok {
 		return
 	}
 	var req renameSessionRequest
@@ -286,13 +292,8 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ClientID != nil && *req.ClientID != "" {
-		user, ok := userFrom(r.Context())
-		if !ok {
-			fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
-			return
-		}
 		cl, err := s.store.GetClient(r.Context(), *req.ClientID)
-		if err != nil || cl.UserID != user.ID {
+		if err != nil || cl.UserID != cur.UserID {
 			fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 			return
 		}
@@ -307,7 +308,7 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("sessionID")
-	if !s.ownsSession(w, r, sessionID) {
+	if _, ok := s.authorizeSession(w, r, sessionID, authz.ActionWrite); !ok {
 		return
 	}
 	if err := s.store.DeleteSession(r.Context(), sessionID); err != nil {
@@ -327,9 +328,8 @@ type listSessionsResponse struct {
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	user, ok := userFrom(r.Context())
+	ownerID, ok := s.authorizeActive(w, r, authz.ActionRead)
 	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return
 	}
 	limit, err := parseInt64(r.URL.Query().Get("limit"), 0)
@@ -350,7 +350,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	n := store.ClampSessionLimit(int(min(limit, store.MaxSessionLimit)))
-	list, err := s.store.ListSessions(r.Context(), user.ID, query, n, before)
+	list, err := s.store.ListSessions(r.Context(), ownerID, query, n, before)
 	if err != nil {
 		s.failStore(w, err, "ListSessions")
 		return
@@ -391,7 +391,7 @@ func decodeCursor(raw string) (*store.SessionCursor, error) {
 }
 
 func (s *Server) batchImages(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+	if _, ok := s.authorizeSession(w, r, r.PathValue("sessionID"), authz.ActionWrite); !ok {
 		return
 	}
 
@@ -437,7 +437,7 @@ func (s *Server) batchImages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) changes(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+	if _, ok := s.authorizeSession(w, r, r.PathValue("sessionID"), authz.ActionRead); !ok {
 		return
 	}
 
@@ -471,7 +471,8 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsImage(w, r, r.PathValue("imageID")) {
+	_, ownerID, ok := s.authorizeImage(w, r, r.PathValue("imageID"), authz.ActionWrite)
+	if !ok {
 		return
 	}
 
@@ -491,7 +492,7 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Tags = normalizedTags
-	if !s.checkPresetID(w, r, req.PresetID) {
+	if !s.checkPresetID(w, r, ownerID, req.PresetID) {
 		return
 	}
 
@@ -505,7 +506,7 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 
 // editHistory trả các phiên bản chỉnh sửa của ảnh, mới nhất trước.
 func (s *Server) editHistory(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsImage(w, r, r.PathValue("imageID")) {
+	if _, _, ok := s.authorizeImage(w, r, r.PathValue("imageID"), authz.ActionRead); !ok {
 		return
 	}
 	limit, err := parseInt64(r.URL.Query().Get("limit"), 0)
@@ -531,7 +532,8 @@ func (s *Server) editHistory(w http.ResponseWriter, r *http.Request) {
 // khôi phục, và bản thân thao tác khôi phục cũng nằm trong lịch sử để hoàn tác được.
 func (s *Server) restoreEdit(w http.ResponseWriter, r *http.Request) {
 	imageID := r.PathValue("imageID")
-	if !s.ownsImage(w, r, imageID) {
+	_, ownerID, ok := s.authorizeImage(w, r, imageID, authz.ActionWrite)
+	if !ok {
 		return
 	}
 	entry, err := s.store.GetEditHistoryEntry(r.Context(), imageID, r.PathValue("entryID"))
@@ -541,7 +543,7 @@ func (s *Server) restoreEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	// Preset đã xoá mềm vẫn khôi phục được (Owns tính cả bản ghi đã xoá mềm), như
 	// putEdit: mất màu người dùng đã chọn chỉ vì họ dọn preset là không đúng.
-	if !s.checkPresetID(w, r, entry.PresetID) {
+	if !s.checkPresetID(w, r, ownerID, entry.PresetID) {
 		return
 	}
 	rec, err := s.store.PutEdit(r.Context(), imageID, protocol.PutEditRequest{
@@ -561,7 +563,7 @@ func (s *Server) restoreEdit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 	imageID := r.PathValue("imageID")
-	if !s.ownsImage(w, r, imageID) {
+	if _, _, ok := s.authorizeImage(w, r, imageID, authz.ActionWrite); !ok {
 		return
 	}
 
@@ -573,35 +575,6 @@ func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 		s.record(r.Context(), user.ID, audit.ActionImageDelete, "image", imageID, nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// ownsSession kiểm tra buổi chụp thuộc về người dùng đang gọi.
-//
-// Trả về 404 chứ KHÔNG phải 403 khi không sở hữu. Trả 403 là xác nhận "id này có
-// tồn tại, chỉ là không phải của bạn" — đủ để kẻ tấn công dò ra id hợp lệ. Với
-// tài nguyên riêng tư, không tồn tại và không thuộc về bạn phải trông giống nhau.
-func (s *Server) ownsSession(w http.ResponseWriter, r *http.Request, sessionID string) bool {
-	user, ok := userFrom(r.Context())
-	if !ok {
-		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
-		return false
-	}
-	sess, err := s.store.GetSession(r.Context(), sessionID)
-	if err != nil || sess.UserID != user.ID {
-		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
-		return false
-	}
-	return true
-}
-
-// ownsImage kiểm tra ảnh thuộc buổi chụp của người dùng đang gọi.
-func (s *Server) ownsImage(w http.ResponseWriter, r *http.Request, imageID string) bool {
-	sessionID, err := s.store.SessionOfImage(r.Context(), imageID)
-	if err != nil {
-		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
-		return false
-	}
-	return s.ownsSession(w, r, sessionID)
 }
 
 func validTier(t protocol.AssetTier) bool {
@@ -658,6 +631,8 @@ func (s *Server) failStore(w http.ResponseWriter, err error, op string) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+	case errors.Is(err, store.ErrForbidden):
+		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, "không đủ quyền")
 	case errors.Is(err, store.ErrConflict):
 		fail(w, http.StatusConflict, protocol.ErrCodeConflict, err.Error())
 	case errors.Is(err, store.ErrInvalidCursor), errors.Is(err, store.ErrInvalidInput):

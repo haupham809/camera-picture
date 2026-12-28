@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/store"
 )
 
@@ -262,5 +263,141 @@ func TestAttachDetachAndDeleteClientKeepsSession(t *testing.T) {
 	}
 	if got := decodeInto[store.Session](t, c.do(t, "PATCH", "/v1/sessions/"+sess.ID, map[string]any{"name": "Cưới mới", "clientName": "", "clientId": ""})); got.ClientID != "" {
 		t.Errorf("gỡ liên kết bằng PATCH: %+v", got)
+	}
+}
+
+// TestClientStudioRoles: sổ khách hàng đi qua đúng lớp phân quyền studio như mọi
+// tài nguyên khác — owner/editor đọc+ghi, viewer chỉ đọc, người ngoài 404; khách
+// tạo ra thuộc studio đang thao tác (chủ studio), không thuộc tài khoản cá nhân
+// của thành viên.
+func TestClientStudioRoles(t *testing.T) {
+	env := newStudioEnv(t)
+	r := env.withRoles(t)
+
+	newClient := func(c *testClient, name string) store.Client {
+		t.Helper()
+		rec := c.do(t, "POST", "/v1/clients", map[string]any{"name": name, "phone": "0912345678"})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("tạo khách %q: %d %s", name, rec.Code, rec.Body.String())
+		}
+		return decodeInto[store.Client](t, rec)
+	}
+	ownerCl := newClient(r.owner, "Khách chủ studio")
+	editorCl := newClient(r.editor, "Khách biên tập")
+	if editorCl.UserID != ownerCl.UserID {
+		t.Errorf("khách do editor tạo thuộc %s, phải thuộc studio %s", editorCl.UserID, ownerCl.UserID)
+	}
+
+	// Cả ba thành viên đều thấy sổ của studio; người ngoài không thấy.
+	for _, tc := range []struct {
+		name string
+		c    *testClient
+	}{{"owner", r.owner}, {"editor", r.editor}, {"viewer", r.viewer}} {
+		rec := tc.c.do(t, "GET", "/v1/clients", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s xem sổ: %d %s", tc.name, rec.Code, rec.Body.String())
+		}
+		got := decodeInto[listClientsResponse](t, rec).Clients
+		seen := map[string]bool{}
+		for _, cl := range got {
+			seen[cl.ID] = true
+		}
+		if !seen[ownerCl.ID] || !seen[editorCl.ID] {
+			t.Errorf("%s không thấy đủ khách của studio: %+v", tc.name, got)
+		}
+	}
+	if rec := r.viewer.do(t, "GET", "/v1/clients/"+ownerCl.ID, nil); rec.Code != http.StatusOK {
+		t.Errorf("viewer phải xem được chi tiết khách: %d", rec.Code)
+	}
+	if rec := r.viewer.do(t, "GET", "/v1/clients/"+ownerCl.ID+"/sessions", nil); rec.Code != http.StatusOK {
+		t.Errorf("viewer phải xem được buổi chụp của khách: %d", rec.Code)
+	}
+
+	// Editor tạo/sửa được khách trong studio; owner tạo buổi chụp gắn khách do editor tạo.
+	if rec := r.editor.do(t, "PATCH", "/v1/clients/"+ownerCl.ID, map[string]any{"note": "editor sửa"}); rec.Code != http.StatusOK {
+		t.Errorf("editor sửa khách: %d %s", rec.Code, rec.Body.String())
+	}
+	rec := r.owner.do(t, "POST", "/v1/sessions", map[string]any{"name": "Cưới studio", "clientId": editorCl.ID})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("owner tạo buổi gắn khách: %d %s", rec.Code, rec.Body.String())
+	}
+	studioSess := decodeInto[store.Session](t, rec)
+	if studioSess.ClientID != editorCl.ID || studioSess.ClientName != editorCl.Name {
+		t.Errorf("buổi chụp gắn khách sai: %+v", studioSess)
+	}
+	rec = r.editor.do(t, "POST", "/v1/sessions", map[string]any{"name": "Buổi editor", "clientId": ownerCl.ID})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("editor tạo buổi gắn khách: %d %s", rec.Code, rec.Body.String())
+	}
+	editorSess := decodeInto[store.Session](t, rec)
+	if editorSess.ClientID != ownerCl.ID || editorSess.UserID != ownerCl.UserID {
+		t.Errorf("buổi do editor tạo phải thuộc studio: %+v", editorSess)
+	}
+	if rec := r.editor.do(t, "PUT", "/v1/clients/"+ownerCl.ID+"/sessions/"+editorSess.ID, nil); rec.Code != http.StatusOK {
+		t.Errorf("editor gắn lại buổi vào khách: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := r.editor.do(t, "DELETE", "/v1/clients/"+ownerCl.ID+"/sessions/"+editorSess.ID, nil); rec.Code != http.StatusNoContent {
+		t.Errorf("editor gỡ buổi khỏi khách: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Viewer chỉ đọc: mọi thao tác ghi đều 403 forbidden, không phải 404.
+	for _, a := range []struct {
+		name, method, path string
+		body               any
+	}{
+		{"viewer tạo khách", "POST", "/v1/clients", map[string]any{"name": "Không được"}},
+		{"viewer sửa khách", "PATCH", "/v1/clients/" + ownerCl.ID, map[string]any{"name": "x"}},
+		{"viewer thay khách (PUT)", "PUT", "/v1/clients/" + ownerCl.ID, map[string]any{"name": "x"}},
+		{"viewer xoá khách", "DELETE", "/v1/clients/" + ownerCl.ID, nil},
+		{"viewer gắn buổi", "PUT", "/v1/clients/" + ownerCl.ID + "/sessions/" + studioSess.ID, nil},
+		{"viewer gỡ buổi", "DELETE", "/v1/clients/" + ownerCl.ID + "/sessions/" + studioSess.ID, nil},
+		{"viewer tạo buổi gắn khách", "POST", "/v1/sessions", map[string]any{"name": "x", "clientId": ownerCl.ID}},
+		{"viewer sửa buổi gắn khách", "PATCH", "/v1/sessions/" + studioSess.ID, map[string]any{"name": "x", "clientId": ownerCl.ID}},
+	} {
+		t.Run(a.name, func(t *testing.T) {
+			rec := r.viewer.do(t, a.method, a.path, a.body)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("code = %d, muốn 403 (%s)", rec.Code, rec.Body.String())
+			}
+			if got := decodeInto[protocol.ErrorResponse](t, rec); got.Code != protocol.ErrCodeForbidden {
+				t.Errorf("mã lỗi = %q, muốn %q", got.Code, protocol.ErrCodeForbidden)
+			}
+		})
+	}
+
+	// Người ngoài studio nhận 404 ở mọi đường, kể cả khi trỏ khách của studio vào buổi của mình.
+	outsiderSess := mkSession(t, r.outsider)
+	outsiderOwn := newClient(r.outsider, "Khách riêng outsider")
+	for _, a := range []struct {
+		name, method, path string
+		body               any
+	}{
+		{"ngoài đọc khách", "GET", "/v1/clients/" + ownerCl.ID, nil},
+		{"ngoài sửa khách", "PATCH", "/v1/clients/" + ownerCl.ID, map[string]any{"name": "x"}},
+		{"ngoài xoá khách", "DELETE", "/v1/clients/" + ownerCl.ID, nil},
+		{"ngoài xem buổi của khách", "GET", "/v1/clients/" + ownerCl.ID + "/sessions", nil},
+		{"ngoài gắn buổi mình vào khách studio", "PUT", "/v1/clients/" + ownerCl.ID + "/sessions/" + outsiderSess, nil},
+		{"ngoài gỡ buổi studio", "DELETE", "/v1/clients/" + ownerCl.ID + "/sessions/" + studioSess.ID, nil},
+		{"ngoài tạo buổi gắn khách studio", "POST", "/v1/sessions", map[string]any{"name": "x", "clientId": ownerCl.ID}},
+		{"ngoài sửa buổi mình gắn khách studio", "PATCH", "/v1/sessions/" + outsiderSess, map[string]any{"name": "x", "clientId": ownerCl.ID}},
+		{"ngoài gắn khách mình vào buổi studio", "PUT", "/v1/clients/" + outsiderOwn.ID + "/sessions/" + studioSess.ID, nil},
+	} {
+		t.Run(a.name, func(t *testing.T) {
+			rec := r.outsider.do(t, a.method, a.path, a.body)
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("code = %d, muốn 404 (%s)", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	if list := decodeInto[listClientsResponse](t, r.outsider.do(t, "GET", "/v1/clients", nil)).Clients; len(list) != 1 || list[0].ID != outsiderOwn.ID {
+		t.Errorf("outsider chỉ được thấy sổ của mình, nhận: %+v", list)
+	}
+
+	// Editor xoá được khách của studio, buổi chụp vẫn còn.
+	if rec := r.editor.do(t, "DELETE", "/v1/clients/"+ownerCl.ID, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("editor xoá khách: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := r.owner.do(t, "PATCH", "/v1/sessions/"+editorSess.ID, map[string]any{"name": "Buổi editor còn"}); rec.Code != http.StatusOK {
+		t.Errorf("xoá khách làm mất buổi chụp: %d %s", rec.Code, rec.Body.String())
 	}
 }

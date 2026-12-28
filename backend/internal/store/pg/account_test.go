@@ -59,7 +59,7 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 	t.Helper()
 	ctx := context.Background()
 	id := map[string]string{}
-	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission"} {
+	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission", "invite"} {
 		id[k] = ids.New()
 	}
 	for _, q := range []string{
@@ -111,6 +111,9 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		 VALUES (:share, :image, 3, 1, 4200, now())`,
 		`INSERT INTO audit_events (id, user_id, action, target_kind, target_id, metadata, created_at)
 		 VALUES (:row, :user, 'auth.signin', 'user', :user, '{}'::jsonb, now())`,
+		`INSERT INTO studio_members (studio_owner_id, user_id, role) VALUES (:user, :user, 'owner')`,
+		`INSERT INTO studio_invites (id, studio_owner_id, role, token_hash, created_by, max_uses, expires_at, created_at)
+		 VALUES (:invite, :user, 'editor', 'BIMAT-loimoi-NAME', :user, 1, now() + interval '1 day', now())`,
 	} {
 		q = strings.ReplaceAll(q, "NAME", name)
 		for k, v := range id {

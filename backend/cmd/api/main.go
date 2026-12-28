@@ -459,6 +459,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	}
 
 	srv := api.New(mainStore, authSvc, sd, log)
+	srv.SetPublicBaseURL(env("PUBLIC_BASE_URL", ""))
 	srv.SetPresets(presetRepo)
 	srv.SetExportRecipes(recipeRepo)
 	srv.SetDeliveryProfiles(deliveryRepo)

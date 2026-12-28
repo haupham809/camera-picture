@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -12,7 +13,7 @@ import (
 // với ảnh trong buổi) nằm trong store để bản Postgres và bản in-memory hành xử
 // giống hệt nhau, và để kiểm tra + ghi nằm chung một giao dịch.
 func (s *Server) renameImages(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+	if _, ok := s.authorizeSession(w, r, r.PathValue("sessionID"), authz.ActionWrite); !ok {
 		return
 	}
 	var req protocol.RenameImagesRequest
