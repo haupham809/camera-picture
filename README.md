@@ -100,6 +100,7 @@ docs/share-qr.md        Mã QR cho link album và phiếu in A6
 docs/live-album.md      Album trực tiếp và trình chiếu cho khách
 docs/guest-insights.md  Thấu hiểu khách xem ảnh: mức chú ý và khách đang xem
 docs/export-recipes.md  Công thức xuất nhiều bản và tải ZIP
+docs/offline-durable.md Hàng đợi đồng bộ bền trên đĩa, chống mất/trùng khi tắt app
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```
@@ -224,6 +225,7 @@ Hai quyết định đáng chú ý:
   cho cả lô, phân trang sẽ bỏ sót: client lấy nửa nhóm, đặt con trỏ bằng revision
   đó, nửa còn lại vĩnh viễn không thoả `> since`. Ảnh biến mất mà không có lỗi nào.
   `TestDeltaSyncLosesNothing` ép buộc điều này.
+- **Hàng đợi không mất khi tắt app:** chỉnh sửa, metadata và preview tải lên được ghi nguyên tử xuống đĩa, tách theo tài khoản; mở lại app gửi tiếp đúng thứ tự, không mất/không trùng. Mô hình, giới hạn và phần còn lại: [docs/offline-durable.md](docs/offline-durable.md).
 - **Luồng sự kiện chỉ mang lời nhắc, không mang dữ liệu.** Mọi server nối một kênh
   LISTEN/NOTIFY của Postgres rồi phát lời nhắc revision/feedback/job cho app đang mở buổi
   chụp; app nhận nhắc thì kéo qua `changes`. Lời nhắc được phép mất hay trùng nên app vẫn
