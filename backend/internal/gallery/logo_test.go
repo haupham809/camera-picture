@@ -244,9 +244,11 @@ func TestCreateShareWithLogo(t *testing.T) {
 			t.Errorf("yêu cầu dựng link mới: %+v", reqs)
 		}
 
-		// Trang khách không lộ logo/thông tin mới nào.
-		if b := g.want(200, "GET", marked.URL+"/info", "").body; strings.Contains(strings.ToLower(b), "logo") {
-			t.Errorf("info của khách lộ logo: %s", b)
+		// Trang khách không lộ metadata logo đóng dấu (hash, vị trí, cỡ, ảnh).
+		if b := g.want(200, "GET", marked.URL+"/info", "").body; strings.Contains(b, infoA.SHA256) ||
+			strings.Contains(b, infoB.SHA256) || strings.Contains(b, "position") ||
+			strings.Contains(b, "top-right") || strings.Contains(b, "pngBase64") {
+			t.Errorf("info của khách lộ logo đóng dấu: %s", b)
 		}
 
 		// Dựng hỏng hoặc trả rỗng: không bao giờ lùi về ảnh gốc.

@@ -96,6 +96,7 @@ var disclosed = map[string]string{
 	"ai_results":                "số đo độ nét",
 	"jobs":                      "Việc xuất ảnh:",
 	"export_recipes":            "Công thức xuất:",
+	"album_branding":            "Thương hiệu album:",
 	"delivery_profiles":         "Hồ sơ giao ảnh và logo:",
 	"user_watermark_logos":      "Hồ sơ giao ảnh và logo:",
 	"share_watermarks":          "Hồ sơ giao ảnh và logo:",

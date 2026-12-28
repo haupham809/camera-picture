@@ -109,43 +109,50 @@ type LogoImage struct {
 // mọi trình xem đều hiểu là sRGB — đó là chuẩn sRGB được nhắc trong tài liệu.
 // Ảnh hỏng hoặc cắt cụt bị từ chối ở bước giải mã, không lưu phần đọc được.
 func NormalizeLogo(data []byte) (LogoImage, error) {
+	return NormalizeImage(data, "logo")
+}
+
+// NormalizeImage là quy tắc chuẩn hoá dùng chung cho ảnh thương hiệu (logo đóng
+// dấu, logo album, ảnh bìa): cùng trần và cùng đường loại bỏ metadata. Nhãn chỉ
+// đổi câu báo lỗi để người dùng biết ảnh nào bị từ chối.
+func NormalizeImage(data []byte, label string) (LogoImage, error) {
 	if len(data) == 0 {
-		return LogoImage{}, errors.New("ảnh logo rỗng")
+		return LogoImage{}, fmt.Errorf("ảnh %s rỗng", label)
 	}
 	if len(data) > MaxLogoBytes {
-		return LogoImage{}, fmt.Errorf("logo lớn hơn %d MB", MaxLogoBytes>>20)
+		return LogoImage{}, fmt.Errorf("%s lớn hơn %d MB", label, MaxLogoBytes>>20)
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || (format != "png" && format != "jpeg") {
-		return LogoImage{}, errors.New("logo phải là ảnh PNG hoặc JPEG hợp lệ")
+		return LogoImage{}, fmt.Errorf("%s phải là ảnh PNG hoặc JPEG hợp lệ", label)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return LogoImage{}, errors.New("logo không có kích thước hợp lệ")
+		return LogoImage{}, fmt.Errorf("%s không có kích thước hợp lệ", label)
 	}
 	if cfg.Width > MaxLogoEdge || cfg.Height > MaxLogoEdge {
-		return LogoImage{}, fmt.Errorf("logo %d×%d quá lớn, mỗi cạnh tối đa %d px", cfg.Width, cfg.Height, MaxLogoEdge)
+		return LogoImage{}, fmt.Errorf("%s %d×%d quá lớn, mỗi cạnh tối đa %d px", label, cfg.Width, cfg.Height, MaxLogoEdge)
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > MaxLogoPixels {
-		return LogoImage{}, fmt.Errorf("logo %d×%d vượt quá %d triệu pixel", cfg.Width, cfg.Height, MaxLogoPixels/1_000_000)
+		return LogoImage{}, fmt.Errorf("%s %d×%d vượt quá %d triệu pixel", label, cfg.Width, cfg.Height, MaxLogoPixels/1_000_000)
 	}
 
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return LogoImage{}, errors.New("logo bị hỏng hoặc cắt cụt")
+		return LogoImage{}, fmt.Errorf("%s bị hỏng hoặc cắt cụt", label)
 	}
 	b := img.Bounds()
 	if b.Dx() != cfg.Width || b.Dy() != cfg.Height {
-		return LogoImage{}, errors.New("logo bị hỏng hoặc cắt cụt")
+		return LogoImage{}, fmt.Errorf("%s bị hỏng hoặc cắt cụt", label)
 	}
 	out := image.NewNRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
 	draw.Draw(out, out.Rect, img, b.Min, draw.Src)
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, out); err != nil {
-		return LogoImage{}, fmt.Errorf("mã hoá logo: %w", err)
+		return LogoImage{}, fmt.Errorf("mã hoá %s: %w", label, err)
 	}
 	if buf.Len() > MaxLogoPNG {
-		return LogoImage{}, fmt.Errorf("logo quá nhiều chi tiết: PNG sau khi chuẩn hoá vượt %d MB, hãy dùng ảnh nhỏ hoặc đơn giản hơn", MaxLogoPNG>>20)
+		return LogoImage{}, fmt.Errorf("%s quá nhiều chi tiết: PNG sau khi chuẩn hoá vượt %d MB, hãy dùng ảnh nhỏ hoặc đơn giản hơn", label, MaxLogoPNG>>20)
 	}
 	sum := sha256.Sum256(buf.Bytes())
 	return LogoImage{PNG: buf.Bytes(), Width: cfg.Width, Height: cfg.Height, SHA256: sum[:]}, nil

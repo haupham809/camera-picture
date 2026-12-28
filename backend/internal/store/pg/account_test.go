@@ -79,6 +79,11 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		`INSERT INTO delivery_profiles (user_id, profile) VALUES (:user, '{"creator": "NAME"}')`,
 		`INSERT INTO user_watermark_logos (user_id, png, sha256, width, height, updated_at)
 		 VALUES (:user, 'png', sha256('png'), 1, 1, now())`,
+		`INSERT INTO album_branding (user_id, studio_name, accent, greeting,
+		     logo_png, logo_sha256, logo_width, logo_height, logo_updated_at,
+		     cover_png, cover_sha256, cover_width, cover_height, cover_updated_at, updated_at)
+		 VALUES (:user, 'Studio NAME', '#ff8800', 'Chào NAME', 'png', sha256('png'), 1, 1, now(),
+		     'png', sha256('png'), 1, 1, now(), now())`,
 		`INSERT INTO cameras (id, user_id, manufacturer, model, transport) VALUES (:camera, :user, 'Nikon', 'Z8', 'usb')`,
 		`INSERT INTO presets (id, user_id, name, version, body) VALUES (:preset, :user, 'Ấm', 1, '{"version": 1}')`,
 		`INSERT INTO clients (id, user_id, name, phone, email, note) VALUES (:client, :user, 'Khách NAME', '0912345678', 'NAME@example.test', 'Ghi chú NAME')`,
@@ -304,7 +309,7 @@ func TestExportIsOwnCompleteAndHasNoSecrets(t *testing.T) {
 			t.Errorf("file tải về chứa %q", leak)
 		}
 	}
-	for _, want := range []string{"an@example.test", "an.NEF", "Đẹp quá", "drive-an", "tx-an", `"rating":5`} {
+	for _, want := range []string{"an@example.test", "an.NEF", "Đẹp quá", "drive-an", "tx-an", `"rating":5`, "Studio an", "Chào an"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("file tải về thiếu %q", want)
 		}

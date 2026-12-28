@@ -137,7 +137,8 @@
       }
       applyInfo(info);
       $('title').textContent = info.title || 'Album ảnh';
-      document.title = info.title || 'Album ảnh';
+      document.title = info.branding && info.branding.studioName
+        ? `${info.title || 'Album ảnh'} · ${info.branding.studioName}` : (info.title || 'Album ảnh');
       $('downloads').hidden = $('download-one').hidden = !info.download;
       show('gallery');
       touchPresence();
@@ -160,7 +161,44 @@
     $('summary').textContent = `${state.total} ảnh. Xem được đến ${until}.`;
   }
 
+  // Thương hiệu studio: mọi chữ người dùng nhập đi qua textContent; màu chỉ là
+  // mã hex đã lọc rồi đặt vào biến CSS bằng CSSOM (không dựng chuỗi CSS).
+  function applyBranding(raw) {
+    const b = branding.parse(raw);
+    if (b.accent) document.documentElement.style.setProperty('--accent', b.accent);
+    if (b.accentInk) document.documentElement.style.setProperty('--accent-ink', b.accentInk);
+    const name = $('brand-name');
+    name.textContent = b.studioName;
+    name.hidden = !b.studioName;
+    const greeting = $('brand-greeting');
+    greeting.textContent = b.greeting;
+    greeting.hidden = !b.greeting;
+    const logo = $('brand-logo');
+    if (b.hasLogo) {
+      logo.alt = b.studioName ? `Logo ${b.studioName}` : 'Logo studio';
+      logo.src = `${base}/branding/logo`;
+      logo.hidden = false;
+    } else {
+      logo.alt = '';
+      logo.removeAttribute('src');
+      logo.hidden = true;
+    }
+    const coverWrap = $('brand-cover-wrap');
+    const cover = $('brand-cover');
+    if (b.hasCover) {
+      cover.alt = b.studioName ? `Ảnh bìa ${b.studioName}` : 'Ảnh bìa';
+      cover.src = `${base}/branding/cover`;
+      coverWrap.hidden = false;
+    } else {
+      cover.alt = '';
+      cover.removeAttribute('src');
+      coverWrap.hidden = true;
+    }
+    $('brand').hidden = !(b.studioName || b.greeting || b.hasLogo || b.hasCover);
+  }
+
   function applyInfo(info) {
+    applyBranding(info.branding);
     state.total = info.total;
     state.expiresAt = info.expiresAt;
     state.linkLive = !!info.live;
