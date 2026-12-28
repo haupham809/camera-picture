@@ -130,6 +130,13 @@ var exportSections = []exportSection{
 		SELECT created_at AS "createdAt", action, target_kind AS "targetKind",
 		       target_id AS "targetId", metadata
 		FROM audit_events WHERE user_id = $1 ORDER BY created_at, id`)},
+	{"studioMembers", false, exportRow(`
+		SELECT studio_owner_id AS "studioOwnerId", role, created_at AS "joinedAt", updated_at AS "updatedAt"
+		FROM studio_members WHERE user_id = $1 ORDER BY studio_owner_id`)},
+	{"studioInvites", false, exportRow(`
+		SELECT id, studio_owner_id AS "studioOwnerId", role, max_uses AS "maxUses", uses,
+		       expires_at AS "expiresAt", created_at AS "createdAt", revoked_at AS "revokedAt"
+		FROM studio_invites WHERE studio_owner_id = $1 OR created_by = $1 ORDER BY created_at, id`)},
 }
 
 // Export đọc trong một giao dịch chỉ-đọc có ảnh chụp nhất quán: người dùng đang chụp dở thì

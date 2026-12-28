@@ -38,6 +38,9 @@ const (
 // ErrNotFound dùng chung cho không tồn tại và của người khác.
 var ErrNotFound = errors.New("không tìm thấy")
 
+// ErrForbidden: thành viên studio nhưng vai trò không đủ (ví dụ viewer xin xuất).
+var ErrForbidden = errors.New("không đủ quyền")
+
 // ArtifactTTL là thời gian giữ file đã kết xuất của công thức xuất. Sau mốc này
 // object được dọn; ZIP phải được tải trước đó.
 const ArtifactTTL = 24 * time.Hour

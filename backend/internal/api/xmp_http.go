@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/xmp"
 )
@@ -15,7 +16,8 @@ const sidecarWriteTimeout = 5 * time.Minute
 
 func (s *Server) sessionXMP(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("sessionID")
-	if !s.ownsSession(w, r, sessionID) {
+	sess, ok := s.authorizeSession(w, r, sessionID, authz.ActionRead)
+	if !ok {
 		return
 	}
 	var opts xmp.Options
@@ -28,11 +30,8 @@ func (s *Server) sessionXMP(w http.ResponseWriter, r *http.Request) {
 		opts.Adjustments = on
 	}
 
-	// ownsSession đã chắc chắn có người dùng trong context.
-	user, _ := userFrom(r.Context())
-
 	// Đọc hết database trước khi ghi byte đầu: đã gửi 200 rồi thì không báo lỗi được nữa.
-	photos, err := xmp.Collect(r.Context(), s.store, sessionID, user.ID)
+	photos, err := xmp.Collect(r.Context(), s.store, sessionID, sess.UserID)
 	if err != nil {
 		s.failStore(w, err, "xmp.Collect")
 		return

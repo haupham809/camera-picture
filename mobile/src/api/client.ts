@@ -321,6 +321,52 @@ export interface AuditPage {
 }
 
 // ---------------------------------------------------------------------------
+// Nhóm studio — phản chiếu api/studio_http.go
+// ---------------------------------------------------------------------------
+
+export type StudioRole = 'owner' | 'editor' | 'viewer';
+
+export interface StudioMember {
+  userId: string;
+  role: StudioRole;
+  joinedAt?: string;
+  name?: string;
+  email?: string;
+}
+
+export interface StudioInvite {
+  id: string;
+  role: StudioRole;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string;
+  maxUses: number;
+  uses: number;
+  active: boolean;
+}
+
+export interface StudioInfo {
+  studioOwnerId: string;
+  role: StudioRole;
+  members: StudioMember[];
+  invites?: StudioInvite[];
+}
+
+export interface StudioInviteCreated {
+  id: string;
+  url: string;
+  token: string;
+  role: StudioRole;
+  expiresAt: string;
+  maxUses: number;
+}
+
+export interface StudioMembership {
+  studioOwnerId: string;
+  role: StudioRole;
+}
+
+// ---------------------------------------------------------------------------
 // Lỗi
 // ---------------------------------------------------------------------------
 
@@ -331,6 +377,7 @@ export type ApiErrorCode =
   | 'quota_exceeded'
   | 'not_linked'
   | 'empty_session'
+  | 'forbidden'
   | 'network';
 
 /**
@@ -704,6 +751,47 @@ export class ApiClient {
   /** Lưu đè cả hồ sơ; server cắt khoảng trắng và từ chối trường không hợp lệ bằng 400. */
   putDeliveryProfile(profile: DeliveryProfile): Promise<DeliveryProfile> {
     return this.request<DeliveryProfile>('PUT', '/v1/me/delivery-profile', profile);
+  }
+
+  // --- studio / nhóm ---
+
+  studioInfo(): Promise<StudioInfo> {
+    return this.request<StudioInfo>('GET', '/v1/studio');
+  }
+
+  async listStudioInvites(): Promise<StudioInvite[]> {
+    const res = await this.request<{ invites: StudioInvite[] | null }>('GET', '/v1/studio/invites');
+    return res.invites ?? [];
+  }
+
+  createStudioInvite(
+    role: 'editor' | 'viewer',
+    opts: { maxUses?: number; expiresInDays?: number } = {},
+  ): Promise<StudioInviteCreated> {
+    const body: Record<string, unknown> = { role };
+    if (opts.maxUses !== undefined) body.maxUses = opts.maxUses;
+    if (opts.expiresInDays !== undefined) body.expiresInDays = opts.expiresInDays;
+    return this.request<StudioInviteCreated>('POST', '/v1/studio/invites', body);
+  }
+
+  revokeStudioInvite(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/studio/invites/${encodeURIComponent(id)}`);
+  }
+
+  changeStudioMemberRole(userId: string, role: StudioRole): Promise<void> {
+    return this.request<void>('PATCH', `/v1/studio/members/${encodeURIComponent(userId)}`, { role });
+  }
+
+  removeStudioMember(userId: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/studio/members/${encodeURIComponent(userId)}`);
+  }
+
+  transferStudioOwnership(userId: string): Promise<void> {
+    return this.request<void>('POST', '/v1/studio/transfer-owner', { userId });
+  }
+
+  acceptStudioInvite(token: string): Promise<StudioMembership> {
+    return this.request<StudioMembership>('POST', '/v1/studio/invites/accept', { token });
   }
 
   /** Nhật ký hoạt động của tài khoản, mới nhất trước. `before` là `nextBefore` trang trước. */

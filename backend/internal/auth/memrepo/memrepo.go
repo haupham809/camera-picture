@@ -15,6 +15,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/account"
 	"github.com/hauph/camera/backend/internal/auth"
+	"github.com/hauph/camera/backend/internal/ids"
 )
 
 type Repo struct {
@@ -133,8 +134,10 @@ func (r *Repo) CreateUser(_ context.Context, email, name string, emailVerified b
 	defer r.mu.Unlock()
 
 	r.n++
+	// UUID như bản Postgres để các tầng kiểm định dạng id (album, lưu trữ) hành xử
+	// giống production khi chạy test trong bộ nhớ.
 	u := auth.User{
-		ID:            fmt.Sprintf("u-%03d", r.n),
+		ID:            ids.New(),
 		Email:         email,
 		EmailVerified: emailVerified,
 		Name:          name,

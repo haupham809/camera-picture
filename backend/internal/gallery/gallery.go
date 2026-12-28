@@ -36,6 +36,9 @@ var (
 	// ErrStorageOffline: chủ album đã gỡ quyền đọc kho ảnh. Ảnh vẫn còn, nên khách
 	// không được thấy câu trả lời giống hệt ảnh đã xoá.
 	ErrStorageOffline = errors.New("kho ảnh của nhiếp ảnh gia đang mất kết nối")
+	// ErrForbidden: thành viên studio thật nhưng vai trò không đủ. Người ngoài vẫn
+	// nhận ErrNotFound để không lộ tài nguyên có tồn tại.
+	ErrForbidden = errors.New("không đủ quyền")
 )
 
 // Share là một đường link đã chia sẻ. Không có trường nào chứa token thô.
@@ -206,6 +209,9 @@ type Repo interface {
 	// SharesOfOwner trả MỌI link của một chủ tài khoản, kể cả đã thu hồi hay hết hạn,
 	// để xác minh ảnh nghi rò rỉ chỉ đối chiếu trong link của chính người đó.
 	SharesOfOwner(ctx context.Context, ownerID string) ([]Share, error)
+	// ShareOwner trả chủ tài khoản của link; không có thì ErrNotFound. Dùng để
+	// phân quyền theo link trước khi đụng tới ownerID.
+	ShareOwner(ctx context.Context, shareID string) (string, error)
 	// RevokeShare idempotent: thu hồi lần hai giữ nguyên thời điểm lần đầu.
 	RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error
 	Feedback(ctx context.Context, ownerID, shareID string) (Feedback, error)

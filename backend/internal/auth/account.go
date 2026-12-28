@@ -227,6 +227,12 @@ func (s *Service) SignInWithOIDC(ctx context.Context, p Provider, idToken, nonce
 }
 
 // Configured cho biết phương thức đăng nhập có dùng được trên máy chủ này không.
+// UserByID trả hồ sơ cơ bản của một tài khoản. Dùng để hiển thị thành viên
+// studio; không lộ bí mật đăng nhập.
+func (s *Service) UserByID(ctx context.Context, id string) (User, error) {
+	return s.repo.UserByID(ctx, id)
+}
+
 func (s *Service) Configured(p Provider) bool {
 	_, ok := s.verifiers[p]
 	return ok
