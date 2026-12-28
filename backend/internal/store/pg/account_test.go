@@ -81,6 +81,8 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		 VALUES (:user, 'png', sha256('png'), 1, 1, now())`,
 		`INSERT INTO cameras (id, user_id, manufacturer, model, transport) VALUES (:camera, :user, 'Nikon', 'Z8', 'usb')`,
 		`INSERT INTO presets (id, user_id, name, version, body) VALUES (:preset, :user, 'Ấm', 1, '{"version": 1}')`,
+		`INSERT INTO export_recipes (id, user_id, name, long_edge, quality, watermark, watermark_logo, filename_pattern)
+		 VALUES (:row, :user, 'Bản in', 2048, 90, '© NAME', '{"position":"bottom-left","scale":0.22,"opacity":0.85}', '{goc}')`,
 		`INSERT INTO sessions (id, user_id, name, started_at) VALUES (:session, :user, 'Cưới của NAME', now())`,
 		`INSERT INTO images (id, session_id, client_id, filename, format, byte_size, captured_at, is_raw, camera_id, revision)
 		 VALUES (:image, :session, 'c', 'NAME.NEF', 'NEF', 1, now(), true, :camera, 1)`,

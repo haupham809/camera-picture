@@ -86,6 +86,21 @@ func (m *MemRepo) Get(_ context.Context, userID, id string) (Job, error) {
 	return Job{}, ErrNotFound
 }
 
+func (m *MemRepo) RunJobs(_ context.Context, userID, runID string) ([]Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Job{}
+	if runID == "" {
+		return out, nil
+	}
+	for _, j := range m.jobs {
+		if j.UserID == userID && j.Payload.RunID == runID {
+			out = append(out, j.Job)
+		}
+	}
+	return out, nil
+}
+
 func (m *MemRepo) Claim(context.Context) (Job, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -11,6 +11,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/imaging/watermark"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/recipe"
 )
 
 const (
@@ -28,6 +29,10 @@ type Deps struct {
 	// route khi đó trả 501 not_configured để giao diện ẩn nút.
 	Repo   Repo
 	Lookup Lookup
+	// Objects đọc file đã xuất của công thức để dựng ZIP. nil thì route ZIP trả 501.
+	Objects Objects
+	// Recipes là kho công thức xuất. nil thì các route công thức trả 501.
+	Recipes recipe.Repo
 	// Wake gọi sau khi xếp hàng, thường là Worker.Wake. Có thể nil.
 	Wake        func()
 	RequireAuth func(http.HandlerFunc) http.HandlerFunc
@@ -35,7 +40,10 @@ type Deps struct {
 	Log         *slog.Logger
 }
 
-type Handler struct{ d Deps }
+type Handler struct {
+	d    Deps
+	zips chan struct{}
+}
 
 func NewHandler(d Deps) *Handler {
 	if d.Wake == nil {
@@ -44,13 +52,14 @@ func NewHandler(d Deps) *Handler {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Handler{d}
+	return &Handler{d: d, zips: make(chan struct{}, maxRecipeZips)}
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/images/{id}/export", h.route(h.exportImage))
 	mux.HandleFunc("POST /v1/sessions/{id}/export", h.route(h.exportSession))
 	mux.HandleFunc("GET /v1/jobs/{id}", h.route(h.getJob))
+	h.registerRecipeRoutes(mux)
 }
 
 func (h *Handler) route(next func(w http.ResponseWriter, r *http.Request, userID, id string)) http.HandlerFunc {

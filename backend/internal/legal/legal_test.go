@@ -92,6 +92,7 @@ var disclosed = map[string]string{
 	"presets":                   "file .cube bạn tải lên",
 	"ai_results":                "số đo độ nét",
 	"jobs":                      "Việc xuất ảnh:",
+	"export_recipes":            "Công thức xuất:",
 	"delivery_profiles":         "Hồ sơ giao ảnh và logo:",
 	"user_watermark_logos":      "Hồ sơ giao ảnh và logo:",
 	"share_watermarks":          "Hồ sơ giao ảnh và logo:",

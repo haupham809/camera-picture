@@ -29,6 +29,8 @@ type world struct {
 	files  map[string][]byte
 	luts   map[string][]byte
 	stored []Stored
+	// logo là PNG logo studio trả cho công thức xuất; nil là chưa tải lên.
+	logo []byte
 
 	open  func(ctx context.Context) error // chèn lỗi hoặc chờ
 	repo  *MemRepo
@@ -113,6 +115,15 @@ func (w *world) HaldPNG(_ context.Context, _, id string) ([]byte, error) {
 		return b, nil
 	}
 	return nil, ErrNotFound
+}
+
+func (w *world) WatermarkLogo(context.Context, string) ([]byte, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.logo == nil {
+		return nil, ErrNotFound
+	}
+	return w.logo, nil
 }
 
 func (w *world) store(_ context.Context, s Stored) error {
