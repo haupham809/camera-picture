@@ -7,7 +7,7 @@
 | Đợt | 3 |
 | Migration được cấp | — |
 | Vùng file chính | mobile/ios/fastlane, docs |
-| Pull request | — |
+| Pull request | #44 |
 
 ## Vì sao
 
