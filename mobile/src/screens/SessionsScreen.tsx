@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { ClientInput } from '../api/client';
 import { Button, Card, Field, Input, Notice, Pill } from '../ui/components';
 import { useAction } from '../ui/useAction';
 import { colors, HIT_SIZE, radius, spacing, typography } from '../ui/theme';
 import { EmptyState } from '../ui/components';
-import type { SessionView } from './types';
+import { ClientChooser } from './ClientChooser';
+import type { ClientView, SessionView } from './types';
 
 /**
  * Danh sách buổi chụp.
@@ -28,13 +30,16 @@ export function SessionsScreen({
   onSearch,
   onRename,
   onDelete,
+  clients = [],
+  onCreateClient,
+  onOpenClients,
 }: {
   sessions: SessionView[];
   loading?: boolean;
   onOpenSession: (id: string) => void;
   onOpenSettings: () => void;
   /** Ném lỗi khi hỏng: form giữ nguyên chữ đã gõ để thử lại. */
-  onCreateSession?: (name: string, client: string) => Promise<void>;
+  onCreateSession?: (name: string, client: string, clientId?: string) => Promise<void>;
   error?: string | null;
   onRetry?: () => void;
   hasMore?: boolean;
@@ -42,9 +47,13 @@ export function SessionsScreen({
   onLoadMore?: () => void;
   query?: string;
   onSearch?: (query: string) => void;
-  /** Cả hai ném lỗi khi hỏng. */
-  onRename?: (id: string, name: string, client: string) => Promise<void>;
+  /** Cả hai ném lỗi khi hỏng. `clientId` null nghĩa là gỡ liên kết khách. */
+  onRename?: (id: string, name: string, client: string, clientId?: string | null) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
+  /** Sổ khách để chọn khi tạo/sửa buổi chụp. */
+  clients?: readonly ClientView[];
+  onCreateClient?: (input: ClientInput) => Promise<ClientView>;
+  onOpenClients?: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [managing, setManaging] = useState<string | null>(null);
@@ -56,9 +65,16 @@ export function SessionsScreen({
           <Text style={s.title}>Buổi chụp</Text>
           <Text style={s.sub}>{loading ? 'đang tải…' : `${sessions.length}${hasMore ? '+' : ''} buổi`}</Text>
         </View>
-        <Pressable onPress={onOpenSettings} style={s.iconBtn} accessibilityLabel="Cài đặt">
-          <Text style={s.icon}>⚙</Text>
-        </Pressable>
+        <View style={s.headerActions}>
+          {onOpenClients ? (
+            <Pressable onPress={onOpenClients} style={s.clientsBtn} accessibilityRole="button" accessibilityLabel="Sổ khách hàng">
+              <Text style={s.clientsBtnText}>Khách</Text>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={onOpenSettings} style={s.iconBtn} accessibilityLabel="Cài đặt">
+            <Text style={s.icon}>⚙</Text>
+          </Pressable>
+        </View>
       </View>
 
       {error ? (
@@ -72,7 +88,12 @@ export function SessionsScreen({
           danh sách là chỗ không ai cuộn tới. */}
       <View style={s.banner}>
         {creating && onCreateSession ? (
-          <NewSessionForm onSubmit={onCreateSession} onCancel={() => setCreating(false)} />
+          <NewSessionForm
+            onSubmit={onCreateSession}
+            onCancel={() => setCreating(false)}
+            clients={clients}
+            onCreateClient={onCreateClient}
+          />
         ) : (
           <Button
             label="Buổi chụp mới"
@@ -113,6 +134,8 @@ export function SessionsScreen({
               onRename={onRename}
               onDelete={onDelete}
               onClose={() => setManaging(null)}
+              clients={clients}
+              onCreateClient={onCreateClient}
             />
           ) : (
             <View style={[s.row, item.live && s.rowLive]}>
@@ -193,14 +216,19 @@ function ManageSession({
   onRename,
   onDelete,
   onClose,
+  clients,
+  onCreateClient,
 }: {
   session: SessionView;
-  onRename: (id: string, name: string, client: string) => Promise<void>;
+  onRename: (id: string, name: string, client: string, clientId?: string | null) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onClose: () => void;
+  clients: readonly ClientView[];
+  onCreateClient?: (input: ClientInput) => Promise<ClientView>;
 }) {
   const [name, setName] = useState(session.name);
   const [client, setClient] = useState(session.client);
+  const [clientId, setClientId] = useState<string | null>(session.clientId ?? null);
   const [confirming, setConfirming] = useState(false);
   const save = useAction();
   const remove = useAction();
@@ -211,7 +239,7 @@ function ManageSession({
       return;
     }
     void save.run(async () => {
-      await onRename(session.id, name.trim(), client.trim());
+      await onRename(session.id, name.trim(), clientId ? '' : client.trim(), clientId);
       onClose();
     });
   };
@@ -240,14 +268,15 @@ function ManageSession({
       <Field label="Tên buổi chụp">
         <Input value={name} onChangeText={setName} aria-label="Tên buổi chụp" />
       </Field>
-      <Field label="Khách hàng (không bắt buộc)">
-        <Input
-          value={client}
-          onChangeText={setClient}
-          onSubmitEditing={submit}
-          aria-label="Khách hàng, không bắt buộc"
-        />
-      </Field>
+      <ClientChooser
+        clients={clients}
+        selectedId={clientId}
+        onSelect={setClientId}
+        freeText={client}
+        onFreeTextChange={setClient}
+        onCreateClient={onCreateClient}
+        disabled={save.busy}
+      />
       {save.error ? <Notice tone="danger">{save.error}</Notice> : null}
       <Button label="Lưu" loading={save.busy} onPress={submit} />
       <Button label="Đóng" variant="ghost" disabled={save.busy} onPress={onClose} />
@@ -259,12 +288,17 @@ function ManageSession({
 function NewSessionForm({
   onSubmit,
   onCancel,
+  clients,
+  onCreateClient,
 }: {
-  onSubmit: (name: string, client: string) => Promise<void>;
+  onSubmit: (name: string, client: string, clientId?: string) => Promise<void>;
   onCancel: () => void;
+  clients: readonly ClientView[];
+  onCreateClient?: (input: ClientInput) => Promise<ClientView>;
 }) {
   const [name, setName] = useState('');
   const [client, setClient] = useState('');
+  const [clientId, setClientId] = useState<string | null>(null);
   const { busy, error, setError, run } = useAction();
 
   const submit = () => {
@@ -272,7 +306,7 @@ function NewSessionForm({
       setError('Hãy đặt tên cho buổi chụp.');
       return;
     }
-    void run(() => onSubmit(name.trim(), client.trim()));
+    void run(() => onSubmit(name.trim(), clientId ? '' : client.trim(), clientId ?? undefined));
   };
 
   return (
@@ -280,9 +314,15 @@ function NewSessionForm({
       <Field label="Tên buổi chụp">
         <Input value={name} onChangeText={setName} placeholder="Tiệc cưới Minh & Lan" autoFocus />
       </Field>
-      <Field label="Khách hàng (không bắt buộc)">
-        <Input value={client} onChangeText={setClient} onSubmitEditing={submit} />
-      </Field>
+      <ClientChooser
+        clients={clients}
+        selectedId={clientId}
+        onSelect={setClientId}
+        freeText={client}
+        onFreeTextChange={setClient}
+        onCreateClient={onCreateClient}
+        disabled={busy}
+      />
       {error ? <Notice tone="danger">{error}</Notice> : null}
       <Button label="Tạo và mở" loading={busy} onPress={submit} />
       <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onCancel} />
@@ -302,8 +342,20 @@ const s = StyleSheet.create({
   },
   title: { ...typography.title },
   sub: { ...typography.caption, marginTop: 2 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   iconBtn: { padding: spacing.sm },
   icon: { fontSize: 20, color: colors.textMuted },
+  clientsBtn: {
+    minHeight: HIT_SIZE,
+    paddingHorizontal: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  clientsBtnText: { ...typography.label, color: colors.text },
 
   banner: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md, gap: spacing.sm },
 

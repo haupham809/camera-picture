@@ -1,4 +1,4 @@
-import type { EditRecord, ImageRecord } from '../api/client';
+import type { Client, EditRecord, ImageRecord, SessionSummary } from '../api/client';
 import type { Adjustments } from '../color/adjust';
 import { isNeutralCrop, type Crop } from '../color/crop';
 import { effectiveLook } from '../state/look';
@@ -51,9 +51,36 @@ export interface SessionView {
   id: string;
   name: string;
   client: string;
+  /** Khách trong sổ khách hàng (nếu đã gắn), để form sửa biết đang chọn ai. */
+  clientId?: string;
   date: string;
   shots: number;
   live: boolean;
+}
+
+export function toSessionView(s: SessionSummary, live = false): SessionView {
+  return {
+    id: s.ID,
+    name: s.Name,
+    client: s.ClientName,
+    ...(s.ClientID ? { clientId: s.ClientID } : {}),
+    date: new Date(s.StartedAt).toLocaleDateString('vi-VN'),
+    shots: s.ShotCount ?? 0,
+    live,
+  };
+}
+
+/** Khách trong sổ khách hàng, dạng màn hình dùng. Văn bản thuần — không HTML. */
+export interface ClientView {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  note: string;
+}
+
+export function toClientView(c: Client): ClientView {
+  return { id: c.ID, name: c.Name, phone: c.Phone, email: c.Email, note: c.Note };
 }
 
 export interface CameraView {
