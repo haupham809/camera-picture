@@ -213,6 +213,7 @@ export function ShareScreen({
           canPick: !!tracePicker,
           onRun: () => void leakTrace.run(),
         }}
+        insights={{ load: api.getShareInsights }}
       />
     </Frame>
   );
