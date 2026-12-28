@@ -137,6 +137,35 @@ type Feedback struct {
 	Comments   []Comment
 }
 
+// InsightEvent là một lượt khách mở ảnh lớn đã kết thúc.
+type InsightEvent struct {
+	ImageID string
+	Reopen  bool
+	DwellMs int64
+}
+
+// InsightCaps là trần cộng dồn của một ảnh trong một link. Chặn ở tầng lưu để
+// một người gửi lặp hay đồng hồ máy sai không đẩy con số lên vô hạn.
+type InsightCaps struct {
+	MaxOpens, MaxReopen int
+	MaxDwellMs          int64
+}
+
+// ImageInsight là tổng hợp của một ảnh mà link hiện vẫn cho khách thấy.
+type ImageInsight struct {
+	ImageID, Filename string
+	Opens, Reopen     int
+	DwellMs           int64
+}
+
+// InsightReport là thống kê chủ album đọc được. Photos gồm MỌI ảnh link hiện cho
+// thấy (kể cả ảnh chưa ai mở, Opens=0 để nhận ra ảnh bị bỏ qua); Hidden là số ảnh
+// đã có số liệu nhưng không còn lọt bộ lọc hoặc đã bị xoá.
+type InsightReport struct {
+	Photos []ImageInsight
+	Hidden int
+}
+
 // Cursor là vị trí trong thứ tự (CapturedAt, ID). Phân trang theo khoá chứ không
 // theo OFFSET: ảnh có thể bị loại giữa hai lần tải trang, và OFFSET sẽ nhảy cóc.
 type Cursor struct {
@@ -186,6 +215,12 @@ type Repo interface {
 	// RevokeShare idempotent: thu hồi lần hai giữ nguyên thời điểm lần đầu.
 	RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error
 	Feedback(ctx context.Context, ownerID, shareID string) (Feedback, error)
+
+	// AddInsights cộng dồn lượt mở/thời gian vào tổng hợp của link. Ảnh không còn
+	// lọt bộ lọc hoặc không thuộc buổi chụp của link bị bỏ qua, không tạo dòng.
+	AddInsights(ctx context.Context, s Share, events []InsightEvent, caps InsightCaps, at time.Time) error
+	// Insights chỉ trả cho chủ link; người khác ErrNotFound.
+	Insights(ctx context.Context, ownerID, shareID string) (InsightReport, error)
 
 	// WatermarkLogo trả logo hiện tại của tài khoản, ErrNotFound nếu chưa có.
 	WatermarkLogo(ctx context.Context, ownerID string) (WatermarkLogo, error)

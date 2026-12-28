@@ -434,6 +434,29 @@ async function featureTests(c: ApiClient) {
   check('danh sách link có số liệu', listed?.id === share.id && listed.favouriteCount === 1 && listed.commentCount === 1,
     JSON.stringify(listed));
 
+  // Thấu hiểu khách xem: trang khách gửi lô sự kiện + nhịp đang xem, chủ album đọc được.
+  const insightPost = (path: string, body: unknown) =>
+    fetch(`${base}/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+  const viewBatch = await insightPost('insights', {
+    events: [
+      { imageId: id(0), reopen: false, dwellMs: 2500 },
+      { imageId: id(1), reopen: false, dwellMs: 999999 },
+    ],
+  });
+  const beat = await insightPost('presence', { viewer: 'khach-itest-1', imageId: id(0) });
+  check('trang khách gửi được sự kiện xem và nhịp đang xem', viewBatch.status === 204 && beat.status === 204,
+    `HTTP ${viewBatch.status}, ${beat.status}`);
+  const stats = await api.getShareInsights(share.id);
+  const watched = stats.photos.find(p => p.imageId === id(0));
+  const capped = stats.photos.find(p => p.imageId === id(1));
+  check('chủ album đọc được thống kê khách xem ảnh',
+    watched?.opens === 1 && watched.dwellMs === 2500 && capped?.dwellMs === 120000 &&
+      stats.totals.opens === 2 && stats.totals.dwellMs === 122500 &&
+      stats.watching.count === 1 && stats.watching.images[0]?.imageId === id(0),
+    JSON.stringify(stats));
+
   // Album có màu và đóng dấu: ảnh khách nhận phải KHÁC bản gốc, và khác nhau theo chỉnh sửa.
   const photo = async (token: string, imageId: string) => {
     const res = await fetch(`${BASE}/g/${token}/photos/${imageId}/image/preview`);
@@ -538,6 +561,10 @@ async function featureTests(c: ApiClient) {
 
   await api.revokeShare(share.id);
   check('thu hồi xong khách không vào được', !(await fetch(base)).ok);
+  const deadBatch = await insightPost('insights', { events: [{ imageId: id(0), reopen: false, dwellMs: 10 }] });
+  const deadBeat = await insightPost('presence', { viewer: 'khach-itest-1', imageId: id(0) });
+  check('thu hồi xong không gửi được sự kiện xem hay nhịp đang xem',
+    deadBatch.status === 404 && deadBeat.status === 404, `HTTP ${deadBatch.status}, ${deadBeat.status}`);
   check('link đã thu hồi hiện đúng trạng thái', !!(await api.listShares(session.ID)).find(x => x.id === share.id)?.revokedAt);
 
   console.log('\nAlbum trực tiếp');

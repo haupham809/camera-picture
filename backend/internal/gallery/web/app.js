@@ -44,6 +44,43 @@
 
   const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+  // ---- đo mức chú ý (fire-and-forget) ----
+  const meter = insights.createTracker(() => Date.now());
+  const viewerKey = insights.newViewerId(typeof crypto !== 'undefined' ? crypto : null);
+
+  // Không bao giờ báo lỗi hay hiện toast: mất số liệu còn hơn làm hỏng trang khách.
+  function insightPost(path, body, beacon) {
+    try {
+      if (beacon && navigator.sendBeacon) {
+        const blob = new Blob([body], { type: 'application/json' });
+        if (navigator.sendBeacon(base + path, blob)) return;
+      }
+      fetch(base + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        credentials: 'same-origin',
+        keepalive: true,
+        cache: 'no-store',
+      }).catch(() => {});
+    } catch { /* trang phải sống tiếp */ }
+  }
+
+  function flushInsights(beacon) {
+    for (;;) {
+      const batch = meter.takeBatch();
+      if (!batch) return;
+      insightPost('/insights', batch.body, beacon);
+    }
+  }
+
+  // Nhịp "đang xem" chỉ gửi khi tab đang hiện; máy chủ tự hết hạn nếu không có nhịp.
+  function touchPresence() {
+    if (document.hidden || $('gallery').hidden) return;
+    const p = state.index >= 0 ? state.photos[state.index] : null;
+    insightPost('/presence', insights.presenceBody(viewerKey, p ? p.id : ''), false);
+  }
+
   // Trả true nếu lỗi đã đổi cả màn hình (hết phiên), không cần báo gì thêm.
   function handled(err) {
     if (err.code === 'password_required') {
@@ -103,6 +140,7 @@
       document.title = info.title || 'Album ảnh';
       $('downloads').hidden = $('download-one').hidden = !info.download;
       show('gallery');
+      touchPresence();
       if (focus) $('title').focus();
       await reload();
       startLive();
@@ -432,12 +470,16 @@
   // Tab ẩn thì dừng hẳn nhịp hỏi ảnh mới và nhịp trình chiếu; hiện lại thì hỏi ngay.
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) {
+      meter.pause();
+      flushInsights(true);
       clearTimeout(liveState.timer);
       liveState.timer = 0;
       clearTimeout(presentState.timer);
       presentState.timer = 0;
       return;
     }
+    meter.resume();
+    touchPresence();
     if (liveState.on) pollLive(liveState.epoch);
     if (presentState.open) presentSchedule();
     if (!state.selection || $('gallery').hidden) return;
@@ -562,8 +604,11 @@
   }
 
   viewer.addEventListener('close', () => {
+    meter.finish();
+    flushInsights(false);
     const t = state.tiles[state.index];
     state.index = -1;
+    touchPresence();
     photo.removeAttribute('src');
     if (history.state?.viewer) history.back();
     // Trả tiêu điểm về đúng ảnh vừa xem, không phải ảnh đã mở lúc đầu.
@@ -575,7 +620,15 @@
   function showPhoto(i) {
     const p = state.photos[i];
     if (!p) return;
+    if (meter.active() !== p.id) {
+      if (meter.active()) {
+        meter.finish();
+        if (meter.pendingCount() >= insights.MAX_BATCH) flushInsights(false);
+      }
+      meter.start(p.id);
+    }
     state.index = i;
+    touchPresence();
     photo.alt = label(p, i);
     loadPhoto(p);
     renderHeart($('fav'), p);
@@ -1101,6 +1154,23 @@
       button.disabled = false;
     }
   });
+
+  // Trang bị ẩn/đóng giữa lúc đang xem: chốt lượt xem còn dở và gửi bằng beacon
+  // để request kịp rời trình duyệt; trình duyệt khôi phục lại thì mở lượt mới.
+  addEventListener('pagehide', () => {
+    meter.finish();
+    flushInsights(true);
+  });
+  addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    const p = state.index >= 0 ? state.photos[state.index] : null;
+    if (p) meter.start(p.id);
+    touchPresence();
+  });
+  setInterval(() => {
+    if (!document.hidden) flushInsights(false);
+  }, insights.FLUSH_EVERY);
+  setInterval(touchPresence, insights.PRESENCE_EVERY);
 
   start(false);
 })();

@@ -292,6 +292,7 @@ func TestOwnerRoutesAreProtected(t *testing.T) {
 		for _, rt := range [][2]string{
 			{"POST", "/v1/sessions/" + e.sess + "/shares"}, {"GET", "/v1/sessions/" + e.sess + "/shares"},
 			{"DELETE", "/v1/shares/" + sh.ID}, {"GET", "/v1/shares/" + sh.ID + "/feedback"},
+			{"GET", "/v1/shares/" + sh.ID + "/insights"},
 			{"POST", "/v1/sessions/rac/shares"}, {"DELETE", "/v1/shares/rac"},
 		} {
 			e.guest().want(401, rt[0], rt[1], "")
@@ -341,6 +342,8 @@ func TestUniform404(t *testing.T) {
 			{"GET", "/download", "", "text/html"}, {"GET", "/photos/" + img + "/download", "", "*/*"},
 			{"PUT", "/photos/" + img + "/favourite", "", "*/*"}, {"GET", "/photos/" + img + "/comments", "", "*/*"},
 			{"POST", "/photos/" + img + "/comments", `{"text":"x"}`, "*/*"}, {"GET", "/khong-co", "", "*/*"},
+			{"POST", "/insights", `{"events":[{"imageId":"` + img + `","dwellMs":100}]}`, "*/*"},
+			{"POST", "/presence", `{"viewer":"khach-mot","imageId":""}`, "*/*"},
 		} {
 			var first string
 			for _, tok := range []string{wrong, revoked.Token, expired.Token, "ngan", strings.Repeat("!", 43)} {
