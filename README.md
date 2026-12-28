@@ -90,6 +90,7 @@ deploy/                 Production trên một máy chủ: compose, Caddy, sao l
 docs/van-hanh.md        Sổ tay triển khai và xử lý sự cố
 docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration nào
 docs/release.md         Cấu hình phát hành, trang pháp lý, nhãn riêng tư
+docs/store-submission.md Hồ sơ App Store, ảnh chụp màn hình, đẩy TestFlight
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
 docs/tags.md            Hợp đồng thẻ ảnh và luật chuẩn hoá
 docs/contact-sheet.md   Bảng ghép ảnh (contact sheet) do server dựng

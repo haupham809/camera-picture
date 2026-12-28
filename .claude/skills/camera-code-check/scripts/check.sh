@@ -277,8 +277,10 @@ while IFS= read -r f; do
   case "$base_lower" in
     *.nef|*.nrw|*.cr2|*.cr3|*.arw|*.raf|*.dng|*.orf|*.rw2|*.pef|*.srw|*.x3f)
       reason="file RAW" ;;
-    *.pem|*.p12|*.mobileprovision|*.key|*.keystore|*.jks)
+    *.pem|*.p12|*.mobileprovision|*.provisionprofile|*.p8|*.cer|*.key|*.keystore|*.jks)
       reason="secret/chứng thư" ;;
+    *.ipa|*.xcarchive)
+      reason="gói build/ký" ;;
     *.onnx|*.pt|*.pth|*.safetensors)
       reason="model weights" ;;
     .env)
