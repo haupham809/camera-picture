@@ -55,6 +55,7 @@ export interface GridTools {
   onExport: (ids: string[] | null) => void;
   onSuggest: () => void;
   onShare: () => void;
+  onStats: () => void;
   onRename: () => void;
   /** Số link khách đã chốt, để thấy được cả khi bản chốt tới lúc app đang tắt. */
   submitted?: number;
@@ -216,6 +217,10 @@ export function TetherScreen({
             label={tools.submitted ? `Chia sẻ cho khách (${tools.submitted} link đã chốt ảnh)` : 'Chia sẻ cho khách'}
             off={tools.off.shares}
             onPress={openMenuItem(tools.onShare)}
+          />
+          <MenuItem
+            label="Thống kê buổi chụp"
+            onPress={openMenuItem(tools.onStats)}
           />
           <MenuItem
             label="Đổi tên hàng loạt"
