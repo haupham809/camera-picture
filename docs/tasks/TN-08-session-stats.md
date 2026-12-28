@@ -79,9 +79,18 @@ Biết ống kính, ISO nào dùng nhiều và tỉ lệ giữ ảnh để chọ
 - `bash .claude/skills/camera-code-check/scripts/check.sh --full`: ĐẠT (gofmt, vet,
   tsc, typecheck, luật Cascable/RAW/HALD/commit/migration).
 - `preview/itest.ts` với server thật cổng 8461 (Postgres + MinIO, `ITEST_STRICT=1`):
-  **311 đạt, 0 hỏng, 0 bỏ qua**, gồm 9 mục thống kê (buổi rỗng, mảng `[]`, giữ/loại/
-  cờ, missing EXIF, ISO chuỗi không đoán, bucket, giờ UTC, người ngoài 404); đã kill
-  server theo pid sau khi chạy.
+  trước merge **311 đạt, 0 hỏng, 0 bỏ qua**, gồm 9 mục thống kê (buổi rỗng, mảng
+  `[]`, giữ/loại/cờ, missing EXIF, ISO chuỗi không đoán, bucket, giờ UTC, người ngoài
+  404); đã kill server theo pid sau khi chạy.
+- Gộp `origin/develop` (TN-06 sổ khách hàng) vào nhánh: chỉ xung đột
+  `preview/package.json`, giữ cả `clients-test.ts` và đặt `session-stats-test.ts`
+  cuối `scripts.test`; các file dùng chung khác auto-merge không mất phía nào. Trên
+  cây đã merge: `mobile npx tsc --noEmit`, `preview npm test` (gồm `clients-test.ts`
+  49 mục và `session-stats-test.ts` 46 mục), `npm run typecheck`, `vite build` đều
+  đạt; `itest.ts` `ITEST_STRICT=1` với server thật: **337 đạt, 0 hỏng, 0 bỏ qua**;
+  `go test -p 2 -count=1 -race -timeout 20m -v ./...`: **42 gói `ok`** (17 gói không
+  có test), **0 `--- SKIP`**, 0 FAIL, 0 DATA RACE (test 5.000 ảnh: 37 ms, 1 truy
+  vấn); `check.sh --full`: ĐẠT.
 
 **CHƯA kiểm chứng**
 
