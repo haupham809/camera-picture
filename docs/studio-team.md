@@ -36,6 +36,8 @@ Studio là một nhóm người dùng chung buổi chụp, ảnh, preset, link a
 | Xem trạng thái việc xuất | ✓ | ✓ | ✓ |
 | Xem công thức xuất, trạng thái việc xuất và tải ZIP bản xuất | ✓ | ✓ | ✓ |
 | Tạo/sửa/xoá công thức xuất, xếp lượt xuất theo công thức | ✓ | ✓ | ✗ |
+| Xem sổ khách hàng (danh sách, chi tiết, buổi chụp của khách) | ✓ | ✓ | ✓ |
+| Tạo/sửa/xoá khách, gắn/gỡ buổi chụp với khách | ✓ | ✓ | ✗ |
 | Xem thành viên studio | ✓ | ✓ | ✓ |
 | Tạo/thu hồi lời mời, đổi vai trò, xoá thành viên, chuyển quyền chủ | ✓ | ✗ | ✗ |
 

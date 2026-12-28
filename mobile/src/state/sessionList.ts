@@ -42,12 +42,14 @@ export class SessionList extends Observable<SessionListState> {
   }
 
   /** Ném lỗi khi hỏng, để form giữ nguyên chữ đã gõ. */
-  async rename(id: string, name: string, clientName: string): Promise<void> {
-    const saved = await this.client.renameSession(id, name, clientName);
-    // Chỉ thay tên: bản trả về không có số ảnh.
+  async rename(id: string, name: string, clientName: string, clientId?: string | null): Promise<void> {
+    const saved = await this.client.renameSession(id, name, clientName, clientId);
+    // Chỉ thay tên/khách: bản trả về không có số ảnh.
     this.set({
       sessions: this.getSnapshot().sessions.map(s =>
-        s.ID === id ? { ...s, Name: saved.Name, ClientName: saved.ClientName } : s,
+        s.ID === id
+          ? { ...s, Name: saved.Name, ClientName: saved.ClientName, ClientID: saved.ClientID }
+          : s,
       ),
     });
     this.refreshIfLoading();

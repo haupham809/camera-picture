@@ -43,6 +43,9 @@ const (
 	DefaultSessionLimit = 50
 	MaxSessionLimit     = 200
 
+	DefaultClientLimit = 50
+	MaxClientLimit     = 200
+
 	// EditHistoryKeep là số phiên bản chỉnh sửa giữ lại cho mỗi ảnh. Mỗi lần kéo
 	// thanh trượt là một trạng thái mới, nên không chặn thì bảng lịch sử lớn theo
 	// cấp số nhân của số lần chỉnh sửa, không theo số ảnh.
@@ -62,12 +65,33 @@ type Session struct {
 	UserID     string
 	Name       string
 	ClientName string
-	StartedAt  time.Time
+	// ClientID trỏ tới sổ khách; rỗng là buổi chụp chỉ có tên khách tự do như cũ.
+	ClientID  string `json:"ClientID,omitempty"`
+	StartedAt time.Time
 	// Revision là đồng hồ logic của buổi chụp. Xem chú thích trong
 	// migrations/0001_init.sql về việc vì sao không dùng timestamp.
 	Revision int64
 	// Look là màu cho ảnh chụp tiếp; nil là không đặt.
 	Look *protocol.Look
+}
+
+// Client là một khách trong sổ khách hàng của nhiếp ảnh gia.
+type Client struct {
+	ID        string
+	UserID    string
+	Name      string
+	Phone     string
+	Email     string
+	Note      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// ClientCursor trỏ tới khách CUỐI của trang trước (created_at, id), cùng lý do với
+// SessionCursor: hai khách tạo cùng mili giây là có thật.
+type ClientCursor struct {
+	CreatedAt time.Time
+	ID        string
 }
 
 // Camera là một thân máy đã ghép nối với tài khoản.
@@ -101,6 +125,18 @@ func ClampSessionLimit(n int) int {
 		return DefaultSessionLimit
 	case n > MaxSessionLimit:
 		return MaxSessionLimit
+	default:
+		return n
+	}
+}
+
+// ClampClientLimit đặt ở đây để mọi bản triển khai phân trang giống hệt nhau.
+func ClampClientLimit(n int) int {
+	switch {
+	case n <= 0:
+		return DefaultClientLimit
+	case n > MaxClientLimit:
+		return MaxClientLimit
 	default:
 		return n
 	}
@@ -149,8 +185,17 @@ type Store interface {
 	// và dấu (xem SearchWords). Rỗng là không lọc.
 	ListSessions(ctx context.Context, userID, query string, limit int, before *SessionCursor) ([]SessionSummary, error)
 	CreateSession(ctx context.Context, userID, name, clientName string, startedAt time.Time) (Session, error)
+	// CreateSessionWithClient như CreateSession, nhưng gắn luôn vào một khách trong
+	// CÙNG giao dịch. clientID rỗng thì tương đương CreateSession.
+	CreateSessionWithClient(ctx context.Context, userID, name, clientName, clientID string, startedAt time.Time) (Session, error)
 	GetSession(ctx context.Context, sessionID string) (Session, error)
 	RenameSession(ctx context.Context, sessionID, name, clientName string) (Session, error)
+	// UpdateSession đổi tên và tên khách; clientID nil giữ liên kết hiện có, trỏ vào
+	// chuỗi rỗng để gỡ, trỏ vào id để gắn (tên khách lấy theo khách đã chọn).
+	UpdateSession(ctx context.Context, sessionID, name, clientName string, clientID *string) (Session, error)
+	// SetSessionClient gắn buổi chụp vào một khách (clientID rỗng: gỡ liên kết).
+	// Xoá khách không gọi hàm này: FK ON DELETE SET NULL tự gỡ.
+	SetSessionClient(ctx context.Context, sessionID, clientID string) (Session, error)
 	// SetSessionLook đặt màu cho ảnh chụp tiếp; nil là tắt.
 	//
 	// Ảnh đã có trong buổi KHÔNG đổi: mỗi ảnh nhận màu đang đặt vào lúc
@@ -162,6 +207,21 @@ type Store interface {
 	// Khác xoá từng ảnh, ở đây không cần giữ bia mộ: client đang mở buổi chụp này sẽ
 	// nhận 404 cho cả buổi. File trong Drive của người dùng không bị đụng tới.
 	DeleteSession(ctx context.Context, sessionID string) error
+
+	// --- sổ khách hàng ---
+
+	// CreateClient tạo một khách; dữ liệu đã chuẩn hoá ở internal/clients.
+	CreateClient(ctx context.Context, userID, name, phone, email, note string) (Client, error)
+	// GetClient trả một khách theo id; tầng HTTP tự kiểm UserID để người khác nhận 404.
+	GetClient(ctx context.Context, clientID string) (Client, error)
+	// ListClients trả khách của người dùng, mới nhất trước. query lọc theo tên, điện
+	// thoại, email và ghi chú theo từng từ, không phân biệt hoa thường và dấu.
+	ListClients(ctx context.Context, userID, query string, limit int, before *ClientCursor) ([]Client, error)
+	UpdateClient(ctx context.Context, clientID, name, phone, email, note string) (Client, error)
+	// DeleteClient xoá khách và để các buổi chụp lại, chỉ gỡ liên kết (client_name giữ nguyên).
+	DeleteClient(ctx context.Context, clientID string) error
+	// ListClientSessions trả các buổi chụp gắn với khách, mới nhất trước.
+	ListClientSessions(ctx context.Context, userID, clientID string) ([]SessionSummary, error)
 
 	// RegisterCamera ghi nhận một thân máy và trả về bản ghi của nó.
 	//

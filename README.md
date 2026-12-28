@@ -593,6 +593,7 @@ Bốn năng lực quản lý ảnh chạy ở cả server và app:
 - **Đổi tên hàng loạt** — đặt tên ảnh của cả buổi chụp theo mẫu (`{ten}`, `{ngay}`, `{so}`, `{goc}`), nguyên tử trong một giao dịch, tên mới đồng bộ qua revision: [docs/batch-rename.md](docs/batch-rename.md).
 - **Bảng ghép ảnh** — server dựng một ảnh JPEG dạng lưới cho buổi chụp (có nhãn tên ảnh, sao/cờ), app tải qua module native rồi mở chia sẻ: [docs/contact-sheet.md](docs/contact-sheet.md).
 - **Nhật ký hoạt động** — ghi các thao tác bảo mật của tài khoản (đăng nhập, bật/tắt TOTP, xoá buổi chụp, tạo/xoá preset…) theo kiểu best-effort và hiển thị trong Cài đặt: [docs/audit-log.md](docs/audit-log.md).
+- **Sổ khách hàng** — tên, điện thoại, email, ghi chú; gắn nhiều buổi chụp với một khách; xoá khách không xoá buổi chụp: [docs/clients.md](docs/clients.md).
 
 ## Trạng thái
 

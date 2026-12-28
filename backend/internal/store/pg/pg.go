@@ -38,27 +38,16 @@ func NewStore(pool *pgxpool.Pool, now func() time.Time) *Store {
 }
 
 func (s *Store) CreateSession(ctx context.Context, userID, name, clientName string, startedAt time.Time) (store.Session, error) {
-	sess := store.Session{
-		ID: ids.New(), UserID: userID, Name: name,
-		ClientName: clientName, StartedAt: startedAt,
-	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO sessions (id, user_id, name, client_name, started_at, revision)
-		VALUES ($1, $2, $3, $4, $5, 0)`,
-		sess.ID, userID, name, nullIfEmpty(clientName), startedAt)
-	if err != nil {
-		return store.Session{}, fmt.Errorf("tạo buổi chụp: %w", err)
-	}
-	return sess, nil
+	return s.CreateSessionWithClient(ctx, userID, name, clientName, "", startedAt)
 }
 
 func (s *Store) GetSession(ctx context.Context, sessionID string) (store.Session, error) {
 	var sess store.Session
-	var clientName *string
+	var clientName, clientID *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, user_id, name, client_name, started_at, revision, look
+		SELECT id, user_id, name, client_name, client_id, started_at, revision, look
 		FROM sessions WHERE id = $1`, sessionID).
-		Scan(&sess.ID, &sess.UserID, &sess.Name, &clientName, &sess.StartedAt, &sess.Revision, &sess.Look)
+		Scan(&sess.ID, &sess.UserID, &sess.Name, &clientName, &clientID, &sess.StartedAt, &sess.Revision, &sess.Look)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.Session{}, store.ErrNotFound
 	}
@@ -72,6 +61,9 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (store.Session
 	}
 	if clientName != nil {
 		sess.ClientName = *clientName
+	}
+	if clientID != nil {
+		sess.ClientID = *clientID
 	}
 	return sess, nil
 }
@@ -90,7 +82,7 @@ func (s *Store) ListSessions(ctx context.Context, userID, query string, limit in
 	// LIMIT nằm trong truy vấn con để chỉ đếm ảnh cho đúng trang đang trả về, không
 	// phải cho mọi buổi chụp người dùng từng có.
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id, p.user_id, p.name, p.client_name, p.started_at, p.revision, p.look,
+		SELECT p.id, p.user_id, p.name, p.client_name, p.client_id, p.started_at, p.revision, p.look,
 		       (SELECT count(*) FROM images i WHERE i.session_id = p.id AND i.deleted_at IS NULL)
 		FROM (
 			SELECT * FROM sessions
@@ -112,13 +104,16 @@ func (s *Store) ListSessions(ctx context.Context, userID, query string, limit in
 	out := []store.SessionSummary{}
 	for rows.Next() {
 		var sess store.SessionSummary
-		var clientName *string
-		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.Name, &clientName,
+		var clientName, clientID *string
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.Name, &clientName, &clientID,
 			&sess.StartedAt, &sess.Revision, &sess.Look, &sess.ShotCount); err != nil {
 			return nil, fmt.Errorf("đọc dòng buổi chụp: %w", err)
 		}
 		if clientName != nil {
 			sess.ClientName = *clientName
+		}
+		if clientID != nil {
+			sess.ClientID = *clientID
 		}
 		out = append(out, sess)
 	}
@@ -137,18 +132,7 @@ func foldSQL(expr string) string {
 }
 
 func (s *Store) RenameSession(ctx context.Context, sessionID, name, clientName string) (store.Session, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET name = $2, client_name = $3 WHERE id = $1`,
-		sessionID, name, nullIfEmpty(clientName))
-	if err != nil {
-		if isInvalidUUID(err) {
-			return store.Session{}, store.ErrNotFound
-		}
-		return store.Session{}, fmt.Errorf("đổi tên buổi chụp: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return store.Session{}, store.ErrNotFound
-	}
-	return s.GetSession(ctx, sessionID)
+	return s.UpdateSession(ctx, sessionID, name, clientName, nil)
 }
 
 func (s *Store) SetSessionLook(ctx context.Context, sessionID string, look *protocol.Look) (store.Session, error) {

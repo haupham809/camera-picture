@@ -89,6 +89,7 @@ export function StorageScreen({
   totp,
   deletion,
   audit,
+  clients,
   studio,
   copyText,
   demo,
@@ -117,6 +118,8 @@ export function StorageScreen({
   deletion?: DeletionActions | null;
   /** Nhật ký hoạt động tài khoản; vắng thì ẩn cả phần. */
   audit?: AuditActions | null;
+  /** Lối vào sổ khách hàng; vắng thì ẩn phần này. */
+  clients?: { open: () => void };
   /** Nhóm studio; vắng thì ẩn phần studio. */
   studio?: StudioActions | null;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
@@ -249,6 +252,13 @@ export function StorageScreen({
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
         {studio ? <StudioSection studio={studio} copyText={copyText} /> : null}
         {audit ? <AuditSection audit={audit} /> : null}
+        {clients ? (
+          <Card style={{ gap: spacing.md }}>
+            <SectionLabel>SỔ KHÁCH HÀNG</SectionLabel>
+            <Text style={s.optSub}>Tên, số điện thoại, email, ghi chú và các buổi chụp của từng khách.</Text>
+            <Button label="Mở sổ khách hàng" variant="secondary" onPress={clients.open} />
+          </Card>
+        ) : null}
         {demo ? <DemoSection demo={demo} /> : null}
         {account ? <AccountSection account={account} /> : null}
         {about ? <AboutSection about={about} /> : null}
