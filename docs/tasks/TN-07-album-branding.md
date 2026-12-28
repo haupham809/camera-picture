@@ -63,12 +63,16 @@ Khách của studio phải thấy thương hiệu studio, không phải hfoto.
   cuối chuỗi `scripts.test` của `preview/package.json`.
 - Trước khi mở PR đã gộp `origin/develop` (TN-06 sổ khách hàng, `0046_clients.sql`);
   giải conflict `preview/package.json` giữ cả `clients-test.ts` và
-  `album-branding-test.ts`.
+  `album-branding-test.ts`. Sau khi PR #41 (TN-09 hàng đợi bền) merge, gộp tiếp
+  `origin/develop` (`bfa1943`); conflict duy nhất vẫn ở `preview/package.json`, giữ
+  đủ `offline-durable-test.ts` rồi tới `album-branding-test.ts` ở cuối chuỗi.
+  `mobile/ios/ImageExport` của TN-09 không đụng tới luồng chọn ảnh thương hiệu.
 
 **Đã thử**
 
-- `check.sh --full`: **ĐẠT** toàn bộ sau khi gộp develop (gofmt, go vet, tsc mobile,
-  typecheck preview, luật Cascable/RAW/HALD, commit, migration `0047` liên tục sau `0046`).
+- `check.sh --full`: **ĐẠT** toàn bộ sau khi gộp develop (TN-06 + TN-09): gofmt,
+  go vet, tsc mobile, typecheck preview, luật Cascable/RAW/HALD, commit, migration
+  `0047` liên tục sau `0046`.
 - Mobile `npx tsc --noEmit`; preview `npm run typecheck`, `npm test` (có
   `album-branding-test.ts`: 60 đạt, 0 hỏng), `npx vite build` rồi xoá `preview/dist`.
 - Backend: `gofmt`/`go vet` sạch; `go test -p 2 -count=1 -race -timeout 20m -v ./...`
