@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/provenance"
 )
 
 // Config là phụ thuộc và tham số của Worker. Giá trị 0 lấy mặc định.
@@ -25,7 +26,9 @@ type Config struct {
 	Delivery DeliveryProfiles
 	// Logos là nil thì công thức có đóng logo sẽ hỏng với thông báo rõ, không lặng lẽ bỏ logo.
 	Logos Logos
-	Store StoreAsset
+	// Provenance là khoá chữ ký nguồn gốc ảnh xuất; nil thì không ký ảnh nào.
+	Provenance *provenance.Keyring
+	Store      StoreAsset
 	// PutVariant ghi bản của công thức xuất vào kho riêng của server (không nằm cạnh
 	// ảnh nguồn trên Drive) và trả khoá đọc lại được bằng Objects.Open. nil thì
 	// dùng Objects.Put như bản xuất thường.
@@ -290,6 +293,7 @@ func (w *Worker) renderBest(ctx context.Context, job Job, im Image) (Rendered, p
 	// Seed hạt phim lấy từ id ảnh, cùng id bản xem trước trên máy dùng.
 	p := job.Payload
 	p.ImageID = job.ImageID
+	p.SessionID = im.SessionID
 	if p.WatermarkLogo == nil && p.WatermarkLogoConfig != nil {
 		if w.cfg.Logos == nil {
 			return Rendered{}, "", Permanent("máy chủ chưa bật logo đóng dấu cho công thức xuất", nil)
@@ -337,5 +341,5 @@ func (w *Worker) renderBest(ctx context.Context, job Job, im Image) (Rendered, p
 }
 
 func (c Config) renderer() Renderer {
-	return Renderer{Objects: c.Objects, LUTs: c.LUTs, Limits: c.Limits, Delivery: c.Delivery}
+	return Renderer{Objects: c.Objects, LUTs: c.LUTs, Limits: c.Limits, Delivery: c.Delivery, Provenance: c.Provenance}
 }

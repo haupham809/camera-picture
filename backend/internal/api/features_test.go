@@ -35,6 +35,7 @@ func TestDisabledFeaturesReturn501(t *testing.T) {
 		{"GET", "/v1/shares/x/feedback"},
 		{"GET", "/v1/me/delivery-profile"},
 		{"PUT", "/v1/me/delivery-profile"},
+		{"POST", "/v1/provenance/verify"},
 		{"GET", "/v1/me/watermark-logo"},
 		{"PUT", "/v1/me/watermark-logo"},
 		{"DELETE", "/v1/me/watermark-logo"},
