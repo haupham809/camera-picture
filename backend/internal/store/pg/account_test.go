@@ -105,6 +105,8 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		 VALUES (:submission, :share, 'BIMAT-nguoichot', 'Cô dâu NAME', 'Chọn giúp', now())`,
 		`INSERT INTO gallery_submission_photos (submission_id, image_id, position, filename)
 		 VALUES (:submission, :image, 1, 'NAME.NEF')`,
+		`INSERT INTO gallery_insights (share_id, image_id, opens, reopen, dwell_ms, updated_at)
+		 VALUES (:share, :image, 3, 1, 4200, now())`,
 		`INSERT INTO audit_events (id, user_id, action, target_kind, target_id, metadata, created_at)
 		 VALUES (:row, :user, 'auth.signin', 'user', :user, '{}'::jsonb, now())`,
 	} {
