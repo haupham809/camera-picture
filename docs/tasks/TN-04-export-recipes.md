@@ -68,9 +68,9 @@ Một lần bấm ra bản in, bản Facebook và bản gửi khách.
   ZIP qua `DeviceExporter.saveRecipeZip` (native `files.download`, không qua JS). State/controller
   `ExportRecipeStore`, `RecipeRunTracker`, `recipeProblem`, `uniqueRecipeFolders` ở
   `mobile/src/state/exportRecipes.ts`; test `preview/export-recipes-test.ts` (61/61) nối cuối
-  `scripts.test` trong `preview/package.json` (sau `share-qr-test.ts` khi gộp develop); thêm CRUD
-  + nguồn ZIP vào `ApiClient`, 2 lệnh chạy vào `features/api.ts`, tracker giữ theo buổi chụp ở
-  `useSessionTools`.
+  `scripts.test` trong `preview/package.json` (cuối chuỗi sau `share-qr-test.ts` và
+  `insights-test.ts` khi gộp develop hai lần); thêm CRUD + nguồn ZIP vào `ApiClient`, 2 lệnh chạy
+  vào `features/api.ts`, tracker giữ theo buổi chụp ở `useSessionTools`.
 
 #### Đã thử
 
@@ -87,11 +87,21 @@ Một lần bấm ra bản in, bản Facebook và bản gửi khách.
   `TestWorkerRecipeMissingLogoFailsPermanently`, `TestExportRecipesWiringAndZip` (store memory +
   worker + ZIP thật), `TestPrivacyCoversEveryTable`, `TestExportCoversEveryTable`,
   `TestEveryProtectedRouteRequiresAuth`, `TestDisabledFeaturesReturn501`.
-- Preview: `npm test` (gồm `export-recipes-test.ts` 61/61 và `share-qr-test.ts` sau khi gộp),
-  `npm run typecheck`, `npx vite build` rồi xoá `preview/dist`; mobile `npx tsc --noEmit`.
-- Server thật cổng 8455 sau khi gộp `origin/develop`: `ITEST_STRICT=1 API_BASE=http://127.0.0.1:8455
-  npx tsx itest.ts` → 283 đạt, 0 hỏng, 0 bỏ qua; gồm tạo/sửa/xoá công thức, chạy 2 công thức cho
-  buổi chụp, ZIP có thư mục `Bản in` và `bản in (2)`, mọi bản là JPEG đúng cỡ, 404 chéo.
+- Preview: `npm test` (gồm `export-recipes-test.ts` 61/61, `share-qr-test.ts` và `insights-test.ts`
+  29/29 sau khi gộp develop), `npm run typecheck`, `npx vite build` rồi xoá `preview/dist`; mobile
+  `npx tsc --noEmit`.
+- Server thật cổng 8455 sau khi gộp `origin/develop` (PR #36 mã QR và PR #37 thấu hiểu khách xem):
+  `ITEST_STRICT=1 API_BASE=http://127.0.0.1:8455 npx tsx itest.ts` → 286 đạt, 0 hỏng, 0 bỏ qua;
+  gồm tạo/sửa/xoá công thức, chạy 2 công thức cho buổi chụp, ZIP có thư mục `Bản in` và
+  `bản in (2)`, mọi bản là JPEG đúng cỡ, 404 chéo, và thống kê khách xem của PR #37 vẫn chạy.
+- Gộp `origin/develop` lần hai (PR #37 / TN-13 `0043_guest_insights.sql`): conflict `README.md` và
+  `preview/package.json` giữ cả hai phía (đủ `share-qr-test.ts`, `insights-test.ts`,
+  `export-recipes-test.ts`); `privacy.html`, `legal_test.go`, `account_export.go`/`account_test.go`,
+  `SessionTools.tsx`, `features/api.ts`, `itest.ts` tự ghép và đều còn cả `exportRecipes` lẫn
+  `clientInsights` / `gallery_insights`. Migration đổi số `0039_export_recipes.sql` →
+  `0044_export_recipes.sql` (develop đã dùng 0043). CSDL live `cam_15` còn bảng + dòng
+  `schema_migrations` của bản 0039 thử nghiệm trước; đã xoá đúng bảng/record đó rồi server tự áp
+  0044 trên schema sạch (các schema test mới đều chạy 0044 bình thường).
 - Tạo ZIP thật từ server 8455 (2 ảnh gốc trùng tên, 2 công thức trùng tên): `unzip -t` không lỗi;
   giải nén bằng `ditto`/Python ra `Bản in/` và `bản in (2)/` × 2 JPEG, tên trùng thành `-2`, đúng
   byte đầu JPEG. Apple `unzip` 6.0 trên macOS lỗi tên UTF-8 khi giải nén (cùng hạn chế ZIP album
