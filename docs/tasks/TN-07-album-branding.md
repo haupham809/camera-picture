@@ -7,7 +7,7 @@
 | Đợt | 2 |
 | Migration được cấp | `0047_album_branding.sql` |
 | Vùng file chính | backend/internal/gallery/web, Cài đặt |
-| Pull request | — |
+| Pull request | #43 |
 
 ## Vì sao
 
