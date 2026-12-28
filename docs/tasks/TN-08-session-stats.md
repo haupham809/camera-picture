@@ -91,6 +91,16 @@ Biết ống kính, ISO nào dùng nhiều và tỉ lệ giữ ảnh để chọ
   `go test -p 2 -count=1 -race -timeout 20m -v ./...`: **42 gói `ok`** (17 gói không
   có test), **0 `--- SKIP`**, 0 FAIL, 0 DATA RACE (test 5.000 ảnh: 37 ms, 1 truy
   vấn); `check.sh --full`: ĐẠT.
+- Gộp tiếp `origin/develop` (PR #41 TN-09 hàng đợi bền, `bfa1943`): chỉ xung đột
+  `preview/package.json`, giữ đủ chuỗi test cũ cùng `clients-test.ts`,
+  `offline-durable-test.ts` và đặt `session-stats-test.ts` ở cuối; `App.tsx`,
+  `README.md` auto-merge giữ đủ phía. Trên cây đã merge: `mobile npx tsc --noEmit`;
+  `preview npm test` (gồm `clients-test.ts` 49 mục, `offline-durable-test.ts` 66 mục,
+  `session-stats-test.ts` 46 mục), `npm run typecheck`, `vite build` rồi xoá dist;
+  `itest.ts` `ITEST_STRICT=1` cổng 8461 (DB `cam_21`, bucket `cam-21`): **337 đạt,
+  0 hỏng, 0 bỏ qua**; `go test -p 2 -count=1 -race -timeout 20m -v ./...`: **42 gói
+  `ok`** (17 gói không có test), **0 `--- SKIP`**, 0 FAIL, 0 DATA RACE (test 5.000
+  ảnh: 36 ms, 1 truy vấn); `check.sh --full`: ĐẠT.
 
 **CHƯA kiểm chứng**
 
