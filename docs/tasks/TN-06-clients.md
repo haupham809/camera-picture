@@ -27,6 +27,51 @@ Tên khách hiện chỉ là một dòng chữ, không tìm lại được các 
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
+### 2026-12-28 — gộp develop PR #39 (công thức xuất nhiều bản) giữ cả sổ khách hàng
+
+**Quyết định**
+
+- Gộp `origin/develop` (`98f03ab`, PR #39 TN-04 export recipes, migration
+  `0044_export_recipes.sql`) giữ cả ba phía: sổ khách hàng + công thức xuất nhiều bản +
+  guest insights/share QR. Xung đột nội dung ở 3 file, đều giữ cả hai:
+  - `backend/internal/store/pg/account_export.go`: giữ cả section `clients` và `exportRecipes`.
+  - `backend/internal/store/pg/account_test.go`: `seedEverything` giữ dòng khách + buổi chụp
+    có `client_id`, thêm dòng `export_recipes` của TN-04.
+  - `preview/package.json`: `scripts.test` giữ đủ test cũ + `share-qr-test.ts` +
+    `insights-test.ts` + `export-recipes-test.ts` + `clients-test.ts`.
+- Các file auto-merge đã kiểm giữ cả hai phía: README, `privacy.html` (Sổ khách hàng + công
+  thức xuất + mức xem), `legal_test.go` (`clients`, `export_recipes`, `gallery_insights`),
+  `api.go`/`features.go`, `mobile/src/App.tsx` + `api/client.ts` + `state/store.ts`
+  (`useClientBook`/`useClientDetail` cạnh `useExportRecipes`), `SessionsScreen.tsx`,
+  `StorageScreen.tsx`, `preview/itest.ts` (Sổ khách hàng + insights + export recipes).
+- Migration của nhánh giữ nguyên `0046_clients.sql`; develop đã có `0044_export_recipes.sql`,
+  còn `0045` của TN-05 chưa gộp, nên `check.sh` mục migration còn báo tới khi TN-05 vào.
+  Không đổi số, không tự thêm 0045.
+
+**Đã thử sau khi gộp PR #39**
+
+- `mobile`: `npx tsc --noEmit` sạch.
+- `preview`: `npm test` 22 bộ 0 hỏng (gồm `export-recipes-test.ts`, `share-qr-test.ts`,
+  `insights-test.ts`, `clients-test.ts` 49 đạt); `npm run typecheck` sạch; `npx vite build`
+  xong rồi xoá `preview/dist`.
+- Live server cổng 8457 (dựng lại schema `public` của DB `cam_17` sạch, bucket `cam-17`,
+  26 migration gồm `0044` + `0046`): `ITEST_STRICT=1 API_BASE=http://127.0.0.1:8457 npx tsx
+  itest.ts` → **312 đạt, 0 hỏng, 0 bỏ qua** (gồm Sổ khách hàng, insights, export recipes);
+  đã kill server theo pid.
+- Backend full `go test -p 2 -count=1 -race -timeout 20m -v ./...` với Postgres/MinIO thật:
+  **42 gói `ok`, 0 FAIL, 0 SKIP, 0 data race, EXIT=0** (`internal/api` 539s,
+  `internal/store/pg` 253s, `internal/auth` 106s, `auth/memrepo` 182s, `gallery` 38s,
+  `export` 24s, `recipe` 1s).
+- `check.sh --full`: gofmt, go vet, tsc mobile, typecheck preview, luật Cascable, file cấm,
+  HALD và Conventional Commit đều ĐẠT; mục **Migration báo lỗi số liên tục** vì `develop` mới
+  tới `0044` nên script mong `0045` kế tiếp, còn nhánh có `0046_clients.sql` (0045 thuộc
+  TN-05 chưa gộp). Lead gộp PR #40 (TN-05) rồi chạy lại `check.sh` là 0045, 0046 liên tục.
+
+**CHƯA kiểm chứng sau khi gộp PR #39**
+
+- Các mục "CHƯA kiểm chứng" của hai mục dưới vẫn nguyên (iOS thật, dữ liệu sản xuất, hiệu
+  năng tìm kiếm, gộp khách trùng tên, nâng cấp từ DB đã chạy `0041` cũ).
+
 ### 2026-12-28 — gộp develop PR #37 (thấu hiểu khách xem) và đổi số migration thành 0046
 
 **Quyết định**
@@ -140,5 +185,5 @@ Tên khách hiện chỉ là một dòng chữ, không tìm lại được các 
 
 **Việc còn lại**
 
-- Lead gộp TN-04 (0044) và TN-05 (0045) vào `develop` để `check.sh --full` qua mục migration
-  liên tục; nhánh này đã sẵn `0046_clients.sql` theo đúng thứ tự chốt.
+- Lead gộp TN-05 (0045) vào `develop` để `check.sh --full` qua mục migration liên tục; nhánh
+  này đã sẵn `0046_clients.sql` theo đúng thứ tự chốt (TN-04 `0044` đã gộp).
