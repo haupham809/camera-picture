@@ -476,8 +476,9 @@ export function PhotoScreen({
 
         {onSetNewShotsLook && (tab === 'preset' || tab === 'adjust') ? (
           <UseForNewShots
-            // Lỗi của ảnh trước không được đứng lại dưới ảnh này.
-            key={shot.id}
+            // Lỗi của ảnh trước không được đứng lại dưới ảnh này. Key phải khác
+            // TagEditor vì hai component là anh em cùng cấp trong màn hình.
+            key={`new-shots-${shot.id}`}
             look={current}
             active={newShotsLook}
             presets={presets}
@@ -498,7 +499,7 @@ export function PhotoScreen({
         ) : null}
 
         {onTagsChange ? (
-          <TagEditor key={shot.id} tags={shot.tags ?? []} onChange={onTagsChange} />
+          <TagEditor key={`tag-editor-${shot.id}`} tags={shot.tags ?? []} onChange={onTagsChange} />
         ) : null}
 
         <View style={s.cullRow}>
