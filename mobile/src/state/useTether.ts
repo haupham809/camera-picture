@@ -3,6 +3,7 @@ import type { ApiClient } from '../api/client';
 import { CaptureError, type CaptureItemRef, type CaptureSource } from '../capture/types';
 import { TetherController, idleSnapshot, sameShot, type CardItem, type TetherSnapshot } from './tetherController';
 import { createSessionLedger, type PutFile, type SessionLedger, type UploadClient } from './uploadQueue';
+import type { QueueStorage } from './durableStore';
 
 export interface UseTetherOptions {
   /** Thay cách đẩy file. Mặc định: fetch blob theo URI native. */
@@ -13,6 +14,10 @@ export interface UseTetherOptions {
    * băng thông.
    */
   alreadyUploaded?: (clientId: string) => boolean;
+  /** Hàng đợi ghi xuống đĩa; thiếu thì chỉ sống trong RAM. */
+  storage?: QueueStorage | null;
+  /** Tài khoản sở hữu hàng đợi. Đổi tài khoản không dùng lại sổ của người cũ. */
+  accountId?: string | null;
 }
 
 export interface Tether extends TetherSnapshot {
@@ -63,13 +68,17 @@ export function useTether(
   const ledgers = useRef(new Map<string, SessionLedger>());
   const optsRef = useRef(opts);
   optsRef.current = opts;
+  const accountId = opts.accountId ?? null;
+  const storage = opts.storage ?? null;
 
   useEffect(() => {
     if (!source || !sessionId) return;
 
     const all = ledgers.current;
-    let ledger = all.get(sessionId);
-    if (!ledger) all.set(sessionId, (ledger = createSessionLedger()));
+    const owner = accountId ?? '';
+    const key = `${owner}\u0000${sessionId}`;
+    let ledger = all.get(key);
+    if (!ledger) all.set(key, (ledger = createSessionLedger()));
 
     const it: TetherController = new TetherController({
       source,
@@ -78,9 +87,12 @@ export function useTether(
       ledger,
       putFile: optsRef.current.putFile,
       alreadyUploaded: id => optsRef.current.alreadyUploaded?.(id) ?? false,
+      storage,
+      accountId,
       isForeign: (item: CaptureItemRef) => {
         for (const [id, other] of all) {
-          const e = id === sessionId ? undefined : other.entries.get(item.id);
+          if (!id.startsWith(`${owner}\u0000`) || id === key) continue;
+          const e = other.entries.get(item.id);
           if (e && sameShot(e.item, item)) return true;
         }
         return false;
@@ -94,7 +106,7 @@ export function useTether(
       controller.current = null;
       it.dispose();
     };
-  }, [source, client, sessionId]);
+  }, [source, client, sessionId, accountId, storage]);
 
   const connect = useCallback(async (id: string) => controller.current?.it.connect(id), []);
   const connectAddress = useCallback(async (address: string) => controller.current?.it.connectAddress(address), []);

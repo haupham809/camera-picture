@@ -8,6 +8,16 @@ import type {
 } from '../api/client';
 import type { StorageProvider } from '../account/types';
 import type { CameraInfo, CaptureItemRef, ImageHandle } from '../capture/types';
+import {
+  DurableRecords,
+  isBool,
+  isNum,
+  isObject,
+  isStr,
+  recordName,
+  type QueueStorage,
+  type StorageWarning,
+} from './durableStore';
 
 /**
  * Hàng đợi đẩy ảnh vừa chụp lên máy chủ, cho MỘT buổi chụp.
@@ -228,6 +238,12 @@ export interface UploadQueueOptions {
   onChange?: () => void;
   /** Một lô vừa được nhận: phía gọi nên kéo delta. */
   onAccepted?: () => void;
+  /** Nơi ghi hàng đợi xuống đĩa. Thiếu thì hàng đợi chỉ sống trong RAM. */
+  storage?: QueueStorage | null;
+  /** Chủ của hàng đợi. Bắt buộc cùng `storage`: đổi tài khoản không gửi nhầm. */
+  accountId?: string | null;
+  maxStorageBytes?: number;
+  onStorageWarning?: (warning: StorageWarning) => void;
 }
 
 export interface UploadQueueState {
@@ -240,6 +256,8 @@ export interface UploadQueueState {
   /** Lần gọi gần nhất hỏng vì mạng; hàng đợi đang chờ để tự thử lại. */
   offline: boolean;
   error: string | null;
+  /** Cảnh báo ghi/đọc hàng đợi trên đĩa (file hỏng, đĩa đầy...). `null` khi bình thường. */
+  storageError: string | null;
 }
 
 const BASE_DELAY_MS = 1000;
@@ -279,6 +297,13 @@ export class UploadQueue {
   private readonly registering = new Map<LedgerCamera, Promise<void>>();
 
   private readonly uploading = new Set<string>();
+  private readonly records: DurableRecords | null;
+  private readonly storageName: string | null;
+  private hydrated = false;
+  private readonly hydratePromise: Promise<void>;
+  private persistTail: Promise<void> = Promise.resolve();
+  private persistQueued = false;
+  private storageError: string | null = null;
   private assetTimer: unknown = null;
   private assetAttempts = 0;
   private assetHalt: string | null = null;
@@ -299,6 +324,21 @@ export class UploadQueue {
     this.clock = opts.clock ?? systemClock;
     this.batchSize = Math.max(1, opts.batchSize ?? 200);
     this.uploadConcurrency = Math.max(1, opts.uploadConcurrency ?? 2);
+
+    if (opts.storage && opts.accountId) {
+      this.records = new DurableRecords(opts.storage, {
+        maxBytes: opts.maxStorageBytes,
+        onWarning: w => this.noteStorageWarning(w),
+      });
+      this.storageName = recordName(opts.accountId, 'uploads', opts.sessionId);
+      // Nạp xong mới gửi: thao tác cũ trên đĩa phải đi trước và không bị ghi đè.
+      this.hydratePromise = this.hydrate();
+    } else {
+      this.records = null;
+      this.storageName = null;
+      this.hydrated = true;
+      this.hydratePromise = Promise.resolve();
+    }
 
     // Mở lại buổi chụp: người dùng có thể vừa đổi nơi lưu trữ, nên ảnh từng bị
     // bỏ qua được xét lại. Nếu vẫn là "chỉ trên máy" thì chúng lại được bỏ qua.
@@ -399,6 +439,7 @@ export class UploadQueue {
       uploadingCount,
       offline: this.metaAttempts > 0 || this.assetAttempts > 0,
       error: this.metaHalt ?? firstRejection ?? this.assetHalt ?? this.assetError,
+      storageError: this.storageError,
     };
   }
 
@@ -410,17 +451,20 @@ export class UploadQueue {
     this.disposed = true;
     this.metaTimer = this.cancel(this.metaTimer);
     this.assetTimer = this.cancel(this.assetTimer);
+    // Giữ lại trạng thái mới nhất ngay cả khi màn hình vừa đóng.
+    this.persistSoon();
   }
 
   // --- metadata -------------------------------------------------------------
 
   private kick(): void {
+    if (!this.hydrated || this.disposed) return;
     void this.drainMeta();
     this.drainAssets();
   }
 
   private async drainMeta(): Promise<void> {
-    if (this.disposed || this.sending || this.metaTimer !== null || this.metaHalt) return;
+    if (!this.hydrated || this.disposed || this.sending || this.metaTimer !== null || this.metaHalt) return;
 
     this.sending = true;
     try {
@@ -481,9 +525,13 @@ export class UploadQueue {
       .then(
         res => {
           cam.serverId = res.ID;
+          this.persistSoon();
         },
         e => {
-          if (!isTransient(e)) cam.refused = true;
+          if (!isTransient(e)) {
+            cam.refused = true;
+            this.persistSoon();
+          }
         },
       )
       .finally(() => this.registering.delete(cam));
@@ -555,12 +603,21 @@ export class UploadQueue {
   }
 
   private drainAssets(): void {
-    if (this.disposed || this.assetTimer !== null || this.assetHalt) return;
+    if (!this.hydrated || this.disposed || this.assetTimer !== null || this.assetHalt) return;
 
     const ready: LedgerEntry[] = [];
+    let skipped = false;
     for (const e of this.ledger.entries.values()) {
-      if (this.isUploadable(e) && !this.uploading.has(e.item.id)) ready.push(e);
+      if (!this.isUploadable(e) || this.uploading.has(e.item.id)) continue;
+      // Máy chủ đã có preview (kể cả nhận ra sau khi khôi phục hàng đợi): khỏi tải lại.
+      if (this.opts.alreadyUploaded?.(e.item.id)) {
+        e.asset = 'done';
+        skipped = true;
+        continue;
+      }
+      ready.push(e);
     }
+    if (skipped) this.changed();
     if (ready.length === 0) return;
 
     if (this.storage === null) {
@@ -639,6 +696,9 @@ export class UploadQueue {
         width: preview.width,
         height: preview.height,
       };
+      // Ghi ngay lên đĩa trước khi confirm: app bị tắt ở đây thì lần sau chỉ
+      // confirm lại, không PUT lần nữa (Drive sẽ tạo file trùng).
+      await this.persistNow();
       if (this.disposed) return;
     }
 
@@ -648,6 +708,7 @@ export class UploadQueue {
     entry.asset = 'done';
     this.assetAttempts = 0;
     this.assetError = null;
+    this.persistSoon();
     this.opts.onAccepted?.();
   }
 
@@ -733,8 +794,326 @@ export class UploadQueue {
   }
 
   private changed(): void {
+    if (!this.disposed) {
+      this.persistSoon();
+      this.opts.onChange?.();
+    }
+  }
+
+  // --- hàng đợi bền ---------------------------------------------------------
+
+  private noteStorageWarning(w: StorageWarning): void {
+    this.storageError = w.message;
+    this.opts.onStorageWarning?.(w);
     if (!this.disposed) this.opts.onChange?.();
   }
+
+  private clearStorageWarning(): void {
+    if (this.storageError === null) return;
+    this.storageError = null;
+    if (!this.disposed) this.opts.onChange?.();
+  }
+
+  private async hydrate(): Promise<void> {
+    let restored = false;
+    try {
+      if (this.records && this.storageName) {
+        const saved = await this.records.read(this.storageName, parseUploadRecord);
+        if (saved) {
+          this.applyRestored(saved);
+          restored = true;
+        }
+      }
+    } finally {
+      this.hydrated = true;
+      this.unskip();
+      if (restored) this.changed();
+      if (!this.disposed) this.kick();
+    }
+  }
+
+  private applyRestored(saved: PersistedUpload) {
+    const current = [...this.ledger.entries];
+    const merged = new Map<string, LedgerEntry>();
+    const restored = new Set<string>();
+    for (const row of saved.entries) {
+      restored.add(row.item.id);
+      const have = this.ledger.entries.get(row.item.id);
+      if (have) {
+        merged.set(row.item.id, have);
+        continue;
+      }
+      const entry: LedgerEntry = {
+        item: row.item,
+        cameraId: row.cameraId,
+        imported: row.imported,
+        meta: row.meta,
+        metaError: row.metaError,
+        imageId: row.imageId,
+        preview: row.preview,
+        asset: this.opts.alreadyUploaded?.(row.item.id) ? 'done' : row.asset,
+        assetRejections: row.assetRejections,
+        uploaded: row.uploaded,
+      };
+      merged.set(row.item.id, entry);
+      this.ledger.seen.add(row.item.id);
+    }
+    // Ảnh mới thêm trong lúc đọc đĩa đứng SAU ảnh cũ để giữ đúng thứ tự.
+    for (const [id, entry] of current) if (!merged.has(id) && !restored.has(id)) merged.set(id, entry);
+    this.ledger.entries.clear();
+    for (const [id, entry] of merged) this.ledger.entries.set(id, entry);
+    for (const cam of saved.cameras) {
+      if (!this.ledger.cameras.has(cam.id)) {
+        this.ledger.cameras.set(cam.id, { info: cam.info, serverId: cam.serverId, refused: cam.refused });
+      }
+    }
+  }
+
+  /** Đã xong hẳn thì không cần ghi lại: metadata đã lên và preview không còn chờ. */
+  private isPersistedFinished(e: LedgerEntry): boolean {
+    if (e.meta !== 'accepted') return false;
+    if (e.asset === 'done' || e.asset === 'skipped') return true;
+    // Đã nhận metadata mà mất preview sau khi tắt app thì không còn gì để tải lên.
+    return e.asset === 'waiting' && e.preview === undefined && e.uploaded === undefined;
+  }
+
+  private snapshotRecord(): PersistedUpload | null {
+    const entries: PersistedUploadEntry[] = [];
+    for (const e of this.ledger.entries.values()) {
+      if (this.isPersistedFinished(e)) continue;
+      entries.push({
+        item: e.item,
+        ...(e.cameraId !== undefined ? { cameraId: e.cameraId } : {}),
+        ...(e.imported !== undefined ? { imported: e.imported } : {}),
+        meta: e.meta,
+        ...(e.metaError !== undefined ? { metaError: e.metaError } : {}),
+        ...(e.imageId !== undefined ? { imageId: e.imageId } : {}),
+        ...(e.preview !== undefined ? { preview: e.preview } : {}),
+        asset: e.asset,
+        assetRejections: e.assetRejections,
+        ...(e.uploaded !== undefined ? { uploaded: e.uploaded } : {}),
+      });
+    }
+    if (entries.length === 0) return null;
+    const cameras: PersistedUploadCamera[] = [];
+    for (const [id, c] of this.ledger.cameras) {
+      cameras.push({
+        id,
+        info: { ...c.info, capabilities: [...c.info.capabilities] },
+        ...(c.serverId !== undefined ? { serverId: c.serverId } : {}),
+        ...(c.refused !== undefined ? { refused: c.refused } : {}),
+      });
+    }
+    return { v: 1, entries, cameras };
+  }
+
+  private async writeSnapshot(records: DurableRecords, name: string): Promise<void> {
+    const snap = this.snapshotRecord();
+    if (!snap) {
+      const ok = await records.remove(name);
+      if (ok) this.clearStorageWarning();
+    } else {
+      const ok = await records.write(name, snap);
+      if (ok) this.clearStorageWarning();
+    }
+  }
+
+  private persistSoon(): void {
+    if (!this.records || !this.storageName || this.persistQueued) return;
+    this.persistQueued = true;
+    const records = this.records;
+    const name = this.storageName;
+    this.persistTail = this.persistTail
+      .then(async () => {
+        this.persistQueued = false;
+        await this.hydratePromise;
+        await this.writeSnapshot(records, name);
+      })
+      .catch(() => {});
+  }
+
+  private persistNow(): Promise<void> {
+    if (!this.records || !this.storageName) return Promise.resolve();
+    const records = this.records;
+    const name = this.storageName;
+    const task = this.persistTail
+      .then(async () => {
+        await this.hydratePromise;
+        await this.writeSnapshot(records, name);
+      })
+      .catch(() => {});
+    this.persistTail = task;
+    return task;
+  }
+
+  /** Chờ mọi lượt ghi đã xếp hàng xong — test và lúc vào nền dùng. */
+  async whenPersisted(): Promise<void> {
+    await this.hydratePromise;
+    for (let i = 0; i < 100; i++) {
+      const tail = this.persistTail;
+      await tail;
+      if (tail === this.persistTail && !this.persistQueued) break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bản ghi hàng đợi trên đĩa
+// ---------------------------------------------------------------------------
+
+interface PersistedUploadEntry {
+  item: CaptureItemRef;
+  cameraId?: string;
+  imported?: boolean;
+  meta: LedgerEntry['meta'];
+  metaError?: string;
+  imageId?: string;
+  preview?: ImageHandle;
+  asset: LedgerEntry['asset'];
+  assetRejections: number;
+  uploaded?: ConfirmAssetRequest;
+}
+
+interface PersistedUploadCamera {
+  id: string;
+  info: CameraInfo;
+  serverId?: string;
+  refused?: boolean;
+}
+
+interface PersistedUpload {
+  v: 1;
+  entries: PersistedUploadEntry[];
+  cameras: PersistedUploadCamera[];
+}
+
+const IMAGE_FORMATS = ['NEF', 'NRW', 'JPEG', 'HEIF', 'TIFF', 'MOV', 'MP4', 'unknown'];
+const ASSET_TIERS = ['thumb', 'preview', 'proxy', 'original', 'export'];
+const CAPABILITIES = [
+  'remoteShutter',
+  'liveView',
+  'settingsRead',
+  'settingsWrite',
+  'tetheredEvents',
+  'storageBrowse',
+  'previewWithoutFullDownload',
+  'videoRecord',
+];
+
+function parseUploadRecord(raw: unknown): PersistedUpload | null {
+  if (!isObject(raw) || raw.v !== 1 || !Array.isArray(raw.entries) || !Array.isArray(raw.cameras)) {
+    return null;
+  }
+  if (raw.entries.length > 20_000 || raw.cameras.length > 2_000) return null;
+  const entries: PersistedUploadEntry[] = [];
+  for (const r of raw.entries) {
+    const item = parseItem(r);
+    if (!item) return null;
+    if (!isObject(r)) return null;
+    if (!['pending', 'accepted', 'failed'].includes(r.meta as string)) return null;
+    if (!['waiting', 'done', 'skipped', 'failed'].includes(r.asset as string)) return null;
+    if (!isNum(r.assetRejections) || r.assetRejections < 0) return null;
+    if (r.cameraId !== undefined && !isStr(r.cameraId)) return null;
+    if (r.imported !== undefined && !isBool(r.imported)) return null;
+    if (r.metaError !== undefined && !isStr(r.metaError)) return null;
+    if (r.imageId !== undefined && !isStr(r.imageId)) return null;
+    if (r.preview !== undefined && !parseHandle(r.preview)) return null;
+    if (r.uploaded !== undefined && !parseConfirm(r.uploaded)) return null;
+    entries.push({
+      item,
+      ...(r.cameraId !== undefined ? { cameraId: r.cameraId } : {}),
+      ...(r.imported !== undefined ? { imported: r.imported } : {}),
+      meta: r.meta as LedgerEntry['meta'],
+      ...(r.metaError !== undefined ? { metaError: r.metaError } : {}),
+      ...(r.imageId !== undefined ? { imageId: r.imageId } : {}),
+      ...(r.preview !== undefined ? { preview: r.preview as ImageHandle } : {}),
+      asset: r.asset as LedgerEntry['asset'],
+      assetRejections: r.assetRejections,
+      ...(r.uploaded !== undefined ? { uploaded: r.uploaded as ConfirmAssetRequest } : {}),
+    });
+  }
+  const cameras: PersistedUploadCamera[] = [];
+  for (const c of raw.cameras) {
+    if (!isObject(c) || !isStr(c.id) || !isObject(c.info)) return null;
+    const info = c.info;
+    if (
+      !isStr(info.id) ||
+      !isStr(info.manufacturer) ||
+      !isStr(info.model) ||
+      (info.transport !== 'usb' && info.transport !== 'wifi') ||
+      !Array.isArray(info.capabilities) ||
+      !info.capabilities.every(cap => isStr(cap) && CAPABILITIES.includes(cap))
+    ) {
+      return null;
+    }
+    if (info.firmwareVersion !== undefined && !isStr(info.firmwareVersion)) return null;
+    if (c.serverId !== undefined && !isStr(c.serverId)) return null;
+    if (c.refused !== undefined && !isBool(c.refused)) return null;
+    cameras.push({
+      id: c.id,
+      info: {
+        id: info.id,
+        manufacturer: info.manufacturer,
+        model: info.model,
+        ...(info.firmwareVersion !== undefined ? { firmwareVersion: info.firmwareVersion } : {}),
+        transport: info.transport,
+        capabilities: info.capabilities as CameraInfo['capabilities'],
+      },
+      ...(c.serverId !== undefined ? { serverId: c.serverId } : {}),
+      ...(c.refused !== undefined ? { refused: c.refused } : {}),
+    });
+  }
+  return { v: 1, entries, cameras };
+}
+
+function parseItem(raw: Record<string, unknown> | unknown): CaptureItemRef | null {
+  if (!isObject(raw)) return null;
+  const i = raw.item;
+  if (!isObject(i)) return null;
+  if (
+    !isStr(i.id) ||
+    !isStr(i.filename) ||
+    !isStr(i.format) ||
+    !IMAGE_FORMATS.includes(i.format) ||
+    !isNum(i.byteSize) ||
+    i.byteSize < 0 ||
+    !isStr(i.capturedAt) ||
+    !isBool(i.isRaw) ||
+    !isBool(i.hasEmbeddedPreview)
+  ) {
+    return null;
+  }
+  return {
+    id: i.id,
+    filename: i.filename,
+    format: i.format as CaptureItemRef['format'],
+    byteSize: i.byteSize,
+    capturedAt: i.capturedAt,
+    isRaw: i.isRaw,
+    hasEmbeddedPreview: i.hasEmbeddedPreview,
+  };
+}
+
+function parseHandle(raw: unknown): ImageHandle | null {
+  if (!isObject(raw)) return null;
+  if (!isStr(raw.uri) || !isNum(raw.width) || !isNum(raw.height) || !isNum(raw.byteSize)) return null;
+  if (raw.width < 0 || raw.height < 0 || raw.byteSize < 0) return null;
+  return { uri: raw.uri, width: raw.width, height: raw.height, byteSize: raw.byteSize };
+}
+
+function parseConfirm(raw: unknown): ConfirmAssetRequest | null {
+  if (!isObject(raw)) return null;
+  if (!isStr(raw.tier) || !ASSET_TIERS.includes(raw.tier)) return null;
+  if (!isStr(raw.storageKey) || !isNum(raw.byteSize) || raw.byteSize < 0) return null;
+  if (raw.width !== undefined && !isNum(raw.width)) return null;
+  if (raw.height !== undefined && !isNum(raw.height)) return null;
+  return {
+    tier: raw.tier as ConfirmAssetRequest['tier'],
+    storageKey: raw.storageKey,
+    byteSize: raw.byteSize,
+    ...(raw.width !== undefined ? { width: raw.width } : {}),
+    ...(raw.height !== undefined ? { height: raw.height } : {}),
+  };
 }
 
 /**
