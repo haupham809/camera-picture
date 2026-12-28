@@ -97,6 +97,7 @@ docs/audit-log.md       Nhật ký hoạt động tài khoản
 docs/batch-rename.md    Đổi tên hàng loạt ảnh theo mẫu
 docs/leak-trace.md      Dấu chìm truy vết ảnh rò rỉ theo link album
 docs/live-album.md      Album trực tiếp và trình chiếu cho khách
+docs/export-recipes.md  Công thức xuất nhiều bản và tải ZIP
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```
@@ -266,6 +267,7 @@ POST /g/{token}/submission                 khách chốt danh sách ảnh
 GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
+- **Công thức xuất** lưu cạnh dài, chất lượng, đóng dấu và mẫu tên file; chạy nhiều công thức một lượt rồi tải ZIP có thư mục riêng: [docs/export-recipes.md](docs/export-recipes.md).
 - **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
   Nguồn là JPEG lớn nhất server có: với RAW thường là preview, hoặc JPEG máy ảnh nhúng
   trong file RAW nếu bản gốc đã tải lên (NEF, NRW, ARW, DNG, CR2, CR3, RAF). Kết quả ghi
