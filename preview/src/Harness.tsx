@@ -5,6 +5,8 @@ import { NEUTRAL } from '@app/color/adjust';
 import { NEUTRAL_CROP } from '@app/color/crop';
 import { createDemoCaptureSource } from '@app/capture/demoCaptureSource';
 import { PresetsScreen } from '@app/screens/PresetsScreen';
+import { Frame } from '@app/screens/SessionTools';
+import { SessionStatsPanel } from '@app/features/stats/SessionStatsPanel';
 import type { ShotView } from '@app/screens/types';
 import { applyCull, toRequest } from '@app/features/cull/selection';
 import { fromRecord, type PhotoLook } from '@app/state/look';
@@ -25,6 +27,7 @@ import { ClientReviewScreen } from '@app/screens/ClientReviewScreen';
 import {
   demoCamera,
   demoPresets,
+  demoSessionStats,
   demoSessions,
   demoShots,
   demoStorageOptions,
@@ -420,6 +423,19 @@ export function Harness() {
             onDelete={async () => {}}
             onBack={() => {}}
           />
+        );
+
+      case 'stats':
+        return (
+          <Frame title="Thống kê buổi chụp" onBack={() => {}}>
+            <SessionStatsPanel
+              stats={demoSessionStats}
+              loading={false}
+              loaded
+              error={null}
+              onRetry={() => {}}
+            />
+          </Frame>
         );
 
       case 'app-demo':

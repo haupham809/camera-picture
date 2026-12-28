@@ -338,6 +338,7 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"GET", "/v1/sessions/bat-ky/events", nil},
 		{"GET", "/v1/sessions/bat-ky/xmp", nil},
 		{"GET", "/v1/sessions/bat-ky/contact-sheet", nil},
+		{"GET", "/v1/sessions/bat-ky/stats", nil},
 		{"PUT", "/v1/images/bat-ky/edit", protocol.PutEditRequest{}},
 		{"GET", "/v1/images/bat-ky/edits", nil},
 		{"POST", "/v1/images/bat-ky/edits/bat-ky/restore", nil},

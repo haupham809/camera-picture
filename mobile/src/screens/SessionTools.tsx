@@ -18,8 +18,10 @@ import type { CullingWatcher } from '../state/cullingReport';
 import { matchesExport, type ExportTracker } from '../state/exportTracker';
 import { errorText } from '../state/messages';
 import { evaluatePattern, PLACEHOLDER_HINTS } from '../state/renamePattern';
+import type { SessionStatsWatcher } from '../state/sessionStats';
 import type { ShareInbox } from '../state/shareInbox';
 import { useObservable } from '../state/store';
+import { SessionStatsPanel } from '../features/stats/SessionStatsPanel';
 import { Button, Field, Input, Notice } from '../ui/components';
 import { colors, spacing, typography } from '../ui/theme';
 import type { ShotView } from './types';
@@ -91,6 +93,33 @@ export function SuggestScreen({
         shotOf={id => byId.get(id)}
         onAnalyze={() => void watcher.analyze()}
         onAction={onAction}
+      />
+    </Frame>
+  );
+}
+
+export function StatsScreen({
+  title,
+  onBack,
+  watcher,
+}: {
+  title: string;
+  onBack: () => void;
+  watcher: SessionStatsWatcher;
+}) {
+  const state = useObservable(watcher, watcher.getSnapshot());
+  useEffect(() => {
+    void watcher.reload();
+    return () => watcher.stop();
+  }, [watcher]);
+  return (
+    <Frame title={title} onBack={onBack}>
+      <SessionStatsPanel
+        stats={state.stats}
+        loading={state.loading}
+        loaded={state.loaded}
+        error={state.error}
+        onRetry={() => void watcher.reload()}
       />
     </Frame>
   );

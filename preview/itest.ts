@@ -1054,6 +1054,74 @@ async function recoveryTests(mailEnabled: boolean) {
   await expectError('phiên ở máy khác bị thu hồi', () => elsewhere.me(), 'unauthorized');
 }
 
+async function statsTests() {
+  console.log('\nThống kê buổi chụp');
+  const owner = newClient();
+  const outsider = newClient();
+  await owner.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  await outsider.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const sess = await owner.createSession('Thống kê tích hợp');
+
+  const empty = await owner.sessionStats(sess.ID);
+  check('buổi rỗng: tổng 0, tỉ lệ giữ 0', empty.total === 0 && empty.kept === 0 && empty.keepRate === 0);
+  check(
+    'buổi rỗng: đủ khung 24 giờ và 6 sao',
+    empty.byHour.length === 24 && empty.byRating.length === 6 && empty.byHour[0]?.value === '00',
+  );
+  check(
+    'buổi rỗng: mảng bucket là [] chứ không null',
+    Array.isArray(empty.byLens) && empty.byLens.length === 0 && Array.isArray(empty.byShutter),
+  );
+
+  const base = Date.UTC(2026, 7, 24, 9, 0, 0);
+  const img = (clientId: string, offsetSec: number, exif?: Record<string, unknown>): ImageInput => ({
+    clientId, filename: clientId + '.NEF', format: 'NEF' as const, byteSize: 1024,
+    capturedAt: new Date(base + offsetSec * 1000).toISOString(), isRaw: true,
+    ...(exif ? { exif } : {}),
+  });
+  const batch = await owner.batchImages(sess.ID, [
+    img('st1', 600, { lens: 'NIKKOR Z 85mm f/1.8 S', focal: '85mm', iso: 400, shutter: '1/250' }),
+    img('st2', 1200, { lens: 'NIKKOR Z 85mm f/1.8 S', focal: '85mm', iso: 400, shutter: '1/250' }),
+    img('st3', 1800, { lens: 'NIKKOR Z 50mm f/1.8 S', focal: '50mm', iso: '400', shutter: '1/500' }),
+    img('st4', 3600 + 60),
+  ]);
+  await owner.putEdit(batch.ids['st1']!, { rating: 5, flagged: true, rejected: false });
+  await owner.putEdit(batch.ids['st2']!, { rating: 4, flagged: false, rejected: false });
+  await owner.putEdit(batch.ids['st3']!, { rating: 0, flagged: false, rejected: true });
+
+  const got = await owner.sessionStats(sess.ID);
+  check(
+    'đếm đủ ảnh, giữ = không bị loại, cờ độc lập',
+    got.total === 4 && got.kept === 3 && got.rejected === 1 && got.flagged === 1 && got.keepRate === 0.75,
+    JSON.stringify(got),
+  );
+  check(
+    'missing EXIF đếm riêng; ISO dạng chuỗi không bị đoán',
+    JSON.stringify(got.missing) === JSON.stringify({ noExif: 1, lens: 1, focal: 1, iso: 2, shutter: 1 }),
+    JSON.stringify(got.missing),
+  );
+  check(
+    'ống kính, tiêu cự, ISO, tốc đúng số và thứ tự',
+    got.byLens[0]?.value === 'NIKKOR Z 85mm f/1.8 S' && got.byLens[0]?.count === 2 &&
+      got.byLens[1]?.count === 1 && got.byFocal[0]?.value === '85mm' &&
+      got.byISO.length === 1 && got.byISO[0]?.value === '400' && got.byISO[0]?.count === 2 &&
+      got.byShutter[0]?.value === '1/250' && got.byShutter[0]?.count === 2,
+    JSON.stringify({ lens: got.byLens, focal: got.byFocal, iso: got.byISO, shutter: got.byShutter }),
+  );
+  check(
+    'giờ chụp theo UTC',
+    got.byHour[9]?.count === 3 && got.byHour[10]?.count === 1,
+    JSON.stringify(got.byHour),
+  );
+  check(
+    'sao giữ đủ 6 bucket',
+    got.byRating[0]?.count === 2 && got.byRating[1]?.count === 0 &&
+      got.byRating[4]?.count === 1 && got.byRating[5]?.count === 1,
+    JSON.stringify(got.byRating),
+  );
+  await expectError('người ngoài không đọc được thống kê', () => outsider.sessionStats(sess.ID), 'not_found');
+}
+
 async function studioTests() {
   console.log('\nStudio / nhóm');
   const owner = newClient();
@@ -1875,6 +1943,9 @@ async function main() {
     check('token đã thu hồi không mở được luồng', res.status === 401, `HTTP ${res.status}`);
     await res.body?.cancel();
   }
+
+  // --- thống kê buổi chụp ---
+  await statsTests();
 
   // --- studio / nhóm ---
   await studioTests();

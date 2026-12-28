@@ -209,6 +209,43 @@ export interface RenameImagesResponse {
   count: number;
 }
 
+// --- thống kê buổi chụp — phản chiếu backend/internal/protocol/stats.go ---
+
+export interface StatBucket {
+  value: string;
+  count: number;
+}
+
+/** Ảnh thiếu thông số, đếm độc lập theo từng chiều (một ảnh có thể thiếu nhiều chiều). */
+export interface SessionStatsMissing {
+  /** Ảnh không có khoá EXIF nào. */
+  noExif: number;
+  lens: number;
+  focal: number;
+  iso: number;
+  shutter: number;
+}
+
+/**
+ * Thống kê một buổi chụp. Định nghĩa chỉ số và luật thiếu EXIF: docs/session-stats.md.
+ * `kept` = ảnh chưa xoá và không bị rejected; `byHour` luôn 24 bucket giờ UTC.
+ */
+export interface SessionStats {
+  sessionId: string;
+  total: number;
+  kept: number;
+  rejected: number;
+  flagged: number;
+  keepRate: number;
+  byHour: StatBucket[];
+  byRating: StatBucket[];
+  byLens: StatBucket[];
+  byFocal: StatBucket[];
+  byISO: StatBucket[];
+  byShutter: StatBucket[];
+  missing: SessionStatsMissing;
+}
+
 export interface ChangesResponse {
   images: ImageRecord[];
   edits: EditRecord[];
@@ -1017,6 +1054,50 @@ export class ApiClient {
       'GET',
       `/v1/sessions/${encodeURIComponent(sessionId)}/changes${q}`,
     );
+  }
+
+  /**
+   * Thống kê một buổi chụp (chỉ đọc; chủ, editor, viewer của studio).
+   * Chuẩn hoá mảng null của Go thành [] để màn hình không vấp `null.length`.
+   */
+  async sessionStats(sessionId: string): Promise<SessionStats> {
+    const res =
+      (await this.request<{
+        sessionId?: string;
+        total?: number;
+        kept?: number;
+        rejected?: number;
+        flagged?: number;
+        keepRate?: number;
+        byHour?: StatBucket[] | null;
+        byRating?: StatBucket[] | null;
+        byLens?: StatBucket[] | null;
+        byFocal?: StatBucket[] | null;
+        byISO?: StatBucket[] | null;
+        byShutter?: StatBucket[] | null;
+        missing?: Partial<SessionStatsMissing> | null;
+      } | null>('GET', `/v1/sessions/${encodeURIComponent(sessionId)}/stats`)) ?? {};
+    return {
+      sessionId: res.sessionId ?? sessionId,
+      total: res.total ?? 0,
+      kept: res.kept ?? 0,
+      rejected: res.rejected ?? 0,
+      flagged: res.flagged ?? 0,
+      keepRate: res.keepRate ?? 0,
+      byHour: res.byHour ?? [],
+      byRating: res.byRating ?? [],
+      byLens: res.byLens ?? [],
+      byFocal: res.byFocal ?? [],
+      byISO: res.byISO ?? [],
+      byShutter: res.byShutter ?? [],
+      missing: {
+        noExif: res.missing?.noExif ?? 0,
+        lens: res.missing?.lens ?? 0,
+        focal: res.missing?.focal ?? 0,
+        iso: res.missing?.iso ?? 0,
+        shutter: res.missing?.shutter ?? 0,
+      },
+    };
   }
 
   /**
