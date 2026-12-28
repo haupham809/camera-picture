@@ -67,10 +67,14 @@ Khách của studio phải thấy thương hiệu studio, không phải hfoto.
   `origin/develop` (`bfa1943`); conflict duy nhất vẫn ở `preview/package.json`, giữ
   đủ `offline-durable-test.ts` rồi tới `album-branding-test.ts` ở cuối chuỗi.
   `mobile/ios/ImageExport` của TN-09 không đụng tới luồng chọn ảnh thương hiệu.
+  Sau khi PR #42 (TN-08 thống kê buổi chụp) merge, gộp tiếp `origin/develop`
+  (`aaca76c`); conflict `README.md` (giữ cả mục Thống kê buổi chụp và Thương hiệu
+  album) và `preview/package.json` (thêm `session-stats-test.ts` trước
+  `album-branding-test.ts`).
 
 **Đã thử**
 
-- `check.sh --full`: **ĐẠT** toàn bộ sau khi gộp develop (TN-06 + TN-09): gofmt,
+- `check.sh --full`: **ĐẠT** toàn bộ sau khi gộp develop (TN-06 + TN-09 + TN-08): gofmt,
   go vet, tsc mobile, typecheck preview, luật Cascable/RAW/HALD, commit, migration
   `0047` liên tục sau `0046`.
 - Mobile `npx tsc --noEmit`; preview `npm run typecheck`, `npm test` (có
@@ -87,7 +91,7 @@ Khách của studio phải thấy thương hiệu studio, không phải hfoto.
   (vàng nhạt, trắng, đen, đen/xám, mọi màu đạt ≥ 4.5 kể cả màu chữ);
   `TestBrandingPageSecurity` + CSP hash/Trusted Types; `legal` + `store/pg` account
   export/delete phủ bảng mới.
-- Itest thật với server cổng 8460 (Postgres + MinIO): 343 đạt, 0 hỏng, 0 bỏ qua, gồm
+- Itest thật với server cổng 8460 (Postgres + MinIO): 352 đạt, 0 hỏng, 0 bỏ qua, gồm
   nhóm Thương hiệu album (validation màu, tải logo/bìa, `/info`, ảnh công khai, trang
   `/g/{token}` + CSP, đổi sau khi tạo link, chủ khác không lộ, thu hồi 404).
 - curl/script kiểm trang `/g/{token}` sau gộp: tên studio chứa HTML không chèn vào
