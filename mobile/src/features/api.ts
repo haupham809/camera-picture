@@ -27,6 +27,19 @@ export interface SessionExportOptions extends RenderOptions {
   flaggedOnly?: boolean;
 }
 
+/** Kết quả xếp hàng một lượt xuất theo công thức. `runId` rỗng khi không có ảnh nào khớp. */
+export interface RecipeRunResult {
+  runId: string;
+  jobIds: string[];
+  count: number;
+  skipped: number;
+}
+
+export interface RecipeRunOptions {
+  minRating?: number;
+  flaggedOnly?: boolean;
+}
+
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
 
 export interface Job {
@@ -229,6 +242,44 @@ export function createFeaturesApi(request: FeatureRequest) {
     },
 
     getJob: (jobId: string) => request<Job>('GET', `/v1/jobs/${seg(jobId)}`),
+
+    exportImageRecipes: async (imageId: string, recipeIds: readonly string[]): Promise<RecipeRunResult> => {
+      const res = await request<{
+        runId?: string;
+        jobIds?: string[] | null;
+        count?: number;
+        skipped?: number;
+      }>('POST', `/v1/images/${seg(imageId)}/export-recipes`, { recipeIds });
+      return {
+        runId: res.runId ?? '',
+        jobIds: res.jobIds ?? [],
+        count: res.count ?? (res.jobIds?.length ?? 0),
+        skipped: res.skipped ?? 0,
+      };
+    },
+
+    exportSessionRecipes: async (
+      sessionId: string,
+      recipeIds: readonly string[],
+      opts: RecipeRunOptions = {},
+    ): Promise<RecipeRunResult> => {
+      const res = await request<{
+        runId?: string;
+        jobIds?: string[] | null;
+        count?: number;
+        skipped?: number;
+      }>(
+        'POST',
+        `/v1/sessions/${seg(sessionId)}/export-recipes`,
+        compact({ recipeIds, ...opts }),
+      );
+      return {
+        runId: res.runId ?? '',
+        jobIds: res.jobIds ?? [],
+        count: res.count ?? (res.jobIds?.length ?? 0),
+        skipped: res.skipped ?? 0,
+      };
+    },
 
     analyzeSession: (sessionId: string) =>
       request<{ queued: number }>('POST', `/v1/sessions/${seg(sessionId)}/culling/analyze`),

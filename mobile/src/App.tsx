@@ -49,6 +49,7 @@ import {
   useAuthProviders,
   useDeliveryProfile,
   useEditHistory,
+  useExportRecipes,
   useObservable,
   usePresets,
   usePurchases,
@@ -291,6 +292,7 @@ function Shell({
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
   const auditLog = useAuditLog(active, route.name === 'storage');
   const presets = usePresets(active);
+  const exportRecipes = useExportRecipes(active, route.name === 'export');
   const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId);
   const tools = useSessionTools(active, sync.session, sync);
@@ -563,6 +565,26 @@ function Shell({
     const pending = await sync.session.flush();
     if (pending) throw pending;
     await deviceExporter.saveContactSheet(sessionId, title, opts);
+  };
+
+  const startRecipes = async (recipeIds: string[], opts: SessionExportOptions) => {
+    if (!tools.recipeRun || !sync.session || !sessionId) return;
+    await settleEdits(sync.session);
+    if (route.name === 'export' && route.imageId) {
+      await tools.recipeRun.startImage(route.imageId, recipeIds);
+    } else {
+      await tools.recipeRun.startSession(sessionId, recipeIds, {
+        minRating: opts.minRating,
+        flaggedOnly: opts.flaggedOnly,
+      });
+    }
+  };
+
+  const saveRecipeZip = async () => {
+    if (!deviceExporter || !tools.recipeRun || route.name !== 'export') return;
+    const runId = tools.recipeRun.getSnapshot().runId;
+    if (!runId) return;
+    await deviceExporter.saveRecipeZip(runId, route.title);
   };
 
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
@@ -939,6 +961,24 @@ function Shell({
             contactSheet={
               deviceExporter ? { save: opts => saveContactSheet(route.title, opts) } : undefined
             }
+            recipes={
+              exportRecipes.store
+                ? {
+                    recipes: exportRecipes.recipes,
+                    loading: exportRecipes.loading,
+                    loaded: exportRecipes.loaded,
+                    enabled: exportRecipes.enabled,
+                    error: exportRecipes.error ? errorText(exportRecipes.error) : null,
+                    onRetry: () => void exportRecipes.store?.reload(),
+                    onCreate: draft => exportRecipes.store!.create(draft),
+                    onUpdate: (id, draft) => exportRecipes.store!.update(id, draft),
+                    onDelete: id => exportRecipes.store!.remove(id),
+                  }
+                : undefined
+            }
+            recipeRun={tools.recipeRun ?? undefined}
+            onStartRecipes={startRecipes}
+            onSaveRecipeZip={deviceExporter ? saveRecipeZip : undefined}
             openError={openError}
             onBack={() => {
               setOpenError(null);

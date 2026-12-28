@@ -1,5 +1,6 @@
 import type { ApiClient } from '../api/client';
 import { contactSheetFileName, type ContactSheetOptions } from '../api/contactSheet';
+import { recipeZipFileName } from '../state/exportRecipes';
 import type { Adjustments } from '../color/adjust';
 import type { Crop } from '../color/crop';
 import type { PresetVisual } from '../color/GradedImageProps';
@@ -44,6 +45,7 @@ export interface DeviceExportDeps {
     | 'storageOptions'
     | 'sessionXmpSource'
     | 'contactSheetSource'
+    | 'exportRunZipSource'
     | 'accountExportSource'
   >;
   /** Đổi `asset://` thành URL tải được. */
@@ -148,6 +150,17 @@ export class DeviceExporter {
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
       'Không tải được bảng ghép ảnh',
+    );
+  }
+
+  /** Lấy ZIP của một lượt xuất theo công thức rồi mở bảng chia sẻ. */
+  async saveRecipeZip(runId: string, title: string): Promise<void> {
+    const { url, headers } = this.deps.client.exportRunZipSource(runId);
+    const name = recipeZipFileName(title);
+    await this.withFile(
+      () => this.deps.files.download(url, headers, name),
+      uri => this.deps.share(uri, name),
+      'Không tải được ZIP công thức xuất',
     );
   }
 

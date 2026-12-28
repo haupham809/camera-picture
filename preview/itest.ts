@@ -273,6 +273,24 @@ async function submissionTests(
     JSON.stringify(history));
 }
 
+/** Đọc các mục của ZIP không nén (Method = Store) do máy chủ dựng. */
+function storedZip(buf: Buffer): { name: string; data: Buffer }[] {
+  const out: { name: string; data: Buffer }[] = [];
+  let i = 0;
+  while (i + 30 <= buf.length && buf.readUInt32LE(i) === 0x04034b50) {
+    const method = buf.readUInt16LE(i + 8);
+    const size = buf.readUInt32LE(i + 18);
+    const nameLen = buf.readUInt16LE(i + 26);
+    const extraLen = buf.readUInt16LE(i + 28);
+    if (method !== 0) throw new Error(`ZIP nén kiểu ${method} — test chỉ đọc Store`);
+    const name = buf.subarray(i + 30, i + 30 + nameLen).toString('utf8');
+    const start = i + 30 + nameLen + extraLen;
+    out.push({ name, data: buf.subarray(start, start + size) });
+    i = start + size;
+  }
+  return out;
+}
+
 /** Xuất ảnh, gợi ý chọn ảnh và album cho khách, trên ảnh JPEG thật. */
 async function featureTests(c: ApiClient) {
   const api = createFeaturesApi((m, p, b) => c.request(m, p, b));
@@ -386,6 +404,54 @@ async function featureTests(c: ApiClient) {
     fromRaw.job.status === 'done' && fromRaw.job.result?.sourceTier === 'embedded', JSON.stringify(fromRaw.job));
   check('JPEG nhúng được xoay theo hướng ghi trong RAW',
     !!turned && (turned.width > turned.height) === (stored.height > stored.width), JSON.stringify({ stored, turned }));
+
+  console.log('\nCông thức xuất');
+  {
+    const r1 = await c.createExportRecipe({
+      name: 'Bản in', longEdge: 400, quality: 85, watermark: '© itest', filenamePattern: '{goc}',
+    });
+    const r2 = await c.createExportRecipe({
+      name: 'bản in', longEdge: 200, quality: 70, filenamePattern: '{goc}-{ten}',
+    });
+    check('tạo và liệt kê công thức', (await c.listExportRecipes()).length === 2 && r1.quality === 85 && r1.longEdge === 400);
+    await expectError('mẫu tên file có đường dẫn bị từ chối', () => c.createExportRecipe({ name: 'Xấu', filenamePattern: '../x' }), 'invalid_input');
+
+    const run = await api.exportSessionRecipes(session.ID, [r1.id, r2.id]);
+    check('xếp lượt theo công thức cho cả buổi chụp', run.runId !== '' && run.count === 6 && run.skipped === 0, JSON.stringify(run));
+    const done = await pollJobs(api.getJob, run.jobIds, { initialDelayMs: 100, stallTimeoutMs: 30_000 });
+    check('mọi bản của công thức đều xong', done.outcome === 'finished' && done.jobs.every(j => j.status === 'done'),
+      JSON.stringify(done.jobs.map(j => [j.status, j.error])));
+    const src = c.exportRunZipSource(run.runId);
+    const res = await fetch(src.url, { headers: src.headers });
+    const zipBuf = Buffer.from(await res.arrayBuffer());
+    check('ZIP tải được bằng client', res.status === 200 && res.headers.get('content-type') === 'application/zip', `HTTP ${res.status}`);
+    const upd = await c.updateExportRecipe(r2.id, { name: 'Bản Facebook', longEdge: 200, quality: 70, filenamePattern: '{goc}-{ten}' });
+    check('sửa công thức sau khi đã xếp việc không đổi bản đang xuất', upd.name === 'Bản Facebook' && upd.quality === 70, upd);
+    const entries = storedZip(zipBuf);
+    const names = entries.map(e => e.name);
+    check(
+      'ZIP có thư mục riêng cho từng công thức, kể cả tên trùng',
+      entries.length === 6 &&
+        names.some(n => n.startsWith('Bản in/DSC_4000.jpg')) &&
+        names.some(n => n.startsWith('bản in (2)/DSC_4000-tinh-nang-nang-cao.jpg')) &&
+        new Set(names.map(n => n.toLowerCase())).size === names.length,
+      JSON.stringify(names),
+    );
+    check('mọi bản trong ZIP là JPEG giải nén được',
+      entries.every(e => e.data.length > 2 && e.data[0] === 0xff && e.data[1] === 0xd8) &&
+        Math.max(...entries.map(e => jpegSize(e.data)?.width ?? 0)) === 400,
+      JSON.stringify(entries.map(e => jpegSize(e.data))));
+    await expectError('ZIP của lượt không có bị 404', () => c.request('GET', '/v1/export-runs/khong-co/zip'), 'not_found');
+    const stranger = newClient();
+    await stranger.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+    check('người khác không thấy công thức của tôi', (await stranger.listExportRecipes()).length === 0);
+    await expectError('người khác không xoá được công thức', () => stranger.deleteExportRecipe(r1.id), 'not_found');
+    await expectError('dùng công thức của người khác bị 404', () => stranger.request('POST', `/v1/sessions/${session.ID}/export-recipes`, { recipeIds: [r1.id] }), 'not_found');
+    await expectError('ZIP của người khác bị 404', () => stranger.request('GET', `/v1/export-runs/${run.runId}/zip`), 'not_found');
+    await c.deleteExportRecipe(r1.id);
+    await c.deleteExportRecipe(r2.id);
+    check('xoá công thức', (await c.listExportRecipes()).length === 0);
+  }
 
   await c.deletePreset(invert.id);
   const rated = await sync.putEdit(id(1), { rating: 5 });
