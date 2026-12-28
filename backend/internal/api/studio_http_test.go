@@ -29,6 +29,7 @@ import (
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/recipe"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 	"github.com/hauph/camera/backend/internal/store/memory"
@@ -58,6 +59,7 @@ func newStudioEnv(t *testing.T) *studioEnv {
 	srv := New(st, authSvc, StorageDeps{Registry: storage.NewRegistry(managed)}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	pre := preset.NewMemRepo()
 	srv.SetPresets(pre)
+	srv.SetExportRecipes(recipe.NewMemRepo())
 	srv.SetDeliveryProfiles(delivery.NewMemRepo())
 	expRepo := export.NewMemRepo(time.Now)
 	srv.SetExport(expRepo, managed)
@@ -162,6 +164,21 @@ func studioShare(t *testing.T, c *testClient, sessionID string) (id, token strin
 		t.Fatal(err)
 	}
 	return out.ID, out.Token
+}
+
+func studioRecipe(t *testing.T, c *testClient, name string) string {
+	t.Helper()
+	rec := c.do(t, "POST", "/v1/export-recipes", map[string]any{"name": name})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("tạo công thức xuất: %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.ID == "" {
+		t.Fatalf("decode công thức xuất: %v %s", err, rec.Body.String())
+	}
+	return out.ID
 }
 
 func studioLogoPNG(t *testing.T, size int) string {
@@ -496,6 +513,7 @@ func TestStudioRouteRoles(t *testing.T) {
 		t.Fatalf("chọn nơi lưu managed: %d %s", rec.Code, rec.Body)
 	}
 	ownerPreset := studioPreset(t, roles.owner, "Cưới ấm", true)
+	ownerRecipe := studioRecipe(t, roles.owner, "Công thức studio")
 	ownerLogo := studioLogoPNG(t, 8)
 
 	type roleCtx struct {
@@ -919,6 +937,89 @@ func TestStudioRouteRoles(t *testing.T) {
 			if allowedRead(rc.role) {
 				if rec.Code != 200 {
 					t.Errorf("get job: %d %s", rec.Code, rec.Body)
+				}
+			} else {
+				wantNotFound(t, rec)
+			}
+
+			// --- công thức xuất (TN-04) cũng theo vai trò studio ---
+			rec = rc.c.do(t, "GET", "/v1/export-recipes", nil)
+			if rec.Code != 200 {
+				t.Errorf("list recipes: %d %s", rec.Code, rec.Body)
+			} else if allowedRead(rc.role) {
+				if !strings.Contains(rec.Body.String(), ownerRecipe) {
+					t.Errorf("không thấy công thức studio: %s", rec.Body.String())
+				}
+			} else if strings.Contains(rec.Body.String(), ownerRecipe) {
+				t.Errorf("người ngoài thấy công thức studio: %s", rec.Body.String())
+			}
+			rec = rc.c.do(t, "POST", "/v1/export-recipes", map[string]any{"name": "Tạo bởi " + rc.role})
+			if allowedWrite(rc.role) || rc.role == "outsider" {
+				if rec.Code != http.StatusCreated {
+					t.Errorf("create recipe: %d %s", rec.Code, rec.Body)
+				} else if rc.role == "editor" {
+					id := decodeInto[struct{ ID string }](t, rec).ID
+					list := roles.owner.do(t, "GET", "/v1/export-recipes", nil).Body.String()
+					if !strings.Contains(list, id) {
+						t.Errorf("công thức editor tạo không thuộc studio: %s", list)
+					}
+				}
+			} else {
+				wantForbidden(t, rec)
+			}
+			freshRecipe := studioRecipe(t, roles.owner, "Sửa "+rc.role)
+			rec = rc.c.do(t, "PUT", "/v1/export-recipes/"+freshRecipe, map[string]any{"name": "Đổi tên"})
+			if allowedWrite(rc.role) {
+				if rec.Code != 200 {
+					t.Errorf("update recipe: %d %s", rec.Code, rec.Body)
+				}
+			} else if rc.role == "viewer" {
+				wantForbidden(t, rec)
+			} else {
+				wantNotFound(t, rec)
+			}
+			delRecipe := studioRecipe(t, roles.owner, "Xoá "+rc.role)
+			rec = rc.c.do(t, "DELETE", "/v1/export-recipes/"+delRecipe, nil)
+			if allowedWrite(rc.role) {
+				if rec.Code != 204 {
+					t.Errorf("delete recipe: %d %s", rec.Code, rec.Body)
+				}
+			} else if rc.role == "viewer" {
+				wantForbidden(t, rec)
+			} else {
+				wantNotFound(t, rec)
+			}
+			rec = rc.c.do(t, "POST", "/v1/images/"+img+"/export-recipes", map[string]any{"recipeIds": []string{ownerRecipe}})
+			if allowedWrite(rc.role) {
+				if rec.Code != http.StatusConflict { // ảnh không có file
+					t.Errorf("export image recipes: %d %s, muốn 409", rec.Code, rec.Body)
+				}
+			} else if rc.role == "viewer" {
+				wantForbidden(t, rec)
+			} else {
+				wantNotFound(t, rec)
+			}
+			rec = rc.c.do(t, "POST", "/v1/sessions/"+sid+"/export-recipes", map[string]any{"recipeIds": []string{}})
+			if allowedWrite(rc.role) {
+				if rec.Code != http.StatusBadRequest {
+					t.Errorf("export session recipes: %d %s, muốn 400", rec.Code, rec.Body)
+				}
+			} else if rc.role == "viewer" {
+				wantForbidden(t, rec)
+			} else {
+				wantNotFound(t, rec)
+			}
+			runID := ids.New()
+			if _, err := env.exportRepo.Enqueue(context.Background(), []export.Job{{
+				UserID: ownerID, SessionID: sid, ImageID: img,
+				Payload: export.Payload{Quality: 90, RunID: runID, RecipeID: ownerRecipe, OutputName: "a.jpg"},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			rec = rc.c.do(t, "GET", "/v1/export-runs/"+runID+"/zip", nil)
+			if allowedRead(rc.role) {
+				if rec.Code != http.StatusConflict { // việc đang chờ chưa xong
+					t.Errorf("run zip: %d %s, muốn 409", rec.Code, rec.Body)
 				}
 			} else {
 				wantNotFound(t, rec)

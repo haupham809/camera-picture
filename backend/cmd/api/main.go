@@ -43,6 +43,7 @@ import (
 	"github.com/hauph/camera/backend/internal/migrate"
 	"github.com/hauph/camera/backend/internal/observe"
 	"github.com/hauph/camera/backend/internal/preset"
+	"github.com/hauph/camera/backend/internal/recipe"
 	"github.com/hauph/camera/backend/internal/secrets"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/storage/gdrive"
@@ -199,6 +200,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		billRepo     billing.Repo
 		storeRepo    *pg.StorageRepo
 		presetRepo   preset.Repo
+		recipeRepo   recipe.Repo
 		deliveryRepo delivery.Repo
 		accountRepo  account.Repo
 		accountData  account.Exporter
@@ -258,6 +260,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		workers = append(workers, func(ctx context.Context) { purgeAuth(ctx, pgAuth, log) })
 		billRepo = pg.NewBillingRepo(pool, time.Now)
 		presetRepo = pg.NewPresetRepo(pool)
+		recipeRepo = pg.NewRecipeRepo(pool)
 		deliveryRepo = pg.NewDeliveryRepo(pool)
 		auditRepo = pg.NewAuditRepo(pool)
 		storeRepo = pg.NewStorageRepo(pool, cipher, time.Now)
@@ -274,11 +277,13 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		mainStore = mem
 		users, bills := memrepo.New(time.Now), billing.NewMemRepo()
 		presets, profiles := preset.NewMemRepo(), delivery.NewMemRepo()
+		recipes := recipe.NewMemRepo()
 		auditMem := audit.NewMemRepo()
 		memSelection = storage.NewMemSelection()
 		authRepo, billRepo, presetRepo, deliveryRepo, auditRepo = users, bills, presets, profiles, auditMem
+		recipeRepo = recipes
 		accountRepo = account.NewMemRepo(users.DeleteUser, mem.DeleteUser, bills.DeleteUser,
-			presets.DeleteUser, profiles.DeleteUser, memSelection.DeleteUser, auditMem.DeleteUser)
+			presets.DeleteUser, profiles.DeleteUser, recipes.DeleteUser, memSelection.DeleteUser, auditMem.DeleteUser)
 	}
 
 	// --- xác thực ---
@@ -456,6 +461,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	srv := api.New(mainStore, authSvc, sd, log)
 	srv.SetPublicBaseURL(env("PUBLIC_BASE_URL", ""))
 	srv.SetPresets(presetRepo)
+	srv.SetExportRecipes(recipeRepo)
 	srv.SetDeliveryProfiles(deliveryRepo)
 	srv.SetAccounts(accountRepo, accountData)
 	srv.SetAudit(audit.NewService(auditRepo, log))
@@ -507,6 +513,9 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 
 	// --- xuất ảnh ---
 	if managed != nil {
+		// Công thức xuất đóng logo đọc logo studio hiện tại của tài khoản, cùng bảng
+		// user_watermark_logos với album cho khách.
+		srv.SetWatermarkLogos(gallery.NewPGRepo(pool))
 		workers = append(workers, srv.SetExport(export.NewPGRepo(pool), managed).Run)
 		srv.SetContactSheet(managed)
 	} else {

@@ -8,6 +8,8 @@ import { SuggestionPanel } from '../features/cull/SuggestionPanel';
 import {
   ExportPanel, type ContactSheetActions, type DeviceActions, type SidecarActions,
 } from '../features/export/ExportPanel';
+import type { ExportRecipesActions } from '../features/export/ExportRecipesCard';
+import { IDLE_RECIPE_RUN, type RecipeRunTracker } from '../state/exportRecipes';
 import type { TrackedJob } from '../features/export/jobs';
 import { SharePanel } from '../features/share/SharePanel';
 import { tracePicker } from '../features/share/tracePicker';
@@ -217,6 +219,12 @@ export function ShareScreen({
   );
 }
 
+/** Phần mô tả/kho công thức; tiến độ và lệnh chạy do ExportScreen tự nối. */
+export type ExportRecipesBase = Omit<
+  ExportRecipesActions,
+  'run' | 'onRun' | 'onSaveZip' | 'onStopTracking' | 'onResume'
+>;
+
 export function ExportScreen({
   title,
   shots,
@@ -232,6 +240,10 @@ export function ExportScreen({
   contactSheet,
   serverOff,
   openError,
+  recipes,
+  recipeRun,
+  onStartRecipes,
+  onSaveRecipeZip,
 }: Common & {
   exporter: ExportTracker;
   /** null là cả buổi chụp. */
@@ -249,10 +261,27 @@ export function ExportScreen({
   contactSheet?: Omit<ContactSheetActions, 'total'>;
   serverOff?: boolean;
   openError?: string | null;
+  /** Công thức xuất; chỉ hiện khi cả buổi chụp hoặc một ảnh. */
+  recipes?: ExportRecipesBase;
+  recipeRun?: RecipeRunTracker;
+  onStartRecipes?: (recipeIds: string[], opts: SessionExportOptions) => Promise<void>;
+  onSaveRecipeZip?: () => Promise<void>;
 }) {
   const state = useObservable(exporter, exporter.getSnapshot());
+  const recipeState = useObservable(recipeRun ?? null, IDLE_RECIPE_RUN);
   const byId = new Map(shots.map(x => [x.id, x]));
   const picked = ids ? ids.filter(id => byId.has(id) && (single || !byId.get(id)!.rejected)) : null;
+  const recipeActions: ExportRecipesActions | undefined =
+    recipes && recipeRun && onStartRecipes && (picked === null || single)
+      ? {
+          ...recipes,
+          run: recipeState,
+          onRun: (recipeIds, opts) => onStartRecipes(recipeIds, opts ?? {}),
+          onSaveZip: onSaveRecipeZip,
+          onStopTracking: () => recipeRun.stop(),
+          onResume: () => recipeRun.resume(),
+        }
+      : undefined;
   return (
     <Frame title={title} onBack={onBack} footer={openError ? <Notice tone="danger">{openError}</Notice> : null}>
       <ExportPanel
@@ -271,6 +300,7 @@ export function ExportScreen({
         sidecars={sidecars}
         contactSheet={contactSheet ? { ...contactSheet, total: shots.length } : undefined}
         serverOff={serverOff}
+        recipes={recipeActions}
         nameOf={id => byId.get(id)?.filename}
       />
     </Frame>

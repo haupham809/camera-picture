@@ -99,6 +99,7 @@ docs/leak-trace.md      Dấu chìm truy vết ảnh rò rỉ theo link album
 docs/share-qr.md        Mã QR cho link album và phiếu in A6
 docs/live-album.md      Album trực tiếp và trình chiếu cho khách
 docs/guest-insights.md  Thấu hiểu khách xem ảnh: mức chú ý và khách đang xem
+docs/export-recipes.md  Công thức xuất nhiều bản và tải ZIP
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```
@@ -268,6 +269,7 @@ POST /g/{token}/submission                 khách chốt danh sách ảnh
 GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
+- **Công thức xuất** lưu cạnh dài, chất lượng, đóng dấu và mẫu tên file; chạy nhiều công thức một lượt rồi tải ZIP có thư mục riêng: [docs/export-recipes.md](docs/export-recipes.md).
 - **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
   Nguồn là JPEG lớn nhất server có: với RAW thường là preview, hoặc JPEG máy ảnh nhúng
   trong file RAW nếu bản gốc đã tải lên (NEF, NRW, ARW, DNG, CR2, CR3, RAF). Kết quả ghi

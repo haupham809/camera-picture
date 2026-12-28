@@ -23,8 +23,14 @@ type Config struct {
 	LUTs LUTs
 	// Delivery là nil thì bản xuất không nhúng thông tin giao ảnh (như trước).
 	Delivery DeliveryProfiles
-	Store    StoreAsset
-	Log      *slog.Logger
+	// Logos là nil thì công thức có đóng logo sẽ hỏng với thông báo rõ, không lặng lẽ bỏ logo.
+	Logos Logos
+	Store StoreAsset
+	// PutVariant ghi bản của công thức xuất vào kho riêng của server (không nằm cạnh
+	// ảnh nguồn trên Drive) và trả khoá đọc lại được bằng Objects.Open. nil thì
+	// dùng Objects.Put như bản xuất thường.
+	PutVariant func(ctx context.Context, userID, key string, data []byte) (string, error)
+	Log        *slog.Logger
 
 	// Workers giới hạn số ảnh kết xuất cùng lúc. Mỗi ảnh 45MP giữ khoảng 250–400MB
 	// khi xuất nguyên cỡ, nên đây là giới hạn BỘ NHỚ trước khi là giới hạn CPU.
@@ -242,6 +248,25 @@ func (w *Worker) render(ctx context.Context, job Job) (json.RawMessage, error) {
 	if err := w.cfg.Repo.Heartbeat(ctx, job); err != nil {
 		return nil, err
 	}
+	if job.Payload.RunID != "" {
+		// Bản của công thức xuất ghi khoá riêng theo id việc: nhiều công thức trên
+		// cùng một ảnh không được đè lên nhau hay đè lên bản xuất thường của ảnh.
+		key := im.SessionID + "/" + im.ID + "/recipe-" + job.ID + ".jpg"
+		put := w.cfg.PutVariant
+		if put == nil {
+			put = func(ctx context.Context, userID, key string, data []byte) (string, error) {
+				return w.cfg.Objects.Put(ctx, userID, key, "image/jpeg", data)
+			}
+		}
+		stored, err := put(ctx, job.UserID, key, out.Data)
+		if err != nil {
+			return nil, fmt.Errorf("ghi bản công thức xuất: %w", err)
+		}
+		return json.Marshal(Result{
+			Tier: protocol.TierExport, Width: out.Width, Height: out.Height,
+			ByteSize: int64(len(out.Data)), SourceTier: tier, StorageKey: stored,
+		})
+	}
 	stored, err := w.cfg.Objects.Put(ctx, job.UserID, im.SessionID+"/"+im.ID+"/export.jpg", "image/jpeg", out.Data)
 	if err != nil {
 		return nil, fmt.Errorf("ghi bản xuất: %w", err)
@@ -265,6 +290,22 @@ func (w *Worker) renderBest(ctx context.Context, job Job, im Image) (Rendered, p
 	// Seed hạt phim lấy từ id ảnh, cùng id bản xem trước trên máy dùng.
 	p := job.Payload
 	p.ImageID = job.ImageID
+	if p.WatermarkLogo == nil && p.WatermarkLogoConfig != nil {
+		if w.cfg.Logos == nil {
+			return Rendered{}, "", Permanent("máy chủ chưa bật logo đóng dấu cho công thức xuất", nil)
+		}
+		png, err := w.cfg.Logos.WatermarkLogo(ctx, job.UserID)
+		if errors.Is(err, ErrNotFound) {
+			return Rendered{}, "", Permanent("bạn chưa tải logo studio lên — hãy tải logo trước rồi xuất lại", nil)
+		}
+		if err != nil {
+			return Rendered{}, "", fmt.Errorf("đọc logo đóng dấu: %w", err)
+		}
+		p.WatermarkLogo = &Logo{
+			PNG: png, Position: p.WatermarkLogoConfig.Position,
+			Scale: p.WatermarkLogoConfig.Scale, Opacity: p.WatermarkLogoConfig.Opacity,
+		}
+	}
 
 	if raw := im.rawOriginal(); raw != "" {
 		var beat int64

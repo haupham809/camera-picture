@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/culling"
@@ -16,6 +17,7 @@ import (
 	"github.com/hauph/camera/backend/internal/look"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/recipe"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 )
@@ -41,7 +43,7 @@ func currentUserID(ctx context.Context) (string, bool) {
 func (s *Server) featureRoutes(mux *http.ServeMux) {
 	if s.export == nil {
 		s.export = export.NewHandler(export.Deps{
-			RequireAuth: s.requireAuth, UserID: currentUserID, Log: s.log,
+			Recipes: s.recipes, RequireAuth: s.requireAuth, UserID: currentUserID, Log: s.log,
 		})
 	}
 	s.export.Register(mux)
@@ -118,6 +120,17 @@ func galleryAuthzErr(err error) error {
 	return err
 }
 
+// SetExportRecipes bật các route công thức xuất. Gọi trước hoặc sau SetExport đều được.
+func (s *Server) SetExportRecipes(repo recipe.Repo) {
+	s.recipes = repo
+	if s.export != nil {
+		s.export.SetRecipes(repo)
+	}
+}
+
+// SetWatermarkLogos đặt nguồn logo studio cho công thức xuất. Gọi trước SetExport.
+func (s *Server) SetWatermarkLogos(repo logoRepo) { s.logos = exportLogos{repo} }
+
 // SetExport bật xuất ảnh và trả worker cho người gọi chạy.
 func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker {
 	files := s.Files(objects)
@@ -127,6 +140,16 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 		Objects:  files,
 		LUTs:     exportLUTs{s.presets},
 		Delivery: exportDelivery{s},
+		Logos:    s.logos,
+		// Bản của công thức xuất luôn nằm ở kho của ta, không đổ sang Drive của
+		// người dùng, và được dọn sau 24 giờ kể từ lúc ghi.
+		PutVariant: func(ctx context.Context, userID, key string, data []byte) (string, error) {
+			if err := s.store.DeferObjectDelete(ctx, objects.ID(), userID,
+				storage.UserPrefix(userID)+key, time.Now().Add(export.ArtifactTTL)); err != nil {
+				return "", err
+			}
+			return objects.Put(ctx, userID, key, "image/jpeg", data)
+		},
 		Store: func(ctx context.Context, a export.Stored) error {
 			p, key, err := files.resolve(a.StorageKey)
 			if err != nil {
@@ -154,11 +177,36 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 		},
 	})
 	s.export = export.NewHandler(export.Deps{
-		Repo: repo, Lookup: lookup, Wake: w.Wake,
+		Repo: repo, Lookup: lookup, Objects: files, Recipes: s.recipes, Wake: w.Wake,
 		RequireAuth: s.requireAuth, UserID: currentUserID, Log: s.log,
 		Resolve: func(ctx context.Context, r *http.Request, actorID string) (string, error) {
 			id := r.PathValue("id")
 			switch {
+			case strings.HasPrefix(r.URL.Path, "/v1/export-recipes"):
+				action := authz.ActionRead
+				if r.Method != http.MethodGet {
+					action = authz.ActionExport
+				}
+				ownerID, _, err := s.authz.AuthorizeActive(ctx, actorID, action)
+				if err != nil {
+					return "", exportAuthzErr(err)
+				}
+				return ownerID, nil
+			case strings.HasPrefix(r.URL.Path, "/v1/export-runs/"):
+				owners, err := s.authz.OwnersWithAction(ctx, actorID, authz.ActionRead)
+				if err != nil {
+					return "", exportAuthzErr(err)
+				}
+				for _, ownerID := range owners {
+					jobs, err := repo.RunJobs(ctx, ownerID, id)
+					if err != nil {
+						return "", err
+					}
+					if len(jobs) > 0 {
+						return ownerID, nil
+					}
+				}
+				return "", export.ErrNotFound
 			case strings.HasPrefix(r.URL.Path, "/v1/jobs/"):
 				// Việc xuất đã gắn chủ studio; tìm trong các studio actor được xem.
 				owners, err := s.authz.OwnersWithAction(ctx, actorID, authz.ActionRead)
@@ -189,6 +237,27 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 		},
 	})
 	return w
+}
+
+// logoRepo là phần đọc logo studio mà công thức xuất cần; gallery.Repo thoả mãn.
+type logoRepo interface {
+	WatermarkLogo(ctx context.Context, ownerID string) (gallery.WatermarkLogo, error)
+}
+
+type exportLogos struct{ repo logoRepo }
+
+func (l exportLogos) WatermarkLogo(ctx context.Context, userID string) ([]byte, error) {
+	if l.repo == nil {
+		return nil, export.ErrNotFound
+	}
+	logo, err := l.repo.WatermarkLogo(ctx, userID)
+	if errors.Is(err, gallery.ErrNotFound) {
+		return nil, export.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return logo.PNG, nil
 }
 
 // SetGallery bật album cho khách. d chỉ cần các trường thuộc về cấu hình và repo.
@@ -297,7 +366,9 @@ func (l exportLookup) Image(ctx context.Context, userID, imageID string) (export
 	if err != nil {
 		return export.Image{}, exportErr(err)
 	}
-	return exportImage(sessionID, im, e, l.ref), nil
+	out := exportImage(sessionID, im, e, l.ref)
+	out.SessionName = sess.Name
+	return out, nil
 }
 
 func exportImage(sessionID string, im protocol.ImageRecord, e protocol.EditRecord, ref refFunc) export.Image {
@@ -305,6 +376,7 @@ func exportImage(sessionID string, im protocol.ImageRecord, e protocol.EditRecor
 	x := export.Image{
 		ID: im.ID, SessionID: sessionID, Format: im.Format, IsRaw: im.IsRaw,
 		Assets:   map[protocol.AssetTier]string{},
+		Filename: im.Filename, CapturedAt: im.CapturedAt,
 		PresetID: color.PresetID, Overrides: color.Overrides,
 		Rating: e.Rating, Flagged: e.Flagged, Rejected: e.Rejected,
 	}
@@ -357,7 +429,11 @@ func (l exportLookup) SessionImages(ctx context.Context, userID, sessionID strin
 		if im.Deleted {
 			continue
 		}
-		out = append(out, exportImage(sessionID, im, edits[id], l.ref))
+		out = append(out, func() export.Image {
+			x := exportImage(sessionID, im, edits[id], l.ref)
+			x.SessionName = sess.Name
+			return x
+		}())
 	}
 	return out, nil
 }

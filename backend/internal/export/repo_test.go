@@ -319,6 +319,41 @@ func testRepo(t *testing.T, e repoEnv) {
 			t.Errorf("lấy được %d/%d việc", len(seen), n)
 		}
 	})
+
+	t.Run("RunJobs chỉ trả việc của đúng chủ và đúng lượt", func(t *testing.T) {
+		runID := ids.New()
+		base := e.image()
+		j1, j2 := base, base
+		j1.Payload = Payload{Quality: 90, RunID: runID, RecipeID: "r1"}
+		j2.Payload = Payload{Quality: 80, RunID: runID, RecipeID: "r2"}
+		other := e.image()
+		other.Payload = Payload{Quality: 90, RunID: runID, RecipeID: "r1"}
+		enqueue(t, j1, j2, other)
+
+		mine, err := e.RunJobs(ctx, base.UserID, runID)
+		seenRecipe := map[string]bool{}
+		for _, j := range mine {
+			if j.UserID != base.UserID {
+				t.Errorf("lẫn việc người khác: %+v", j)
+			}
+			seenRecipe[j.Payload.RecipeID] = true
+		}
+		if err != nil || len(mine) != 2 || !seenRecipe["r1"] || !seenRecipe["r2"] {
+			t.Fatalf("RunJobs = %+v, %v", mine, err)
+		}
+		theirs, err := e.RunJobs(ctx, other.UserID, runID)
+		if err != nil || len(theirs) != 1 || theirs[0].UserID != other.UserID {
+			t.Errorf("người khác thấy %+v, %v", theirs, err)
+		}
+		for _, u := range []string{ids.New(), base.UserID} {
+			if got, err := e.RunJobs(ctx, u, ids.New()); err != nil || len(got) != 0 {
+				t.Errorf("lượt không có = %+v, %v", got, err)
+			}
+		}
+		if got, err := e.RunJobs(ctx, base.UserID, "abc"); err != nil || len(got) != 0 {
+			t.Errorf("runID rác = %+v, %v", got, err)
+		}
+	})
 }
 
 // Một server đang giữ khoá dòng đầu hàng đợi không được làm các server khác đứng chờ.

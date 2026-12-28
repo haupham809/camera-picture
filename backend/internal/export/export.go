@@ -41,6 +41,10 @@ var ErrNotFound = errors.New("không tìm thấy")
 // ErrForbidden: thành viên studio nhưng vai trò không đủ (ví dụ viewer xin xuất).
 var ErrForbidden = errors.New("không đủ quyền")
 
+// ArtifactTTL là thời gian giữ file đã kết xuất của công thức xuất. Sau mốc này
+// object được dọn; ZIP phải được tải trước đó.
+const ArtifactTTL = 24 * time.Hour
+
 // Job là một việc trong hàng đợi.
 type Job struct {
 	ID        string
@@ -75,12 +79,29 @@ type Payload struct {
 	// chỉ dùng cho album, và ảnh logo có thể tới vài MB — không chỗ nào cần nhét nó
 	// vào payload lưu trong hàng đợi.
 	WatermarkLogo *Logo `json:"-"`
+	// WatermarkLogoConfig là tuỳ chọn đóng logo cho công thức xuất; ảnh logo được
+	// đọc lại lúc kết xuất nên payload chỉ giữ toạ độ và độ đậm.
+	WatermarkLogoConfig *LogoConfig `json:"watermarkLogo,omitempty"`
 	// Trace là mã truy vết vô hình của album cho khách (trace.Code, 5 byte). Cũng
 	// ngoài JSON vì chỉ đường dựng ảnh album dùng; hàng đợi xuất của chủ ảnh không.
 	Trace []byte `json:"-"`
 	// ImageID chỉ dùng để sinh seed hạt phim, không ghi vào payload của việc xuất:
 	// worker và album gán từ id ảnh đang dựng để hạt khớp bản xem trước trên máy.
 	ImageID string `json:"-"`
+	// RunID khác rỗng nghĩa là bản của một công thức xuất trong lượt RunID: worker
+	// ghi khoá riêng và không ghi đè asset tier export của ảnh.
+	RunID    string `json:"runId,omitempty"`
+	RecipeID string `json:"recipeId,omitempty"`
+	// Folder và OutputName là vị trí của file trong ZIP, chụp lại lúc bấm xuất.
+	Folder     string `json:"folder,omitempty"`
+	OutputName string `json:"outputName,omitempty"`
+}
+
+// LogoConfig là vị trí và độ đậm của logo studio, cùng bộ tham số với logo album.
+type LogoConfig struct {
+	Position watermark.Position `json:"position"`
+	Scale    float64            `json:"scale"`
+	Opacity  float64            `json:"opacity"`
 }
 
 // Logo là logo đã chuẩn hoá (PNG) kèm vị trí đóng lên ảnh album.
@@ -100,6 +121,8 @@ type Result struct {
 	ByteSize int64              `json:"byteSize"`
 	// SourceTier cho biết bản xuất dựng từ đâu. "preview" nghĩa là chỉ ~2MP.
 	SourceTier protocol.AssetTier `json:"sourceTier"`
+	// StorageKey chỉ có với bản của công thức xuất: nơi ZIP đọc lại file.
+	StorageKey string `json:"storageKey,omitempty"`
 }
 
 // SourceEmbedded là SourceTier khi bản xuất dựng từ JPEG máy ảnh nhúng trong file RAW.
@@ -117,6 +140,9 @@ type Repo interface {
 	// lại id của nó: bấm đúp nút xuất không được thành hai lần render.
 	Enqueue(ctx context.Context, jobs []Job) ([]string, error)
 	Get(ctx context.Context, userID, id string) (Job, error)
+	// RunJobs trả mọi việc của một lượt xuất theo công thức, chỉ của người dùng đó,
+	// theo thứ tự tạo. RunID không có việc nào trả slice rỗng.
+	RunJobs(ctx context.Context, userID, runID string) ([]Job, error)
 
 	// Claim lấy việc cũ nhất đến hạn, hoặc ok=false nếu không có.
 	//
@@ -152,6 +178,12 @@ type Image struct {
 	// nằm trên iCloud hay trên máy người dùng phải bị lọc bỏ trước khi tới đây.
 	Assets map[protocol.AssetTier]string
 
+	// Filename, CapturedAt và SessionName dùng để tính tên file trong ZIP theo mẫu
+	// công thức ({goc}, {ten}, {ngay}, {so}) và sắp thứ tự xác định.
+	Filename    string
+	CapturedAt  time.Time
+	SessionName string
+
 	PresetID  string
 	Overrides map[string]any
 	Rating    int
@@ -185,6 +217,12 @@ type LUTs interface {
 // nil kèm lỗi nil nghĩa là người dùng chưa đặt gì (hoặc đã xoá hết).
 type DeliveryProfiles interface {
 	DeliveryProfile(ctx context.Context, userID string) (*jpegmeta.Metadata, error)
+}
+
+// Logos đọc logo studio hiện tại của tài khoản cho công thức xuất. ErrNotFound
+// nghĩa là người dùng chưa tải logo lên.
+type Logos interface {
+	WatermarkLogo(ctx context.Context, userID string) ([]byte, error)
 }
 
 // Stored mô tả file vừa ghi, để tầng ngoài lưu thành asset.

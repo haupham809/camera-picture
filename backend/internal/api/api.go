@@ -25,6 +25,7 @@ import (
 	"github.com/hauph/camera/backend/internal/legal"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/recipe"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
 	"github.com/hauph/camera/backend/internal/tags"
@@ -61,6 +62,8 @@ type Server struct {
 
 	// Tính năng tuỳ cấu hình; nil thì route trả 501. Xem features.go.
 	export  *export.Handler
+	recipes recipe.Repo
+	logos   export.Logos
 	culling *culling.Handler
 	gallery *gallery.Handler
 	// contactSheet nil thì route bảng ghép ảnh trả 501 not_configured. Xem SetContactSheet.

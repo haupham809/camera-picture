@@ -114,6 +114,33 @@ func (p *PGRepo) Get(ctx context.Context, userID, id string) (Job, error) {
 	return j, nil
 }
 
+func (p *PGRepo) RunJobs(ctx context.Context, userID, runID string) ([]Job, error) {
+	out := []Job{}
+	if !validID(runID) {
+		return out, nil
+	}
+	rows, err := p.pool.Query(ctx, `
+		SELECT `+jobColumns+`
+		FROM jobs j JOIN sessions s ON s.id = j.session_id
+		WHERE j.kind = $1 AND j.payload->>'runId' = $2 AND s.user_id::text = $3
+		ORDER BY j.created_at, j.id`, Kind, runID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("đọc việc của lượt xuất: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("đọc việc của lượt xuất: %w", err)
+		}
+		out = append(out, j)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("đọc việc của lượt xuất: %w", err)
+	}
+	return out, nil
+}
+
 func (p *PGRepo) Claim(ctx context.Context) (Job, bool, error) {
 	// SKIP LOCKED để nhiều worker, nhiều server cùng lấy việc mà không chờ nhau và
 	// không lấy trùng. NOT EXISTS giữ thứ tự trong cùng một ảnh.

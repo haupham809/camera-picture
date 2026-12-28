@@ -245,6 +245,45 @@ export interface PresetRecord {
 }
 
 // ---------------------------------------------------------------------------
+// Công thức xuất — phản chiếu backend/internal/recipe
+// ---------------------------------------------------------------------------
+
+export type RecipeLogoPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center';
+
+export interface ExportRecipeLogo {
+  position: RecipeLogoPosition;
+  /** Bề rộng logo chia cho cạnh ngắn, 0.08..0.5. */
+  scale: number;
+  /** Độ rõ, 0.1..1. */
+  opacity: number;
+}
+
+export interface ExportRecipeRecord {
+  id: string;
+  name: string;
+  /** 0 nghĩa là giữ nguyên kích thước nguồn. */
+  longEdge: number;
+  /** 1..100. */
+  quality: number;
+  watermark?: string;
+  watermarkLogo?: ExportRecipeLogo;
+  /** Mẫu tên file: {goc}, {ten}, {ngay}, {so}. */
+  filenamePattern: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Body tạo/sửa: trường vắng nhận mặc định của server. */
+export interface ExportRecipeInput {
+  name: string;
+  longEdge?: number;
+  quality?: number;
+  watermark?: string;
+  watermarkLogo?: { position?: RecipeLogoPosition; scale?: number; opacity?: number };
+  filenamePattern?: string;
+}
+
+// ---------------------------------------------------------------------------
 // Nhật ký hoạt động — phản chiếu backend/internal/audit
 // ---------------------------------------------------------------------------
 
@@ -971,6 +1010,41 @@ export class ApiClient {
 
   deletePreset(id: string): Promise<void> {
     return this.request<void>('DELETE', `/v1/presets/${encodeURIComponent(id)}`);
+  }
+
+  // --- công thức xuất ---
+
+  async listExportRecipes(): Promise<ExportRecipeRecord[]> {
+    const res = await this.request<{ recipes: ExportRecipeRecord[] | null }>('GET', '/v1/export-recipes');
+    return res.recipes ?? [];
+  }
+
+  createExportRecipe(input: ExportRecipeInput): Promise<ExportRecipeRecord> {
+    return this.request<ExportRecipeRecord>('POST', '/v1/export-recipes', input);
+  }
+
+  updateExportRecipe(id: string, input: ExportRecipeInput): Promise<ExportRecipeRecord> {
+    return this.request<ExportRecipeRecord>(
+      'PUT',
+      `/v1/export-recipes/${encodeURIComponent(id)}`,
+      input,
+    );
+  }
+
+  deleteExportRecipe(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/export-recipes/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Địa chỉ ZIP của một lượt xuất theo công thức, để phía native tự tải thành file.
+   * ZIP là dữ liệu nhị phân: `request` chỉ đọc JSON còn ảnh không qua cầu JS.
+   */
+  exportRunZipSource(runId: string): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}/v1/export-runs/${encodeURIComponent(runId)}/zip`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
   }
 
   /**
