@@ -165,6 +165,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/events", s.requireAuth(s.sessionEvents))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/xmp", s.requireAuth(s.sessionXMP))
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/contact-sheet", s.requireAuth(s.sessionContactSheet))
+	mux.HandleFunc("GET /v1/sessions/{sessionID}/stats", s.requireAuth(s.sessionStats))
 	mux.HandleFunc("PUT /v1/images/{imageID}/edit", s.requireAuth(s.putEdit))
 	mux.HandleFunc("GET /v1/images/{imageID}/edits", s.requireAuth(s.editHistory))
 	mux.HandleFunc("POST /v1/images/{imageID}/edits/{entryID}/restore", s.requireAuth(s.restoreEdit))

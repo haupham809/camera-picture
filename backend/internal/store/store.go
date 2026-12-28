@@ -239,6 +239,12 @@ type Store interface {
 	// lượng ngay và lên lịch xoá object. File trong Drive của người dùng không bị đụng.
 	SoftDeleteImage(ctx context.Context, imageID string) error
 
+	// SessionStats tổng hợp thống kê của một buổi chụp trong MỘT lượt (bản pg làm
+	// trọn phép tổng hợp bằng một truy vấn SQL, không kéo từng ảnh về Go). Chỉ tính
+	// ảnh chưa xoá; ảnh thiếu thông số được đếm riêng ở Missing. Buổi chụp không tồn
+	// tại trả ErrNotFound. Xem docs/session-stats.md.
+	SessionStats(ctx context.Context, sessionID string) (protocol.SessionStats, error)
+
 	// StudioStore gom thành viên và lời mời của studio.
 	StudioStore
 }
