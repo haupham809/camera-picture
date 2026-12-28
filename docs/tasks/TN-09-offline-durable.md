@@ -7,7 +7,7 @@
 | Đợt | 2 |
 | Migration được cấp | — |
 | Vùng file chính | mobile/src/state/sessionSync, uploadQueue, native lưu file |
-| Pull request | — |
+| Pull request | #41 |
 
 ## Vì sao
 
