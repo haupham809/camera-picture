@@ -27,6 +27,23 @@ Tiệc cưới hay mất sóng. Hàng đợi hiện nằm trong RAM: app bị iO
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
+### 2026-12-28 — gộp `origin/develop` (TN-06 sổ khách hàng)
+
+- Conflict duy nhất ở `preview/package.json`: giữ đủ chuỗi `scripts.test` cũ,
+  thêm `clients-test.ts` của develop và `offline-durable-test.ts` của nhánh này
+  (`... studio-test.ts && clients-test.ts && offline-durable-test.ts`).
+- `App.tsx`, `state/store.ts`, `StorageScreen.tsx`, README, docs tự gộp: hook
+  `useClientBook`/`useClientDetail` và `useSessionSync(…, accountId, storage)`/
+  `useTether(… storage, accountId)` cùng tồn tại; không mất tính năng nào.
+- Chạy lại trên cây đã gộp: `check.sh --full` ĐẠT; `mobile npx tsc --noEmit`
+  sạch; `preview npm test` xanh hết (gồm `clients-test.ts` và
+  `offline-durable-test.ts` 66 mục), `npm run typecheck` sạch, `vite build`
+  thành công (đã xoá `dist`); `backend go build ./...` sạch. Không chạy bộ test
+  Go vì không sửa backend/API/migration (chỉ nhận thay đổi sổ khách hàng từ
+  develop qua merge, không có conflict backend).
+- `mobile/ios/ImageExport/*` không đổi so với commit đã build simulator trước
+  đó, nên kết quả `xcodebuild` **BUILD SUCCEEDED** vẫn áp dụng.
+
 ### 2026-12-28
 
 **Quyết định**
