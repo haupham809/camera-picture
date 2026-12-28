@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { PresetVisual } from '../../color/GradedImageProps';
 import type { LookRecord } from '../../api/client';
@@ -30,10 +31,10 @@ export function UseForNewShots({
   const inUse = active !== null && sameLook(look, active);
   const nothing = active === null && isOriginal(look);
   const label = inUse
-    ? '✓ Ảnh chụp tiếp dùng màu này'
+    ? t('new_photos_use_this_look')
     : isOriginal(look) && active
-      ? 'Để ảnh chụp tiếp giữ màu gốc'
-      : 'Dùng màu này cho ảnh chụp tiếp';
+      ? t('keep_original_color_for_new_photos')
+      : t('use_this_look_for_new_photos');
   return (
     <View>
       <View style={s.row}>
@@ -41,15 +42,15 @@ export function UseForNewShots({
           <Text style={[s.on, s.grow]}>{label}</Text>
         ) : (
           <TextButton
-            label={busy ? 'Đang lưu…' : label}
+            label={busy ? t('saving') : label}
             disabled={busy || nothing}
             onPress={() => void run(async () => onSet(toSessionLook(look, presets)))}
           />
         )}
         {inUse ? (
           <TextButton
-            label={busy ? 'Đang tắt…' : 'Tắt'}
-            a11y="Tắt màu cho ảnh chụp tiếp"
+            label={busy ? t('turning_off') : t('turn_off')}
+            a11y={t('turn_off_look_for_new_photos')}
             disabled={busy}
             onPress={() => void run(() => onSet(null))}
           />
@@ -82,18 +83,18 @@ export function NewShotsBar({
       <View style={s.row}>
         <View style={s.grow}>
           <Text style={s.on} numberOfLines={1}>
-            {`Ảnh chụp tiếp: ${presetMissing ? 'preset đã bị xoá' : describeLook(look, presets)}`}
+            {t('new_photos_p0', { p0: presetMissing ? t('preset_deleted') : describeLook(look, presets) })}
           </Text>
           <Text style={[typography.caption, presetMissing && { color: colors.warning }]}>
             {presetMissing
-              ? 'Ảnh mới sẽ không xuất được. Hãy tắt, hoặc mở một ảnh và đặt màu khác.'
-              : 'Ảnh đã chụp giữ nguyên màu của chúng.'}
+              ? t('new_photos_cannot_be_exported_turn_it_off_or_ope')
+              : t('photos_already_taken_keep_their_color')}
           </Text>
         </View>
         {onSet ? (
           <TextButton
-            label={busy ? 'Đang tắt…' : 'Tắt'}
-            a11y="Tắt màu cho ảnh chụp tiếp"
+            label={busy ? t('turning_off') : t('turn_off')}
+            a11y={t('turn_off_look_for_new_photos')}
             disabled={busy}
             onPress={() => void run(() => onSet(null))}
           />

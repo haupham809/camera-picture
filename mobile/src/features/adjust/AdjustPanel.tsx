@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
@@ -20,7 +21,7 @@ import { ToneCurveSection } from './ToneCurveSection';
 
 /** Cường độ thuộc về preset nên không có trong ADJUST_KEYS, nhưng người dùng chỉnh
  *  nó cùng lúc với phần còn lại. */
-const AMOUNT = { key: 'amount', label: 'Cường độ preset', min: 0, max: 1, step: 0.01 } as const;
+const AMOUNT = { key: 'amount', get label() { return t('preset_strength'); }, min: 0, max: 1, step: 0.01 } as const;
 
 /**
  * Bảng chỉnh màu.
@@ -68,9 +69,9 @@ export function AdjustPanel({
   return (
     <View style={s.wrap}>
       {onUndo && onRedo ? (
-        <PanelHeader title="Chỉnh màu">
-          <IconButton icon="↶" label="Hoàn tác" onPress={onUndo} disabled={!canUndo} />
-          <IconButton icon="↷" label="Làm lại" onPress={onRedo} disabled={!canRedo} />
+        <PanelHeader title={t('adjust_color')}>
+          <IconButton icon="↶" label={t('undo')} onPress={onUndo} disabled={!canUndo} />
+          <IconButton icon="↷" label={t('redo')} onPress={onRedo} disabled={!canRedo} />
         </PanelHeader>
       ) : null}
 
@@ -102,11 +103,11 @@ export function AdjustPanel({
       <Divider />
       <View style={s.actions}>
         {onCopy ? (
-          <Button label="Chép look" variant="secondary" onPress={onCopy} style={s.action} />
+          <Button label={t('copy_look')} variant="secondary" onPress={onCopy} style={s.action} />
         ) : null}
         {onCopy || onPaste ? (
           <Button
-            label="Dán look"
+            label={t('paste_look')}
             variant="secondary"
             onPress={onPaste}
             disabled={!onPaste}
@@ -114,7 +115,7 @@ export function AdjustPanel({
           />
         ) : null}
         <Button
-          label="Đặt lại hết"
+          label={t('reset_all')}
           variant="ghost"
           // Không dùng isNeutral: hàm đó bỏ qua cường độ, và nút sẽ mờ dù còn thứ để đặt lại.
           disabled={value.amount === NEUTRAL.amount && sameAdjustments(value, NEUTRAL)}
@@ -155,7 +156,7 @@ function HSLSection({
         </Text>
         <Pressable
           role="button"
-          aria-label={`Đặt lại dải ${band.name}`}
+          aria-label={t('reset_p0_band', { p0: band.name })}
           aria-disabled={bandNeutral}
           disabled={bandNeutral}
           onPress={() => {
@@ -166,12 +167,12 @@ function HSLSection({
           }}
           style={[s.hslReset, bandNeutral && s.hslResetOff]}
         >
-          <Text style={s.hslResetText}>{`Đặt lại ${band.name}`}</Text>
+          <Text style={s.hslResetText}>{t('reset_p0', { p0: band.name })}</Text>
         </Pressable>
       </View>
 
       {/* Cuộn ngang trong khung cắt: nếu không, dải nút kéo giãn chiều rộng cha. */}
-      <View style={s.chipClip} role="radiogroup" aria-label="Dải màu HSL">
+      <View style={s.chipClip} role="radiogroup" aria-label={t('hsl_color_band')}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
           {HSL_BANDS.map(b => {
             const active = b.id === band.id;
@@ -181,7 +182,7 @@ function HSLSection({
                 key={b.id}
                 role="radio"
                 aria-checked={active}
-                aria-label={`Dải màu ${b.name}`}
+                aria-label={t('p0_band', { p0: b.name })}
                 onPress={() => setBandId(b.id)}
                 style={({ pressed }) => [
                   s.chip,
@@ -238,8 +239,8 @@ function VignetteGrainSection({
   onCommit: () => void;
 }) {
   const groups: { title: string; keys: readonly VignetteGrainKeyInfo[] }[] = [
-    { title: 'Tối góc', keys: VIGNETTE_GRAIN_KEYS.filter(k => k.key.startsWith('vignette')) },
-    { title: 'Hạt phim', keys: VIGNETTE_GRAIN_KEYS.filter(k => k.key.startsWith('grain')) },
+    { title: t('vignette'), keys: VIGNETTE_GRAIN_KEYS.filter(k => k.key.startsWith('vignette')) },
+    { title: t('film_grain'), keys: VIGNETTE_GRAIN_KEYS.filter(k => k.key.startsWith('grain')) },
   ];
   return (
     <View style={s.hsl}>
@@ -284,7 +285,7 @@ function SavePreset({ disabled, onSave }: { disabled: boolean; onSave: (name: st
 
   if (!naming) {
     return (
-      <Button label="Lưu thành preset" variant="secondary" disabled={disabled} onPress={() => setNaming(true)} />
+      <Button label={t('save_as_preset')} variant="secondary" disabled={disabled} onPress={() => setNaming(true)} />
     );
   }
   return (
@@ -293,19 +294,19 @@ function SavePreset({ disabled, onSave }: { disabled: boolean; onSave: (name: st
         value={name}
         onChangeText={setName}
         autoFocus
-        placeholder="Tên preset"
-        accessibilityLabel="Tên preset"
+        placeholder={t('preset_name')}
+        accessibilityLabel={t('preset_name')}
       />
       {error ? <ErrorText>{error}</ErrorText> : null}
       <View style={s.actions}>
         <Button
-          label="Lưu"
+          label={t('save')}
           loading={busy}
           disabled={disabled || !name.trim()}
           onPress={() => void run(() => onSave(name.trim())).then(ok => ok && close())}
           style={s.action}
         />
-        <Button label="Huỷ" variant="ghost" disabled={busy} onPress={close} style={s.action} />
+        <Button label={t('cancel')} variant="ghost" disabled={busy} onPress={close} style={s.action} />
       </View>
     </View>
   );

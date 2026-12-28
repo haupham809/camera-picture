@@ -408,7 +408,11 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) error {
 	if _, err := h.svc.lookup(r.Context(), r.PathValue("token")); err != nil {
 		return err
 	}
-	writeHTML(w, http.StatusOK, pageHTML)
+	lang := guestLang(r)
+	hdr := w.Header()
+	hdr.Set("Content-Language", lang)
+	hdr.Add("Vary", "Accept-Language")
+	writeHTML(w, http.StatusOK, pageFor(lang))
 	return nil
 }
 
@@ -813,7 +817,11 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrUnavailable):
 		// Người mở link hỏng bằng trình duyệt cần một trang đọc được; script cần JSON.
 		if strings.HasPrefix(r.URL.Path, "/g/") && strings.Contains(r.Header.Get("Accept"), "text/html") {
-			writeHTML(w, http.StatusNotFound, notFoundHTML)
+			lang := guestLang(r)
+			hdr := w.Header()
+			hdr.Set("Content-Language", lang)
+			hdr.Add("Vary", "Accept-Language")
+			writeHTML(w, http.StatusNotFound, notFoundFor(lang))
 			return
 		}
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")

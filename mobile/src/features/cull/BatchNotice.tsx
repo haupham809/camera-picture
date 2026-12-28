@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { BatchState } from '../../state/batchEditor';
 import { colors, HIT_SIZE, spacing, typography } from '../../ui/theme';
@@ -18,11 +19,11 @@ export function BatchNotice({
   return (
     <View style={s.wrap}>
       <Text style={[s.text, failed.length > 0 && { color: colors.danger }]} aria-live="polite">
-        {progress ? `Đang lưu ${progress.finished}/${progress.total}` : message}
+        {progress ? t('saving_p0_p1', { p0: progress.finished, p1: progress.total }) : message}
       </Text>
-      {!progress && failed.length > 0 ? <TextButton label="Thử lại" onPress={onRetry} /> : null}
-      {!progress && undo.length > 0 ? <TextButton label="Hoàn tác" onPress={onUndo} /> : null}
-      {!progress ? <TextButton label="✕" a11y="Đóng thông báo" onPress={onDismiss} /> : null}
+      {!progress && failed.length > 0 ? <TextButton label={t('try_again')} onPress={onRetry} /> : null}
+      {!progress && undo.length > 0 ? <TextButton label={t('undo')} onPress={onUndo} /> : null}
+      {!progress ? <TextButton label="✕" a11y={t('dismiss_notice')} onPress={onDismiss} /> : null}
     </View>
   );
 }

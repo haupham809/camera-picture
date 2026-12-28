@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { EditRecord, LookRecord } from '../api/client';
 import { ADJUST_KEYS, isNeutral, NEUTRAL, sameAdjustments, sanitize, type Adjustments } from '../color/adjust';
 import { isNeutralCrop, NEUTRAL_CROP, readCrop, type Crop } from '../color/crop';
@@ -122,11 +123,11 @@ export function toSessionLook(look: PhotoLook, presets: readonly PresetVisual[])
   const preset = presets.find(p => p.id === presetId);
   if (!UUID.test(presetId)) {
     throw new UserError(
-      `“${preset?.name ?? presetId}” là preset dựng sẵn, máy chủ không có nên chưa dùng cho ảnh chụp tiếp được. ` +
-        'Hãy chọn preset bạn đã nhập, hoặc chỉ chỉnh bằng thanh trượt.',
+      t('p0_is_a_built_in_preset_not_available_on_the_ser', { p0: preset?.name ?? presetId }) +
+        t('choose_a_preset_you_imported_or_adjust_using_the'),
     );
   }
-  if (!preset) throw new UserError('Không tìm thấy preset này, có thể nó đã bị xoá. Hãy chọn preset khác cho ảnh chụp tiếp.');
+  if (!preset) throw new UserError(t('preset_not_found_it_may_have_been_deleted_choose'));
   return { presetId, overrides };
 }
 
@@ -147,7 +148,7 @@ export function describeLook(look: PhotoLook, presets: readonly PresetVisual[]):
         { ...look, presetId: '', crop: NEUTRAL_CROP },
       );
     });
-    parts.push(own ? own.name : 'đã chỉnh màu');
+    parts.push(own ? own.name : t('color_graded'));
   }
-  return parts.join(' · ') || 'Gốc';
+  return parts.join(' · ') || t('original');
 }

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import {
   toApiError,
   type ApiError,
@@ -14,38 +15,38 @@ import { Observable } from './observable';
 
 /** Mã hoạt động → câu người dùng đọc được. Mã lạ giữ nguyên để không giấu sự kiện. */
 export const AUDIT_LABELS: Record<AuditAction, string> = {
-  'auth.signup': 'Tạo tài khoản',
-  'auth.signin': 'Đăng nhập bằng mật khẩu',
-  'auth.signin_totp': 'Đăng nhập bằng mã xác thực',
-  'auth.signin_oidc': 'Đăng nhập bằng Apple hoặc Google',
-  'auth.signout_everywhere': 'Đăng xuất khỏi mọi thiết bị',
-  'auth.totp_enable': 'Bật xác thực hai lớp',
-  'auth.totp_disable': 'Tắt xác thực hai lớp',
-  'auth.totp_backup_codes': 'Tạo lại mã dự phòng',
-  'session.delete': 'Xoá buổi chụp',
-  'image.delete': 'Xoá ảnh',
-  'preset.create': 'Tạo preset màu',
-  'preset.delete': 'Xoá preset màu',
-  'storage.select': 'Đổi nơi lưu ảnh',
+  get 'auth.signup'() { return t('create_account'); },
+  get 'auth.signin'() { return t('signed_in_with_password'); },
+  get 'auth.signin_totp'() { return t('signed_in_with_authentication_code'); },
+  get 'auth.signin_oidc'() { return t('signed_in_with_apple_or_google'); },
+  get 'auth.signout_everywhere'() { return t('signed_out_of_all_devices'); },
+  get 'auth.totp_enable'() { return t('enable_two_factor_authentication'); },
+  get 'auth.totp_disable'() { return t('turn_off_two_factor_authentication'); },
+  get 'auth.totp_backup_codes'() { return t('regenerate_backup_codes'); },
+  get 'session.delete'() { return t('delete_session'); },
+  get 'image.delete'() { return t('deleted_photo_2'); },
+  get 'preset.create'() { return t('created_color_preset'); },
+  get 'preset.delete'() { return t('deleted_color_preset'); },
+  get 'storage.select'() { return t('changed_photo_storage'); },
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
   apple: 'Apple',
   google: 'Google',
-  device: 'Chỉ trên máy',
-  managed: 'Lưu trữ của hfoto',
+  get device() { return t('device_only'); },
+  get managed() { return t('hfoto_storage'); },
   google_drive: 'Google Drive',
   icloud: 'iCloud',
 };
 
 const FACTOR_LABELS: Record<string, string> = {
-  totp: 'mã xác thực',
-  backup_code: 'mã dự phòng',
+  get totp() { return t('authentication_code_2'); },
+  get backup_code() { return t('backup_code_2'); },
 };
 
 const PRESET_KIND_LABELS: Record<string, string> = {
   lut: 'LUT .cube',
-  basic: 'bộ thanh chỉnh',
+  get basic() { return t('adjustment_sliders'); },
 };
 
 export function auditLabel(action: string): string {

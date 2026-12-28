@@ -1,3 +1,4 @@
+import { getLocale, t } from '../../i18n';
 import { encodeQr, type QrCode, type QrEcc } from './qr';
 import { qrSvg, QR_QUIET_ZONE } from './qrSvg';
 
@@ -73,8 +74,8 @@ export function printSheetFileName(sessionName: string): string {
  */
 export function buildPrintSheet(input: PrintSheetInput): BuiltPrintSheet {
   const url = input.url.trim();
-  if (!url) throw new Error('Link chưa có địa chỉ để vẽ mã QR.');
-  const sessionName = input.sessionName.trim() || 'Buổi chụp';
+  if (!url) throw new Error(t('this_link_has_no_address_to_draw_a_qr_code'));
+  const sessionName = input.sessionName.trim() || t('shooting_session');
   const shareTitle = input.shareTitle?.trim() ?? '';
   const code = encodeQr(url, { ecc: input.ecc ?? 'M' });
   const shortLink = shortLinkText(url);
@@ -86,15 +87,15 @@ export function buildPrintSheet(input: PrintSheetInput): BuiltPrintSheet {
     quiet: QR_QUIET_ZONE,
     width: '78mm',
     height: '78mm',
-    label: 'Mã QR của link album',
+    label: t('album_link_qr_code'),
   });
   const html = `<!doctype html>
-<html lang="vi">
+<html lang="${getLocale()}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>${escapeHtml(sessionName)} — phiếu QR</title>
+<title>${escapeHtml(sessionName)}${escapeHtml(t('qr_print_sheet_title_suffix'))}</title>
 <style>
   @page { size: A6 portrait; margin: 0; }
   * { box-sizing: border-box; }
@@ -156,7 +157,7 @@ export function buildPrintSheet(input: PrintSheetInput): BuiltPrintSheet {
   </div>
   <div class="qr">
     ${svg}
-    <p class="hint">Quét mã để mở album</p>
+    <p class="hint">${escapeHtml(t('scan_the_code_to_open_the_album'))}</p>
   </div>
   <p class="link">${escapeHtml(shortLink)}</p>
 </main>

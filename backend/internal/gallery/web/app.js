@@ -6,6 +6,7 @@
 // innerHTML sẽ ném lỗi ngay — đừng tìm cách tắt nó.
 (() => {
   const $ = (id) => document.getElementById(id);
+  const T = (key, params) => galleryI18n.t(key, params);
   const base = location.pathname;
   const SVG = 'http://www.w3.org/2000/svg';
 
@@ -33,7 +34,7 @@
         credentials: 'same-origin', cache: 'no-store',
       });
     } catch {
-      throw new ApiError(0, 'network', 'Không có kết nối mạng. Hãy thử lại.');
+      throw new ApiError(0, 'network', T('network'));
     }
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
@@ -42,7 +43,6 @@
     return data;
   }
 
-  const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
   // ---- đo mức chú ý (fire-and-forget) ----
   const meter = insights.createTracker(() => Date.now());
@@ -89,19 +89,34 @@
       closeViewer();
       closeConfirm();
       show('lock');
-      $('lock-error').textContent = 'Phiên xem đã hết. Hãy nhập lại mật khẩu.';
+      $('lock-error').textContent = T('sessionExpired');
       $('password').focus();
       return true;
     }
     return false;
   }
 
+  // Chọn câu theo MÃ lỗi của server, không dựa vào message tiếng Việt của server
+  // để đổi ngôn ngữ giao diện mà không phải đổi API (client cũ vẫn đọc message cũ).
   function explain(err) {
-    if (err.status === 404) return 'Ảnh hoặc album này không còn được chia sẻ.';
-    if (err.code.startsWith('selection_')) return capitalise(err.message) + '.';
-    if (err.status === 409) return 'Album đã đạt giới hạn, không lưu thêm được.';
-    if (err.status >= 500 || !err.message) return 'Có lỗi xảy ra. Hãy thử lại sau ít phút.';
-    return capitalise(err.message.replace(/^dữ liệu không hợp lệ: /, ''));
+    if (err.status === 404) return T('err.notFound');
+    const codeMap = {
+      password_required: 'err.wrongPassword',
+      wrong_password: 'err.wrongPassword',
+      selection_locked: 'err.selectionLocked',
+      selection_changed: 'err.selectionChanged',
+      selection_over_limit: 'err.selectionOverLimit',
+      download_busy: 'err.downloadBusy',
+      storage_offline: 'err.storageOffline',
+      forbidden: 'err.forbidden',
+      invalid_input: 'err.invalidInput',
+    };
+    if (err.code && codeMap[err.code]) return T(codeMap[err.code]);
+    if (err.code && err.code.startsWith('selection_')) return T('err.selection');
+    if (err.status === 409) return T('err.limit');
+    if (err.status === 429) return T('err.downloadBusy');
+    if (err.status >= 500 || !err.message) return T('err.generic');
+    return T('err.generic');
   }
 
   let toastTimer = 0;
@@ -136,8 +151,8 @@
         return;
       }
       applyInfo(info);
-      $('title').textContent = info.title || 'Album ảnh';
-      document.title = info.title || 'Album ảnh';
+      $('title').textContent = info.title || T('album');
+      document.title = info.title || T('album');
       $('downloads').hidden = $('download-one').hidden = !info.download;
       show('gallery');
       touchPresence();
@@ -148,16 +163,16 @@
     } catch (err) {
       stopLive();
       if (err.status === 404) {
-        message('Không mở được album', 'Đường link này không đúng hoặc không còn hiệu lực. Hãy nhờ nhiếp ảnh gia gửi link mới.', false);
+        message(T('cannotOpenAlbum'), T('linkInvalid'), false);
       } else {
-        message('Chưa tải được album', explain(err), true);
+        message(T('loadAlbumFailed'), explain(err), true);
       }
     }
   }
 
   function renderSummary() {
-    const until = new Date(state.expiresAt).toLocaleDateString('vi-VN', { day: 'numeric', month: 'numeric', year: 'numeric' });
-    $('summary').textContent = `${state.total} ảnh. Xem được đến ${until}.`;
+    const until = new Date(state.expiresAt).toLocaleDateString(galleryI18n.locale(), { day: 'numeric', month: 'numeric', year: 'numeric' });
+    $('summary').textContent = T('summary', { p0: state.total, p1: until });
   }
 
   function applyInfo(info) {
@@ -170,12 +185,12 @@
     state.selection = info.selection || null;
     state.submission = info.submission || null;
     const sub = state.submission;
-    $('fav-label').textContent = sub ? 'Đã chốt' : 'Yêu thích';
-    $('download-fav-label').textContent = sub ? 'Tải ảnh đã chốt' : 'Tải ảnh yêu thích';
+    $('fav-label').textContent = sub ? T('finalized') : T('favourite');
+    $('download-fav-label').textContent = sub ? T('downloadFinalized') : T('downloadFavourites');
     $('pick-bar').hidden = !state.selection || !!sub;
     $('picked').hidden = !sub;
     if (sub) {
-      const when = new Date(sub.submittedAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+      const when = new Date(sub.submittedAt).toLocaleString(galleryI18n.locale(), { dateStyle: 'short', timeStyle: 'short' });
       $('picked').textContent = picks.locked(sub, when);
     }
     renderCounts();
@@ -212,7 +227,7 @@
     return svg;
   }
 
-  const label = (p, i) => (p.filename ? `Ảnh ${i + 1}, ${p.filename}` : `Ảnh ${i + 1}`);
+  const label = (p, i) => (p.filename ? T('photoAltNamed', { p0: i + 1, p1: p.filename }) : T('photoAlt', { p0: i + 1 }));
 
   function tile(p, i) {
     const li = document.createElement('li');
@@ -231,7 +246,7 @@
     img.src = `${base}/photos/${p.id}/image/thumb`;
     const fail = document.createElement('span');
     fail.className = 'fail';
-    fail.textContent = 'Chưa tải được ảnh';
+    fail.textContent = T('imageFailed');
     open.append(img, fail);
     // Tra vị trí hiện tại theo id: danh sách có thể đã được đối chiếu lại.
     open.addEventListener('click', () => openViewer(state.photos.indexOf(p)));
@@ -246,7 +261,7 @@
     const heart = document.createElement('button');
     heart.type = 'button';
     heart.className = 'tile-heart heart';
-    heart.setAttribute('aria-label', `Yêu thích ảnh ${i + 1}`);
+    heart.setAttribute('aria-label', T('favPhoto', { p0: i + 1 }));
     heart.append(icon('i-heart'));
     heart.addEventListener('click', () => favourite(p));
 
@@ -255,7 +270,7 @@
       renderHeart(heart, p);
       notes.hidden = !p.comments;
       count.textContent = String(p.comments);
-      notes.setAttribute('aria-label', `${p.comments} nhận xét`);
+      notes.setAttribute('aria-label', T('commentsCount', { p0: p.comments }));
     };
     update();
     return { li, update, open };
@@ -294,16 +309,16 @@
           $('grid').append(t.li);
         }
         state.next = page.next;
-        $('more').textContent = 'Xem thêm ảnh';
+        $('more').textContent = T('morePhotos');
         $('more').hidden = !page.next;
         $('empty').hidden = state.photos.length > 0;
         $('empty').textContent = state.onlyFav && state.submission
-          ? 'Các ảnh đã chốt không còn hiện trong album.'
-          : state.onlyFav ? 'Bạn chưa chọn ảnh nào. Chạm vào trái tim trên ảnh để thêm vào đây.'
-          : 'Album chưa có ảnh nào để xem. Hãy quay lại sau.';
+          ? T('emptyFinalized')
+          : state.onlyFav ? T('emptyFavourites')
+          : T('emptyAlbum');
       } catch (err) {
         if (generation !== state.generation || handled(err)) return;
-        $('more').textContent = 'Tải lại';
+        $('more').textContent = T('reload');
         $('more').hidden = false;
         toast(explain(err));
       } finally {
@@ -351,7 +366,7 @@
     $('pick-count').textContent = bar.text;
     $('pick-count').classList.toggle('over', bar.over);
     $('pick-open').setAttribute('aria-disabled', String(!bar.ready));
-    $('viewer-picks').textContent = limit ? `Đã chọn ${state.favs}/${limit}` : `Đã chọn ${state.favs}`;
+    $('viewer-picks').textContent = limit ? T('selectedOfLimit', { p0: state.favs, p1: limit }) : T('selectedCount', { p0: state.favs });
     $('viewer-picks').classList.toggle('over', bar.over);
   }
 
@@ -373,25 +388,25 @@
       // HEAD không có thân nên mã lỗi phải suy từ HTTP status.
       if (err.status === 401) err.code = 'password_required';
       if (handled(err)) return;
-      if (err.status === 400) toast('Chưa có ảnh nào để tải.');
-      else if (err.status === 429) toast('Đang có nhiều lượt tải cùng lúc. Hãy đợi vài phút rồi thử lại.');
+      if (err.status === 400) toast(T('nothingToDownload'));
+      else if (err.status === 429) toast(T('err.downloadBusy'));
       else toast(explain(err));
     } finally {
       button.disabled = false;
     }
   }
 
-  const zipStarted = 'Đang tải file ZIP. Album nhiều ảnh có thể mất vài phút.';
+  const zipStarted = T('zipStarted');
   $('download-all').addEventListener('click', (e) => download(e.currentTarget, '/download', zipStarted));
   $('download-fav').addEventListener('click', (e) => {
     if (state.submission) {
       if (state.submission.shown > 0) download(e.currentTarget, '/download?submitted=1', zipStarted);
-    } else if (state.favs === 0) toast('Chạm vào trái tim trên ảnh để chọn ảnh muốn tải.');
+    } else if (state.favs === 0) toast(T('tapHeartToDownload'));
     else download(e.currentTarget, '/download?favourites=1', zipStarted);
   });
   $('download-one').addEventListener('click', (e) => {
     const p = state.photos[state.index];
-    if (p) download(e.currentTarget, `/photos/${p.id}/download`, 'Đang tải ảnh.');
+    if (p) download(e.currentTarget, `/photos/${p.id}/download`, T('downloadingPhoto'));
   });
 
   // ---- yêu thích ----
@@ -408,7 +423,7 @@
 
   function favourite(p) {
     if (state.submission) {
-      toast('Danh sách ảnh đã chốt. Muốn đổi, hãy nhờ nhiếp ảnh gia mở lại.');
+      toast(T('selectionFinalized'));
       return;
     }
     const run = toggleFavourite(p).finally(() => inflight.delete(run));
@@ -509,7 +524,7 @@
         const img = document.createElement('img');
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.alt = p.filename || `Ảnh ${items.length + 1}`;
+        img.alt = p.filename || T('photoAlt', { p0: items.length + 1 });
         img.src = `${base}/photos/${p.id}/image/thumb`;
         li.append(img);
         items.push(li);
@@ -521,9 +536,9 @@
     renderCounts();
     const limit = state.selection.limit || 0;
     const { ready, text } = picks.bar(picked, limit);
-    $('confirm-title').textContent = ready ? `Chốt ${picked} ảnh?` : 'Chưa chốt được';
+    $('confirm-title').textContent = ready ? T('confirmTitle', { p0: picked }) : T('confirmNotReady');
     $('confirm-text').textContent = ready ? picks.confirm(picked, limit) : text;
-    $('confirm-submit').textContent = `Chốt ${picked} ảnh`;
+    $('confirm-submit').textContent = T('confirmSubmit', { p0: picked });
     $('confirm-submit').disabled = !ready;
     $('confirm-photos').replaceChildren(...items);
   }
@@ -564,11 +579,11 @@
         body: { name: $('confirm-name').value, note: $('confirm-note').value, count: picked },
       });
       $('confirm-note').value = '';
-      await locked('Đã chốt danh sách. Nhiếp ảnh gia sẽ thấy ngay.');
+      await locked(T('confirmDone'));
     } catch (err) {
       if (handled(err)) return;
       // Gồm cả lúc chính lần gửi trước đã tới nơi mà mất câu trả lời.
-      if (err.code === 'selection_locked') { await locked('Danh sách của album này đã được chốt.'); return; }
+      if (err.code === 'selection_locked') { await locked(T('confirmLocked')); return; }
       if (err.code.startsWith('selection_')) await loadPicks().catch(() => {});
       $('confirm-error').textContent = explain(err);
     } finally {
@@ -644,7 +659,7 @@
   let attempt = 0;
   function loadPhoto(p) {
     photo.classList.add('pending');
-    $('photo-status').textContent = 'Đang tải ảnh…';
+    $('photo-status').textContent = T('loadingPhoto');
     $('photo-retry').hidden = true;
     photo.src = `${base}/photos/${p.id}/image/preview${attempt ? '?r=' + attempt : ''}`;
   }
@@ -654,7 +669,7 @@
   });
   photo.addEventListener('error', () => {
     if (state.index < 0) return;
-    $('photo-status').textContent = 'Chưa tải được ảnh này.';
+    $('photo-status').textContent = T('photoFailedOne');
     $('photo-retry').hidden = false;
   });
   $('photo-retry').addEventListener('click', () => {
@@ -748,8 +763,7 @@
     closePresent();
     closeViewer();
     closeConfirm();
-    message('Link album không còn hiệu lực',
-      'Link đã hết hạn hoặc bị thu hồi nên album không tự cập nhật được nữa. Hãy nhờ nhiếp ảnh gia gửi link mới.', false);
+    message(T('liveLostTitle'), T('liveLostText'), false);
   }
 
   async function pollLive(epoch) {
@@ -913,9 +927,9 @@
     }
     $('empty').hidden = state.photos.length > 0;
     $('empty').textContent = state.onlyFav && state.submission
-      ? 'Các ảnh đã chốt không còn hiện trong album.'
-      : state.onlyFav ? 'Bạn chưa chọn ảnh nào. Chạm vào trái tim trên ảnh để thêm vào đây.'
-      : 'Album chưa có ảnh nào để xem. Hãy quay lại sau.';
+      ? T('emptyFinalized')
+      : state.onlyFav ? T('emptyFavourites')
+      : T('emptyAlbum');
     state.total = state.photos.length;
     renderSummary();
     if (viewed) {
@@ -954,7 +968,7 @@
     if (!p) {
       presentState.index = -1;
       presentPhoto.removeAttribute('src');
-      $('present-status').textContent = 'Album chưa có ảnh để trình chiếu.';
+      $('present-status').textContent = T('presentEmpty');
       return;
     }
     presentState.index = i;
@@ -969,7 +983,7 @@
     };
     pre.onerror = () => {
       if (!presentState.open || token !== presentState.loadToken) return;
-      $('present-status').textContent = `Chưa tải được ảnh ${i + 1} / ${state.photos.length}.`;
+      $('present-status').textContent = T('presentPhotoFailed', { p0: i + 1, p1: state.photos.length });
     };
     pre.src = url;
     const nextP = state.photos.length > 1 ? state.photos[(i + 1) % state.photos.length] : null;
@@ -1103,7 +1117,7 @@
     who.className = 'who';
     const name = document.createElement('b');
     name.textContent = c.author;
-    const when = new Date(c.createdAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+    const when = new Date(c.createdAt).toLocaleString(galleryI18n.locale(), { dateStyle: 'short', timeStyle: 'short' });
     who.append(name, ' ' + when);
     const what = document.createElement('p');
     what.className = 'what';
@@ -1135,7 +1149,7 @@
     const button = $('note-form').querySelector('button');
     if (!p || button.disabled) return;
     const text = $('text').value.trim();
-    if (!text) { $('note-error').textContent = 'Hãy viết nhận xét trước khi gửi.'; $('text').focus(); return; }
+    if (!text) { $('note-error').textContent = T('noteRequired'); $('text').focus(); return; }
     button.disabled = true;
     $('note-error').textContent = '';
     try {
@@ -1147,7 +1161,7 @@
         $('notes-list').append(noteItem(c));
         renderNotesCount(p);
       }
-      toast('Đã gửi nhận xét.');
+      toast(T('noteSent'));
     } catch (err) {
       if (!handled(err)) $('note-error').textContent = explain(err);
     } finally {

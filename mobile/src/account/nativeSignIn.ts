@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { UserError } from '../state/messages';
 import type { OidcAdapter, OIDCSignInRequest } from './types';
 
@@ -58,16 +59,16 @@ function failureText(provider: OidcProvider, code: unknown): string {
   const label = LABEL[provider];
   switch (code) {
     case 'busy':
-      return 'Đang có một hộp thoại đăng nhập khác mở. Hãy hoàn tất hoặc đóng nó trước.';
+      return t('another_sign_in_dialog_is_already_open_finish_or');
     case 'network':
-      return `Không kết nối được ${label}. Kiểm tra mạng rồi thử lại.`;
+      return t('could_not_connect_to_p0_check_your_network_and_t', { p0: label });
     case 'state_mismatch':
-      return `Phản hồi của ${label} không khớp với lần đăng nhập này. Hãy thử lại từ đầu.`;
+      return t('the_response_from_p0_does_not_match_this_sign_in', { p0: label });
     case 'not_configured':
-      return `Bản ứng dụng này chưa bật đăng nhập ${label}. Hãy dùng cách khác.`;
+      return t('this_build_has_not_enabled_p0_sign_in_please_use', { p0: label });
     default:
       return provider === 'apple'
-        ? 'Đăng nhập Apple không thành công. Kiểm tra máy đã đăng nhập Tài khoản Apple trong Cài đặt rồi thử lại.'
-        : 'Đăng nhập Google không thành công. Hãy thử lại hoặc dùng cách khác.';
+        ? t('apple_sign_in_failed_check_that_this_device_is_s')
+        : t('google_sign_in_failed_try_again_or_use_another_m');
   }
 }

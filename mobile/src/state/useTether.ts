@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiClient } from '../api/client';
 import { CaptureError, type CaptureItemRef, type CaptureSource } from '../capture/types';
@@ -116,7 +117,7 @@ export function useTether(
   const retry = useCallback(() => controller.current?.it.retry(), []);
   const browseCard = useCallback(async () => {
     const it = controller.current?.it;
-    if (!it) throw new CaptureError('connectionLost', 'chưa mở buổi chụp');
+    if (!it) throw new CaptureError('connectionLost', t('session_not_open'));
     return it.browseCard();
   }, []);
   const importItems = useCallback(

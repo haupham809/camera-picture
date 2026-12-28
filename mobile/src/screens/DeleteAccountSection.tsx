@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import type { DeletionInfo } from '../account/types';
@@ -35,16 +36,14 @@ export function DeleteAccountSection({ actions }: { actions: DeletionActions }) 
 
   return (
     <Card style={s.card}>
-      <SectionLabel>DỮ LIỆU VÀ XOÁ TÀI KHOẢN</SectionLabel>
+      <SectionLabel>{t('data_and_delete_account_section')}</SectionLabel>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {save ? (
         <>
           <Text style={s.body}>
-            Tải về một file JSON gồm thông tin tài khoản, buổi chụp, chỉnh sửa, link chia sẻ và góp ý
-            của khách. File ảnh không nằm trong đó.
-          </Text>
+            {t('download_a_json_file_with_account_info_sessions')}</Text>
           <Button
-            label="Tải dữ liệu của tôi"
+            label={t('download_my_data')}
             variant="secondary"
             loading={saving.busy}
             disabled={busy}
@@ -54,10 +53,10 @@ export function DeleteAccountSection({ actions }: { actions: DeletionActions }) 
         </>
       ) : null}
 
-      {off ? <Notice tone="info">Máy chủ này chưa bật xoá tài khoản trong ứng dụng.</Notice> : null}
+      {off ? <Notice tone="info">{t('this_server_has_not_enabled_in_app_account_delet')}</Notice> : null}
       {!info && !off ? (
         <Button
-          label="Xoá tài khoản"
+          label={t('delete_account')}
           variant="danger"
           disabled={busy}
           onPress={() =>
@@ -73,27 +72,22 @@ export function DeleteAccountSection({ actions }: { actions: DeletionActions }) 
       {info ? (
         <>
           <Notice tone="danger">
-            Xoá là vĩnh viễn, không khôi phục được. Mọi buổi chụp, chỉnh sửa, preset, ảnh lưu ở hfoto
-            và link đã gửi cho khách sẽ mất. Mọi thiết bị bị đăng xuất ngay.
-          </Notice>
+            {t('deletion_is_permanent_and_cannot_be_undone_all_s')}</Notice>
           <Notice tone="info">
-            Ảnh trong Google Drive, trên thẻ nhớ và trong thư viện ảnh của bạn vẫn còn nguyên. Ứng dụng
-            chỉ gỡ quyền truy cập Drive.
-          </Notice>
+            {t('photos_on_google_drive_on_the_memory_card_and_in')}</Notice>
           <Notice tone={info.activePurchase ? 'warning' : 'info'}>
-            {info.activePurchase ? 'Bạn đang có gói trả phí. ' : ''}
-            Gói đăng ký App Store KHÔNG tự huỷ khi xoá tài khoản: Apple vẫn trừ tiền tới khi bạn tự huỷ.
-            Gói đã mua cũng không chuyển sang tài khoản hfoto khác được.
+            {info.activePurchase ? t('you_have_a_paid_plan') : ''}
+            {t('app_store_subscription_is_not_cancelled_when_deleting_the_account_apple_keeps_charging_until_you_cancel_yourself_a_purchased_plan_cannot_move_to_another_hfoto_account')}
           </Notice>
           <Button
-            label="Mở trang quản lý gói đăng ký"
+            label={t('open_subscription_management')}
             variant="secondary"
             disabled={busy}
             onPress={() => void run(actions.manageSubscriptions)}
           />
 
           {info.password ? (
-            <Field label="Mật khẩu hiện tại">
+            <Field label={t('current_password')}>
               <Input
                 value={input.password}
                 onChangeText={password => setInput(v => ({ ...v, password }))}
@@ -105,13 +99,12 @@ export function DeleteAccountSection({ actions }: { actions: DeletionActions }) 
             </Field>
           ) : (
             <Text style={s.body}>
-              Để chắc chắn đây là bạn, ứng dụng sẽ yêu cầu đăng nhập lại bằng{' '}
-              {info.provider === 'apple' ? 'Apple' : 'Google'}.
+              {t('confirm_identity_reenter_p0', { p0: info.provider === 'apple' ? 'Apple' : 'Google' })}
             </Text>
           )}
           {info.password && info.totp ? (
             <>
-              <Field label={input.useBackup ? 'Mã dự phòng' : 'Mã xác thực 6 chữ số'}>
+              <Field label={input.useBackup ? t('backup_code') : t('n_6_digit_authentication_code')}>
                 {input.useBackup ? (
                   <Input
                     value={input.code}
@@ -134,7 +127,7 @@ export function DeleteAccountSection({ actions }: { actions: DeletionActions }) 
                 )}
               </Field>
               <Button
-                label={input.useBackup ? 'Dùng mã xác thực' : 'Dùng mã dự phòng'}
+                label={input.useBackup ? t('use_authentication_code') : t('use_backup_code')}
                 variant="ghost"
                 disabled={busy}
                 onPress={() => setInput(v => ({ ...v, code: '', useBackup: !v.useBackup }))}
@@ -142,12 +135,12 @@ export function DeleteAccountSection({ actions }: { actions: DeletionActions }) 
             </>
           ) : null}
           <Button
-            label="Xoá vĩnh viễn tài khoản"
+            label={t('permanently_delete_account')}
             variant="danger"
             loading={busy}
             onPress={() => void run(() => actions.remove(info, input))}
           />
-          <Button label="Giữ lại tài khoản" variant="ghost" disabled={busy} onPress={close} />
+          <Button label={t('keep_account')} variant="ghost" disabled={busy} onPress={close} />
         </>
       ) : null}
     </Card>

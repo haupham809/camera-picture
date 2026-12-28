@@ -1,3 +1,4 @@
+import { t, type Locale } from '../i18n';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, Field, Input, Notice, Pill, SectionLabel } from '../ui/components';
@@ -40,23 +41,23 @@ export interface AccountActions {
 }
 
 const PROVIDER_LABEL: Record<StorageProvider, string> = {
-  device: 'Chỉ trên máy',
-  managed: 'Lưu trữ của hfoto',
-  google_drive: 'Google Drive của bạn',
-  icloud: 'iCloud của bạn',
+  get device() { return t('device_only'); },
+  get managed() { return t('hfoto_storage'); },
+  get google_drive() { return t('your_google_drive'); },
+  get icloud() { return t('your_icloud'); },
 };
 
 const PROVIDER_SUB: Record<StorageProvider, string> = {
-  device: 'Ảnh ở lại trên thẻ nhớ và điện thoại. Không tốn phí.',
-  managed: 'Chúng tôi giữ ảnh. Cần mua dung lượng.',
-  google_drive: 'Bạn dùng dung lượng Drive đã có. Không mua gì thêm.',
-  icloud: 'Bạn dùng dung lượng iCloud đã có.',
+  get device() { return t('photos_stay_on_the_memory_card_and_phone_no_cost'); },
+  get managed() { return t('we_store_the_photos_storage_must_be_purchased'); },
+  get google_drive() { return t('you_use_your_existing_drive_storage_nothing_to_b'); },
+  get icloud() { return t('you_use_your_existing_icloud_storage'); },
 };
 
 const CAPABILITY_LABEL: Record<StorageCapability, string> = {
-  serverSideRender: 'Kết xuất RAW trên máy chủ',
-  enforcedQuota: 'Hiển thị dung lượng còn lại',
-  durable: 'Không mất khi thu hồi quyền',
+  get serverSideRender() { return t('server_side_raw_rendering'); },
+  get enforcedQuota() { return t('shows_remaining_storage'); },
+  get durable() { return t('survives_revoked_access'); },
 };
 
 /**
@@ -94,6 +95,8 @@ export function StorageScreen({
   copyText,
   demo,
   about,
+  locale,
+  onChangeLocale,
   onBack,
 }: {
   options: readonly StorageOptionView[];
@@ -127,6 +130,8 @@ export function StorageScreen({
   /** null khi nền tảng không có máy ảnh giả. */
   demo?: DemoSwitch | null;
   about?: AboutActions;
+  locale?: Locale;
+  onChangeLocale?: (locale: Locale) => void;
   onBack: () => void;
 }) {
   const { busy, error: actionError, run } = useAction();
@@ -138,18 +143,18 @@ export function StorageScreen({
   return (
     <View style={s.wrap}>
       <View style={s.header}>
-        <Pressable onPress={onBack} style={s.backBtn} accessibilityLabel="Quay lại">
+        <Pressable onPress={onBack} style={s.backBtn} accessibilityLabel={t('back')}>
           <Text style={s.back}>‹</Text>
         </Pressable>
-        <Text style={s.title}>Cài đặt</Text>
+        <Text style={s.title}>{t('settings')}</Text>
       </View>
 
       <ScrollView contentContainerStyle={s.body}>
         {selected === 'managed' && usage ? (
           <Card>
             <View style={s.quotaHead}>
-              <SectionLabel>DUNG LƯỢNG</SectionLabel>
-              {nearlyFull ? <Pill label={over ? 'VƯỢT MỨC' : 'SẮP ĐẦY'} tone="warning" dot /> : null}
+              <SectionLabel>{t('storage_usage_section')}</SectionLabel>
+              {nearlyFull ? <Pill label={over ? t('over_limit_pill') : t('almost_full')} tone="warning" dot /> : null}
             </View>
             <Text style={s.quotaNum}>
               {formatBytes(usage.usedBytes)}
@@ -166,17 +171,14 @@ export function StorageScreen({
             {over ? (
               <View style={s.gapTop}>
                 <Notice tone="warning">
-                  Bạn đang dùng quá dung lượng, thường là do gói đã kết thúc. Không ảnh nào bị xoá:
-                  bạn vẫn xem và tải về được. Ảnh mới chưa tải lên được cho tới khi bạn mua gói hoặc
-                  xoá bớt buổi chụp cũ.
-                </Notice>
+                  {t('you_are_over_your_storage_limit_usually_because')}</Notice>
               </View>
             ) : null}
             {purchases ? null : (
               <View style={s.gapTop}>
                 <Notice tone="info">
-                  Bản ứng dụng này chưa bật mua dung lượng.
-                  {hasDrive ? ' Bạn vẫn có thể dùng Google Drive của mình.' : ''}
+                  {t('in_app_storage_purchase_not_enabled')}
+                  {hasDrive ? t('you_can_still_use_your_own_google_drive') : ''}
                 </Notice>
               </View>
             )}
@@ -187,12 +189,30 @@ export function StorageScreen({
           <PlansSection plans={purchases} hasDrive={hasDrive} />
         ) : null}
 
-        <SectionLabel>LỰA CHỌN</SectionLabel>
+        {onChangeLocale ? (
+          <Card style={{ gap: spacing.sm }}>
+            <SectionLabel>{t('language_section')}</SectionLabel>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <Button
+                label={t('language_vi')}
+                variant={(locale ?? 'vi') === 'vi' ? 'primary' : 'secondary'}
+                onPress={() => onChangeLocale('vi')}
+              />
+              <Button
+                label={t('language_en')}
+                variant={(locale ?? 'vi') === 'en' ? 'primary' : 'secondary'}
+                onPress={() => onChangeLocale('en')}
+              />
+            </View>
+          </Card>
+        ) : null}
+
+        <SectionLabel>{t('storage_choice_section')}</SectionLabel>
         {loading && options.length === 0 ? <ActivityIndicator color={colors.textMuted} /> : null}
         {error ? (
           <>
             <Notice tone="danger">{error}</Notice>
-            {onRetry ? <Button label="Thử lại" variant="secondary" onPress={onRetry} /> : null}
+            {onRetry ? <Button label={t('try_again')} variant="secondary" onPress={onRetry} /> : null}
           </>
         ) : null}
         {actionError ? <Notice tone="danger">{actionError}</Notice> : null}
@@ -231,7 +251,7 @@ export function StorageScreen({
               {/* Khác biệt tính năng phải hiện TRƯỚC khi chọn, không phải để
                   người dùng phát hiện lúc bấm nút xuất file. */}
               {!opt.capabilities.includes('serverSideRender') && opt.provider !== 'device' ? (
-                <Pill label="Không kết xuất RAW trên máy chủ" tone="warning" />
+                <Pill label={t('no_server_side_raw_rendering')} tone="warning" />
               ) : null}
 
               {opt.warning ? <Notice tone="warning">{opt.warning}</Notice> : null}
@@ -244,8 +264,7 @@ export function StorageScreen({
         })}
 
         <Notice tone="info">
-          Đổi nơi lưu KHÔNG tự chuyển ảnh cũ. Ảnh đã lưu ở nơi trước vẫn nằm nguyên đó.
-        </Notice>
+          {t('changing_storage_does_not_move_old_photos_photos')}</Notice>
 
         {delivery ? <DeliverySection delivery={delivery} /> : null}
         {credentials ? <CredentialsSection actions={credentials} /> : null}
@@ -254,9 +273,9 @@ export function StorageScreen({
         {audit ? <AuditSection audit={audit} /> : null}
         {clients ? (
           <Card style={{ gap: spacing.md }}>
-            <SectionLabel>SỔ KHÁCH HÀNG</SectionLabel>
-            <Text style={s.optSub}>Tên, số điện thoại, email, ghi chú và các buổi chụp của từng khách.</Text>
-            <Button label="Mở sổ khách hàng" variant="secondary" onPress={clients.open} />
+            <SectionLabel>{t('client_book_section')}</SectionLabel>
+            <Text style={s.optSub}>{t('names_phone_numbers_emails_notes_and_sessions_fo')}</Text>
+            <Button label={t('open_client_book')} variant="secondary" onPress={clients.open} />
           </Card>
         ) : null}
         {demo ? <DemoSection demo={demo} /> : null}
@@ -282,7 +301,7 @@ function DriveLink({ drive }: { drive: DriveActions }) {
   return (
     <View style={{ gap: spacing.md }}>
       <Button
-        label="Liên kết Google Drive"
+        label={t('link_google_drive')}
         variant="secondary"
         icon="G"
         loading={busy}
@@ -297,8 +316,8 @@ function DriveLink({ drive }: { drive: DriveActions }) {
       {drive.status ? <Notice tone={drive.status.tone}>{drive.status.text}</Notice> : null}
       {opened && drive.status?.tone !== 'info' ? (
         <Field
-          label="Địa chỉ trang sau khi cho phép"
-          hint="Nếu ứng dụng không tự mở lại, hãy chép toàn bộ địa chỉ trên trình duyệt rồi dán vào đây."
+          label={t('callback_address')}
+          hint={t('if_the_app_does_not_reopen_automatically_copy_th')}
         >
           <Input
             value={pasted}
@@ -308,12 +327,12 @@ function DriveLink({ drive }: { drive: DriveActions }) {
             placeholder="https://…?state=…&code=…"
           />
           <Button
-            label="Hoàn tất liên kết"
+            label={t('complete_linking')}
             disabled={busy || !pasted.trim()}
             onPress={() => {
               const cb = parseDriveCallback(pasted);
               if (cb?.kind !== 'ok') {
-                setError('Địa chỉ này thiếu mã xác nhận. Hãy chép lại toàn bộ địa chỉ.');
+                setError(t('this_address_is_missing_the_confirmation_code_co'));
                 return;
               }
               void run(() => drive.finish(cb.code, cb.state)).then(ok => {
@@ -334,45 +353,44 @@ function AccountSection({ account }: { account: AccountActions }) {
 
   return (
     <Card style={{ gap: spacing.md }}>
-      <SectionLabel>TÀI KHOẢN</SectionLabel>
+      <SectionLabel>{t('account_section')}</SectionLabel>
       {account.name ? <Text style={s.optTitle}>{account.name}</Text> : null}
       {/* Người dùng Sign in with Apple được phép ẩn email hoàn toàn. */}
-      <Text style={s.optSub}>{account.email || 'Email được ẩn'}</Text>
+      <Text style={s.optSub}>{account.email || t('email_hidden')}</Text>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {linked ? <Notice tone="info">{linked}</Notice> : null}
 
       {account.linkable.map(p => (
         <Button
           key={p}
-          label={`Liên kết ${p === 'apple' ? 'Apple' : 'Google'}`}
+          label={t('link_p0', { p0: p === 'apple' ? 'Apple' : 'Google' })}
           variant="secondary"
           disabled={busy}
           onPress={() => {
             setLinked(null);
             void run(async () => {
-              if (await account.link(p)) setLinked('Đã liên kết.');
+              if (await account.link(p)) setLinked(t('linked'));
             }, 'link');
           }}
         />
       ))}
 
-      <Button label="Đăng xuất" variant="secondary" disabled={busy} onPress={account.signOut} />
+      <Button label={t('sign_out')} variant="secondary" disabled={busy} onPress={account.signOut} />
       {confirming ? (
         <>
           <Notice tone="warning">
-            Mọi thiết bị đang đăng nhập, kể cả máy này, sẽ phải đăng nhập lại.
-          </Notice>
+            {t('all_signed_in_devices_including_this_one_will_ha')}</Notice>
           <Button
-            label="Xác nhận đăng xuất mọi nơi"
+            label={t('confirm_sign_out_everywhere')}
             variant="danger"
             loading={busy}
             onPress={() => void run(account.signOutEverywhere)}
           />
-          <Button label="Huỷ" variant="ghost" onPress={() => setConfirming(false)} />
+          <Button label={t('cancel')} variant="ghost" onPress={() => setConfirming(false)} />
         </>
       ) : (
         <Button
-          label="Đăng xuất mọi thiết bị"
+          label={t('sign_out_of_all_devices')}
           variant="danger"
           disabled={busy}
           onPress={() => setConfirming(true)}

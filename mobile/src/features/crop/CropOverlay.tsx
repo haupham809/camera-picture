@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useRef, type ReactNode } from 'react';
 import { PanResponder, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { dragCrop, layoutFrame, type Crop, type CropHandle, type FrameLayout } from '../../color/crop';
@@ -85,7 +86,7 @@ export function CropOverlay({
           onChange={onChange}
           onCommit={onCommit}
           style={[s.handleHit, { left: h.x - HIT / 2, top: h.y - HIT / 2 }]}
-          a11y={`Kéo tay nắm ${h.id}`}
+          a11y={t('drag_handle_p0', { p0: h.id })}
         >
           <View pointerEvents="none" style={s.knob} />
         </DragArea>

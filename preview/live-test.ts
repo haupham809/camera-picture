@@ -28,8 +28,10 @@ function eq(name: string, got: unknown, want: unknown) {
 
 type Photo = { id: string; favourite?: boolean; comments?: number; width?: number };
 
+const i18nSrc = readFileSync(new URL('../backend/internal/gallery/web/i18n.js', import.meta.url), 'utf8');
 const src = readFileSync(new URL('../backend/internal/gallery/web/live.js', import.meta.url), 'utf8');
-const live = new Function(`${src}; return live;`)() as {
+const { live, i18n } = new Function(`${i18nSrc}; ${src}; return { live, i18n: galleryI18n };`)() as {
+  live: {
   INTERVAL: number;
   MAX_BACKOFF: number;
   interval(): number;
@@ -42,6 +44,8 @@ const live = new Function(`${src}; return live;`)() as {
   wantsPresent(search: string): boolean;
   freshLabel(count: number): string;
 };
+  i18n: { setLang(lang: string): void };
+};
 
 console.log('\nAlbum trực tiếp: nhịp hỏi và backoff');
 {
@@ -51,6 +55,9 @@ console.log('\nAlbum trực tiếp: nhịp hỏi và backoff');
   ], [4000, 8000, 16000, 32000, 60000, 60000]);
   eq('tôn trọng Retry-After của máy chủ', [live.backoff(1, 30), live.backoff(1, 2), live.backoff(0, 1)], [30000, 4000, 4000]);
   eq('nhãn chỉ báo ảnh mới', [live.freshLabel(1), live.freshLabel(5)], ['Có 1 ảnh mới', 'Có 5 ảnh mới']);
+  i18n.setLang('en');
+  eq('nhãn chỉ báo ảnh mới bằng tiếng Anh', [live.freshLabel(1), live.freshLabel(5)], ['1 new photos', '5 new photos']);
+  i18n.setLang('vi');
 }
 
 console.log('\nAlbum trực tiếp: ghép ảnh mới giữ nguyên trạng thái đang có');

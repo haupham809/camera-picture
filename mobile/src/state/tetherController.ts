@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { CaptureError, can } from '../capture/types';
 import type {
   CameraInfo,
@@ -115,21 +116,18 @@ function backoff(attempt: number): number {
 const owners = new WeakMap<CaptureSource, TetherController>();
 
 const ERROR_TEXT: Record<CaptureErrorCode, string> = {
-  permissionDenied: 'Chưa được cấp quyền truy cập máy ảnh. Mở Cài đặt để cho phép.',
-  cameraBusy: 'Máy ảnh đang bận. Đóng menu trên thân máy rồi thử lại.',
-  connectionLost: 'Mất kết nối với máy ảnh.',
-  unsupportedOperation: 'Máy ảnh không hỗ trợ thao tác này.',
-  storageReadFailed: 'Không đọc được thẻ nhớ.',
-  transferFailed: 'Truyền ảnh từ máy ảnh bị lỗi.',
-  licenseInvalid: 'Thành phần kết nối máy ảnh chưa được kích hoạt.',
-  localNetworkDenied:
-    'App chưa được phép dùng mạng cục bộ nên không thấy máy ảnh. Mở Cài đặt > Quyền riêng tư & Bảo mật > Mạng cục bộ, bật hfoto rồi thử lại.',
-  cameraUnreachable:
-    'Không nối được tới máy ảnh. Kiểm tra điện thoại và máy ảnh cùng một mạng Wi-Fi, máy ảnh đang chờ kết nối và địa chỉ đúng.',
-  pairingRejected:
-    'Máy ảnh từ chối điện thoại này. Tạo lại hồ sơ kết nối trên máy ảnh rồi nối lại khi máy đang chờ ghép đôi.',
-  deviceStorageFull: 'Điện thoại không đủ chỗ trống để tải ảnh gốc.',
-  unknown: 'Lỗi máy ảnh không xác định.',
+  get permissionDenied() { return t('camera_access_has_not_been_granted_open_settings'); },
+  get cameraBusy() { return t('the_camera_is_busy_close_the_menu_on_the_camera'); },
+  get connectionLost() { return t('lost_connection_to_the_camera'); },
+  get unsupportedOperation() { return t('the_camera_does_not_support_this_action'); },
+  get storageReadFailed() { return t('could_not_read_the_memory_card'); },
+  get transferFailed() { return t('transferring_photos_from_the_camera_failed'); },
+  get licenseInvalid() { return t('the_camera_connection_component_has_not_been_ena'); },
+  get localNetworkDenied() { return t('the_app_is_not_allowed_to_use_the_local_network'); },
+  get cameraUnreachable() { return t('could_not_connect_to_the_camera_check_that_the_p'); },
+  get pairingRejected() { return t('the_camera_rejected_this_phone_recreate_the_conn'); },
+  get deviceStorageFull() { return t('the_phone_does_not_have_enough_free_space_to_dow'); },
+  get unknown() { return t('unknown_camera_error'); },
 };
 
 /** Đọc `code` theo hình dạng: xem chú thích `captureCode` trong capture-test.ts. */
@@ -352,7 +350,7 @@ export class TetherController {
     const camera = this.camera;
     if (this.disposed || !camera) return;
     if (!can(camera, 'remoteShutter')) {
-      this.fail(new CaptureError('unsupportedOperation', 'thiếu remoteShutter'));
+      this.fail(new CaptureError('unsupportedOperation', t('missing_remoteshutter')));
       return;
     }
     const epoch = this.epoch;
@@ -375,15 +373,15 @@ export class TetherController {
    */
   async browseCard(): Promise<CardItem[]> {
     const camera = this.camera;
-    if (this.disposed || !camera) throw new CaptureError('connectionLost', 'chưa nối máy ảnh');
+    if (this.disposed || !camera) throw new CaptureError('connectionLost', t('camera_not_connected'));
     if (!can(camera, 'storageBrowse')) {
-      throw new CaptureError('unsupportedOperation', 'thiếu storageBrowse');
+      throw new CaptureError('unsupportedOperation', t('missing_storagebrowse'));
     }
     const epoch = this.epoch;
     const items = await this.listCard(camera.id, epoch);
     // `listCard` trả rỗng khi rớt giữa chừng; đó không phải là thẻ trống.
     if (this.disposed || epoch !== this.epoch) {
-      throw new CaptureError('connectionLost', 'mất kết nối khi đang duyệt thẻ');
+      throw new CaptureError('connectionLost', t('disconnected_while_browsing_the_card'));
     }
     this.browsed = { epoch, items: new Map(items.map(i => [i.id, i])) };
     return byNewest(items).map(item => ({ item, status: this.statusOf(item) }));
@@ -398,7 +396,7 @@ export class TetherController {
   importItems(ids: readonly string[]): number {
     const camera = this.camera;
     if (this.disposed || !camera || this.browsed?.epoch !== this.epoch) {
-      this.fail(new CaptureError('connectionLost', 'danh sách thẻ đã cũ'));
+      this.fail(new CaptureError('connectionLost', t('card_list_is_stale')));
       return 0;
     }
     const picked: CaptureItemRef[] = [];
@@ -554,7 +552,7 @@ export class TetherController {
 
   private onLost(reason: string): void {
     this.dropConnection();
-    this.captureError = reason ? `Mất kết nối máy ảnh: ${reason}` : ERROR_TEXT.connectionLost;
+    this.captureError = reason ? t('camera_disconnected_p0', { p0: reason }) : ERROR_TEXT.connectionLost;
     this.restartDiscovery();
   }
 
@@ -660,7 +658,7 @@ export class TetherController {
     if (!can(camera, 'storageBrowse')) {
       if (returning) {
         this.captureError =
-          'Máy ảnh không cho duyệt thẻ. Ảnh chụp lúc mất kết nối vẫn nằm trên thẻ nhưng không tự về đây.';
+          t('the_camera_does_not_allow_card_browsing_photos_t');
       }
       this.requestMissingPreviews();
       this.emit();
@@ -685,7 +683,7 @@ export class TetherController {
           void this.reconcileCard(attempt + 1);
         }, backoff(attempt));
       } else {
-        this.captureError = `Chưa duyệt được thẻ nên có thể thiếu ảnh chụp lúc mất kết nối. ${captureErrorText(e)}`;
+        this.captureError = t('could_not_browse_the_card_so_photos_taken_while', { p0: captureErrorText(e) });
       }
       this.emit();
       return;
@@ -740,7 +738,7 @@ export class TetherController {
       missed = unseen.filter(i => Date.parse(i.capturedAt) >= since);
       if (since === Infinity && unseen.length > 0) {
         this.captureError =
-          'Không phân biệt được ảnh chụp lúc mất kết nối với ảnh có sẵn trên thẻ, nên chưa nhập ảnh nào. Ảnh vẫn nằm trên thẻ.';
+          t('could_not_tell_photos_taken_while_disconnected_a');
       }
     } else {
       // `CameraInfo.id` chỉ ổn định trong một phiên kết nối. Máy mang id mới mà
@@ -826,7 +824,7 @@ export class TetherController {
       const attempts = (this.previewAttempts.get(id) ?? 0) + 1;
       this.previewAttempts.set(id, attempts);
       if (attempts < PREVIEW_MAX_ATTEMPTS) this.schedulePreview(id, backoff(attempts));
-      else this.captureError = `Không lấy được preview. ${captureErrorText(failure)}`;
+      else this.captureError = t('could_not_get_preview_p0', { p0: captureErrorText(failure) });
     }
     this.pumpPreviews();
     this.emit();

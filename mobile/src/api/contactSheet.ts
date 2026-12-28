@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Tham số và đường dẫn của bảng ghép ảnh (proof sheet) do máy chủ dựng.
  *
@@ -68,5 +69,5 @@ export function contactSheetPageCount(total: number, cols: number): number {
 export function contactSheetFileName(sessionName: string, page = 1): string {
   const clean = sessionName.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim();
   const base = Array.from(clean).slice(0, 60).join('').trim() || 'hfoto';
-  return `${base} bảng ghép - trang ${clampPage(page)}.jpg`;
+  return t('p0_contact_sheet_page_p1_jpg', { p0: base, p1: clampPage(page) });
 }

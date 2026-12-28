@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { cubeProblem } from '../state/presets';
@@ -47,24 +48,24 @@ export function PresetsScreen({
   return (
     <View style={s.wrap}>
       <View style={s.header}>
-        <Pressable onPress={onBack} style={s.backBtn} accessibilityLabel="Quay lại">
+        <Pressable onPress={onBack} style={s.backBtn} accessibilityLabel={t('back')}>
           <Text style={s.back}>‹</Text>
         </Pressable>
-        <Text style={s.title}>Preset màu</Text>
+        <Text style={s.title}>{t('color_presets')}</Text>
       </View>
 
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
         <ImportForm onCreate={onCreate} pickCubeFile={pickCubeFile} />
 
-        <SectionLabel>PRESET CỦA BẠN</SectionLabel>
+        <SectionLabel>{t('presets_yours_section')}</SectionLabel>
         {error ? (
           <>
             <Notice tone="danger">{error}</Notice>
-            <Button label="Thử lại" variant="secondary" onPress={onRetry} />
+            <Button label={t('try_again')} variant="secondary" onPress={onRetry} />
           </>
         ) : null}
         {own.length === 0 && !error ? (
-          <Text style={s.hint}>{loading ? 'đang tải…' : 'Chưa có preset nào. Nhập file .cube ở trên, hoặc mở một ảnh, chỉnh màu rồi bấm "Lưu thành preset".'}</Text>
+          <Text style={s.hint}>{loading ? t('loading') : t('no_presets_yet_import_a_cube_file_above_or_open')}</Text>
         ) : null}
         {own.map(p => (
           <PresetRow key={p.id} preset={p} onRename={onRename} onDelete={onDelete} />
@@ -86,7 +87,7 @@ function ImportForm({
   const { busy, error, setError, run } = useAction();
 
   const submit = () => {
-    const problem = name.trim() ? cubeProblem(cube) : 'Hãy đặt tên cho preset.';
+    const problem = name.trim() ? cubeProblem(cube) : t('please_name_the_preset');
     if (problem) {
       setError(problem);
       return;
@@ -100,10 +101,10 @@ function ImportForm({
 
   return (
     <Card style={{ gap: spacing.md }}>
-      <SectionLabel>NHẬP FILE .CUBE</SectionLabel>
+      <SectionLabel>{t('import_cube_section')}</SectionLabel>
       {pickCubeFile ? (
         <Button
-          label="Chọn file .cube"
+          label={t('choose_cube_file')}
           variant="secondary"
           disabled={busy}
           onPress={() =>
@@ -116,10 +117,10 @@ function ImportForm({
           }
         />
       ) : null}
-      <Field label="Tên preset">
+      <Field label={t('preset_name')}>
         <Input value={name} onChangeText={setName} placeholder="Wedding Warm" />
       </Field>
-      <Field label="Nội dung .cube" hint="Mở file .cube bằng trình soạn thảo rồi dán toàn bộ vào đây.">
+      <Field label={t('cube_contents')} hint={t('open_the_cube_file_in_a_text_editor_and_paste_ev')}>
         <Input
           value={cube}
           onChangeText={setCube}
@@ -132,7 +133,7 @@ function ImportForm({
         />
       </Field>
       {error ? <Notice tone="danger">{error}</Notice> : null}
-      <Button label="Nhập preset" loading={busy} onPress={submit} />
+      <Button label={t('import_preset')} loading={busy} onPress={submit} />
     </Card>
   );
 }
@@ -153,18 +154,18 @@ function PresetRow({
   return (
     <Card style={{ gap: spacing.md }}>
       {mode === 'rename' ? (
-        <Input value={name} onChangeText={setName} autoFocus accessibilityLabel="Tên mới" />
+        <Input value={name} onChangeText={setName} autoFocus accessibilityLabel={t('new_name')} />
       ) : (
         <View>
           <Text style={s.name}>{preset.name}</Text>
-          {preset.basic ? <Text style={s.hint}>Bộ chỉnh màu bạn đã lưu</Text> : null}
+          {preset.basic ? <Text style={s.hint}>{t('color_looks_you_saved')}</Text> : null}
         </View>
       )}
       {mode === 'delete' ? (
         <Notice tone="warning">
           {preset.basic
-            ? 'Ảnh đã chỉnh theo preset này vẫn giữ nguyên màu.'
-            : 'Ảnh đang dùng preset này sẽ hiện lại màu gốc.'}
+            ? t('photos_edited_with_this_preset_keep_their_color')
+            : t('photos_using_this_preset_will_show_the_original')}
         </Notice>
       ) : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
@@ -173,20 +174,20 @@ function PresetRow({
         {mode === 'view' ? (
           <>
             <Button
-              label="Đổi tên"
+              label={t('rename')}
               variant="secondary"
               onPress={() => {
                 setName(preset.name);
                 setMode('rename');
               }}
             />
-            <Button label="Xoá" variant="danger" onPress={() => setMode('delete')} />
+            <Button label={t('delete')} variant="danger" onPress={() => setMode('delete')} />
           </>
         ) : (
           <>
             {mode === 'rename' ? (
               <Button
-                label="Lưu tên"
+                label={t('save_name')}
                 loading={busy}
                 disabled={!name.trim()}
                 onPress={() =>
@@ -195,13 +196,13 @@ function PresetRow({
               />
             ) : (
               <Button
-                label="Xác nhận xoá"
+                label={t('confirm_delete')}
                 variant="danger"
                 loading={busy}
                 onPress={() => void run(() => onDelete(preset.id))}
               />
             )}
-            <Button label="Huỷ" variant="ghost" disabled={busy} onPress={() => setMode('view')} />
+            <Button label={t('cancel')} variant="ghost" disabled={busy} onPress={() => setMode('view')} />
           </>
         )}
       </View>

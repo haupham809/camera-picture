@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import type { PrintSheetActions } from '../../state/shareQr';
 
 function blobUrl(html: string): string {
@@ -18,7 +19,7 @@ export const printSheet: PrintSheetActions | null = {
     const win = window.open(url, '_blank');
     if (!win) {
       URL.revokeObjectURL(url);
-      throw new Error('Trình duyệt chặn cửa sổ mới. Hãy cho phép rồi thử lại.');
+      throw new Error(t('the_browser_blocked_the_new_window_allow_it_and'));
     }
     win.opener = null;
     revokeLater(url, 60_000);

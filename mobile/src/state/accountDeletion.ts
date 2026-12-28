@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { toApiError, type ApiClient } from '../api/client';
 import type { DeletionInfo, DeleteAccountRequest, OidcAdapter } from '../account/types';
 import { UserError } from './messages';
@@ -25,7 +26,7 @@ export interface DeletionDeps {
 /** Vì sao chưa gửi được, hoặc null. */
 export function deletionProblem(info: DeletionInfo, input: DeletionInput): string | null {
   if (!info.password) return null;
-  if (!input.password) return 'Hãy nhập mật khẩu hiện tại.';
+  if (!input.password) return t('please_enter_your_current_password');
   if (!info.totp) return null;
   return input.useBackup ? backupCodeProblem(input.code) : totpCodeProblem(input.code);
 }
@@ -59,8 +60,8 @@ export async function deleteAccount(
   );
   deps.onDeleted(
     wiped
-      ? 'Đã xoá tài khoản và dữ liệu của bạn trên máy này.'
-      : 'Đã xoá tài khoản. Một số ảnh tạm trên máy chưa dọn được; gỡ ứng dụng để xoá hẳn chúng.',
+      ? t('account_and_data_deleted_on_this_device')
+      : t('account_deleted_some_temporary_photos_on_the_dev'),
   );
   return true;
 }
@@ -79,7 +80,7 @@ async function providerProof(
 ): Promise<DeleteAccountRequest | null> {
   if (!info.provider || !oidc?.isAvailable(info.provider)) {
     throw new UserError(
-      'Bản ứng dụng này chưa đăng nhập lại bằng Apple/Google được nên chưa xác nhận được là bạn. Hãy cập nhật ứng dụng.',
+      t('this_build_cannot_sign_in_again_with_apple_googl'),
     );
   }
   const c = await oidc.signIn(info.provider);
@@ -94,18 +95,18 @@ async function explain(client: DeletionDeps['client'], info: DeletionInfo, e: un
     await client.me();
     throw new UserError(
       info.password
-        ? 'Mật khẩu hoặc mã xác thực không đúng.'
-        : 'Lần xác nhận này không khớp với tài khoản Apple/Google đã dùng để đăng ký. Hãy thử lại.',
+        ? t('password_or_authentication_code_is_incorrect')
+        : t('this_confirmation_does_not_match_the_apple_googl'),
     );
   }
   if (code !== 'network') throw e;
   // Mất mạng lúc chờ trả lời: máy chủ vẫn làm tới cùng, nên phải hỏi lại chứ không đoán.
   const alive = await client.sessionAlive().catch(() => {
     throw new UserError(
-      'Mất kết nối nên chưa biết tài khoản đã xoá xong chưa. Kiểm tra mạng rồi thử lại.',
+      t('no_connection_so_it_is_unknown_whether_the_accou'),
     );
   });
   if (alive) {
-    throw new UserError('Máy chủ chưa xoá xong. Hãy đợi một phút rồi thử lại.');
+    throw new UserError(t('the_server_has_not_finished_deleting_wait_a_minu'));
   }
 }

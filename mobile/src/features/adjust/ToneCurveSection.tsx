@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useMemo, useRef, useState } from 'react';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Adjustments } from '../../color/adjust';
@@ -80,11 +81,10 @@ export function ToneCurveSection({
     <View style={s.wrap}>
       <View style={s.head}>
         <Text role="heading" style={s.title}>
-          Đường cong tông màu
-        </Text>
+          {t('tone_curve')}</Text>
         <Pressable
           role="button"
-          aria-label={`Đặt lại đường cong ${info.label}`}
+          aria-label={t('reset_p0_curve', { p0: info.label })}
           aria-disabled={!changed}
           disabled={!changed}
           onPress={() => {
@@ -94,11 +94,11 @@ export function ToneCurveSection({
           }}
           style={[s.reset, !changed && s.resetOff]}
         >
-          <Text style={s.resetText}>{`Đặt lại ${info.label}`}</Text>
+          <Text style={s.resetText}>{t('reset_p0', { p0: info.label })}</Text>
         </Pressable>
       </View>
 
-      <View style={s.chipClip} role="radiogroup" aria-label="Kênh đường cong">
+      <View style={s.chipClip} role="radiogroup" aria-label={t('curve_channel')}>
         {CURVE_CHANNELS.map(c => {
           const active = c.channel === channel;
           const on = !isIdentityCurve(value[c.key]);
@@ -107,7 +107,7 @@ export function ToneCurveSection({
               key={c.channel}
               role="radio"
               aria-checked={active}
-              aria-label={`Kênh ${c.label}`}
+              aria-label={t('p0_channel', { p0: c.label })}
               onPress={() => pickChannel(c.channel)}
               style={({ pressed }) => [
                 s.chip,
@@ -130,7 +130,7 @@ export function ToneCurveSection({
         <Pressable
           style={StyleSheet.absoluteFill}
           role="button"
-          aria-label={`Thêm điểm trên đường cong ${info.label}`}
+          aria-label={t('add_point_on_p0_curve', { p0: info.label })}
           onPress={e => {
             const { locationX, locationY } = e.nativeEvent;
             if (width > 0) addAt(locationX / width, 1 - locationY / GRAPH_HEIGHT);
@@ -171,13 +171,13 @@ export function ToneCurveSection({
 
       <Text style={s.info}>
         {selected !== null && points[selected]
-          ? `Điểm ${selected + 1}: ${formatCurvePoint(points[selected]!)}`
-          : `Chạm đồ thị để thêm điểm · kéo để sửa (${info.label}, tối đa 8 điểm)`}
+          ? t('point_p0_p1', { p0: selected + 1, p1: formatCurvePoint(points[selected]!) })
+          : t('tap_the_graph_to_add_a_point_drag_to_adjust_p0_u', { p0: info.label })}
       </Text>
 
       <View style={s.actions}>
         <Button
-          label="Thêm điểm"
+          label={t('add_point')}
           variant="secondary"
           disabled={points.length >= 8}
           onPress={() => {
@@ -189,7 +189,7 @@ export function ToneCurveSection({
           style={s.action}
         />
         <Button
-          label="Xoá điểm"
+          label={t('delete_point')}
           variant="secondary"
           disabled={selected === null}
           onPress={() => {
@@ -259,7 +259,7 @@ function CurveHandle({
       {...pan.panHandlers}
       accessible
       role="button"
-      aria-label={`Điểm ${index + 1} ${formatCurvePoint(point)}`}
+      aria-label={t('point_p0_p1_2', { p0: index + 1, p1: formatCurvePoint(point) })}
       style={[
         s.handle,
         { left: `${point[0] * 100}%`, top: `${(1 - point[1]) * 100}%` },

@@ -52,6 +52,7 @@ mobile/src/color/       Áp LUT và chỉnh màu trên GPU
   LutImage.tsx          Component hiển thị ảnh đã áp LUT
 mobile/src/account/     Hợp đồng xác thực + lựa chọn lưu trữ
 mobile/src/ui/          Hệ thiết kế: màu, khoảng cách, thành phần dùng chung
+mobile/src/i18n/         Bảng chữ vi/en có kiểu và hàm t(key, params)
 mobile/src/screens/     Các màn hình (thuần trình bày, nhận dữ liệu qua props)
 mobile/src/api/         Client gọi backend
 mobile/src/export/      Kết xuất trên máy và đưa sang bảng chia sẻ của iOS
@@ -101,6 +102,7 @@ docs/live-album.md      Album trực tiếp và trình chiếu cho khách
 docs/guest-insights.md  Thấu hiểu khách xem ảnh: mức chú ý và khách đang xem
 docs/export-recipes.md  Công thức xuất nhiều bản và tải ZIP
 docs/offline-durable.md Hàng đợi đồng bộ bền trên đĩa, chống mất/trùng khi tắt app
+docs/english.md         Giao diện tiếng Anh: bảng chữ có kiểu, ngôn ngữ máy, trang album theo trình duyệt
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```

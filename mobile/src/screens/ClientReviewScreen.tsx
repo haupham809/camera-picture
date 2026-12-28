@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { Pressable, StyleSheet, Text, useWindowDimensions } from 'react-native';
 import type { Adjustments } from '../color/adjust';
 import type { Crop } from '../color/crop';
@@ -53,7 +54,7 @@ export function ClientReviewScreen({
         showApproximationBadge={false}
       />
       {/* Gợi ý thoát rất mờ: đủ để nhiếp ảnh gia thấy, không đủ để khách chú ý. */}
-      <Text style={s.hint}>chạm để thoát</Text>
+      <Text style={s.hint}>{t('tap_to_exit')}</Text>
     </Pressable>
   );
 }

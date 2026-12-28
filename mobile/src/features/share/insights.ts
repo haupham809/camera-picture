@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import type { FeaturesApi, ShareInsightPhoto, ShareInsights } from '../api';
 import { errorText } from '../../state/messages';
 import { Observable } from '../../state/observable';
@@ -46,20 +47,20 @@ export function rankAttention(photos: readonly ShareInsightPhoto[], limit = 5): 
 }
 
 export function watchingText(count: number): string {
-  return count <= 0 ? 'Hiện chưa có khách xem' : `Đang có ${count} khách xem`;
+  return count <= 0 ? t('no_clients_viewing_right_now') : t('p0_clients_viewing', { p0: count });
 }
 
 export function formatDwell(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s} giây`;
+  if (s < 60) return t('p0_seconds', { p0: s });
   const m = Math.floor(s / 60);
   const rest = s % 60;
-  return rest ? `${m} phút ${rest} giây` : `${m} phút`;
+  return rest ? t('p0_minutes_p1_seconds', { p0: m, p1: rest }) : t('p0_minutes', { p0: m });
 }
 
 export function attentionLine(row: AttentionRow): string {
-  const reopen = row.reopen > 0 ? ` · xem lại ${row.reopen}` : '';
-  return `${row.opens} lượt mở${reopen} · ${formatDwell(row.dwellMs)}`;
+  const reopen = row.reopen > 0 ? t('replayed_p0', { p0: row.reopen }) : '';
+  return t('p0_views_p1_p2', { p0: row.opens, p1: reopen, p2: formatDwell(row.dwellMs) });
 }
 
 export interface GuestInsightsState {

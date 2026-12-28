@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Chỉnh màu cơ bản: phơi sáng, tương phản, cân bằng trắng, bão hoà, vùng sáng/tối
  * và bộ pha màu HSL theo 8 dải.
@@ -94,9 +95,9 @@ export interface AdjustKeyInfo {
 }
 
 export const HSL_CHANNELS: readonly { channel: HslChannel; label: string }[] = [
-  { channel: 'hue', label: 'Tông màu' },
-  { channel: 'sat', label: 'Độ đậm' },
-  { channel: 'lum', label: 'Độ sáng' },
+  { channel: 'hue', get label() { return t('hue'); } },
+  { channel: 'sat', get label() { return t('saturation'); } },
+  { channel: 'lum', get label() { return t('luminance'); } },
 ];
 
 export interface HslBandInfo {
@@ -112,14 +113,14 @@ export interface HslBandInfo {
 
 /** Theo góc màu tăng dần; dải cuối nối vòng về dải đầu qua 360°. */
 export const HSL_BANDS: readonly HslBandInfo[] = [
-  { id: 'Red', name: 'Đỏ', colour: '#e5484d', centre: 0, keys: { hue: 'hslRedHue', sat: 'hslRedSat', lum: 'hslRedLum' } },
-  { id: 'Orange', name: 'Cam', colour: '#f08c2e', centre: 30, keys: { hue: 'hslOrangeHue', sat: 'hslOrangeSat', lum: 'hslOrangeLum' } },
-  { id: 'Yellow', name: 'Vàng', colour: '#e5c43b', centre: 60, keys: { hue: 'hslYellowHue', sat: 'hslYellowSat', lum: 'hslYellowLum' } },
-  { id: 'Green', name: 'Xanh lá', colour: '#46a758', centre: 120, keys: { hue: 'hslGreenHue', sat: 'hslGreenSat', lum: 'hslGreenLum' } },
-  { id: 'Aqua', name: 'Xanh ngọc', colour: '#3bb7b0', centre: 180, keys: { hue: 'hslAquaHue', sat: 'hslAquaSat', lum: 'hslAquaLum' } },
-  { id: 'Blue', name: 'Xanh dương', colour: '#3b82f6', centre: 240, keys: { hue: 'hslBlueHue', sat: 'hslBlueSat', lum: 'hslBlueLum' } },
-  { id: 'Purple', name: 'Tím', colour: '#8b5cf6', centre: 280, keys: { hue: 'hslPurpleHue', sat: 'hslPurpleSat', lum: 'hslPurpleLum' } },
-  { id: 'Magenta', name: 'Hồng tím', colour: '#d6409f', centre: 320, keys: { hue: 'hslMagentaHue', sat: 'hslMagentaSat', lum: 'hslMagentaLum' } },
+  { id: 'Red', get name() { return t('red'); }, colour: '#e5484d', centre: 0, keys: { hue: 'hslRedHue', sat: 'hslRedSat', lum: 'hslRedLum' } },
+  { id: 'Orange', get name() { return t('orange_color'); }, colour: '#f08c2e', centre: 30, keys: { hue: 'hslOrangeHue', sat: 'hslOrangeSat', lum: 'hslOrangeLum' } },
+  { id: 'Yellow', get name() { return t('yellow'); }, colour: '#e5c43b', centre: 60, keys: { hue: 'hslYellowHue', sat: 'hslYellowSat', lum: 'hslYellowLum' } },
+  { id: 'Green', get name() { return t('green'); }, colour: '#46a758', centre: 120, keys: { hue: 'hslGreenHue', sat: 'hslGreenSat', lum: 'hslGreenLum' } },
+  { id: 'Aqua', get name() { return t('aqua'); }, colour: '#3bb7b0', centre: 180, keys: { hue: 'hslAquaHue', sat: 'hslAquaSat', lum: 'hslAquaLum' } },
+  { id: 'Blue', get name() { return t('blue'); }, colour: '#3b82f6', centre: 240, keys: { hue: 'hslBlueHue', sat: 'hslBlueSat', lum: 'hslBlueLum' } },
+  { id: 'Purple', get name() { return t('purple'); }, colour: '#8b5cf6', centre: 280, keys: { hue: 'hslPurpleHue', sat: 'hslPurpleSat', lum: 'hslPurpleLum' } },
+  { id: 'Magenta', get name() { return t('magenta'); }, colour: '#d6409f', centre: 320, keys: { hue: 'hslMagentaHue', sat: 'hslMagentaSat', lum: 'hslMagentaLum' } },
 ];
 
 const ZERO_HSL = Object.fromEntries(
@@ -147,20 +148,20 @@ export const NEUTRAL: Readonly<Adjustments> = Object.freeze({
 
 /** Bảy thanh trượt chính, theo thứ tự nên hiển thị trên bảng chỉnh. */
 export const BASIC_ADJUST_KEYS: readonly AdjustKeyInfo[] = [
-  { key: 'exposure', label: 'Phơi sáng', min: -3, max: 3, step: 0.05 },
-  { key: 'contrast', label: 'Tương phản', min: -1, max: 1, step: 0.01 },
-  { key: 'highlights', label: 'Vùng sáng', min: -1, max: 1, step: 0.01 },
-  { key: 'shadows', label: 'Vùng tối', min: -1, max: 1, step: 0.01 },
-  { key: 'temperature', label: 'Nhiệt độ màu', min: -1, max: 1, step: 0.01 },
-  { key: 'tint', label: 'Sắc xanh–hồng', min: -1, max: 1, step: 0.01 },
-  { key: 'saturation', label: 'Bão hoà', min: -1, max: 1, step: 0.01 },
+  { key: 'exposure', get label() { return t('exposure'); }, min: -3, max: 3, step: 0.05 },
+  { key: 'contrast', get label() { return t('contrast'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'highlights', get label() { return t('highlights'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'shadows', get label() { return t('shadows'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'temperature', get label() { return t('temperature'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'tint', get label() { return t('tint'); }, min: -1, max: 1, step: 0.01 },
+  { key: 'saturation', get label() { return t('saturation_2'); }, min: -1, max: 1, step: 0.01 },
 ];
 
 /** 24 thanh của bộ HSL; giao diện gom chúng vào mục HSL thay vì liệt kê phẳng. */
 export const HSL_ADJUST_KEYS: readonly AdjustKeyInfo[] = HSL_BANDS.flatMap(b =>
   HSL_CHANNELS.map(c => ({
     key: b.keys[c.channel],
-    label: `${b.name} · ${c.label}`,
+    get label() { return `${b.name} · ${c.label}`; },
     min: -1,
     max: 1,
     step: 0.01,

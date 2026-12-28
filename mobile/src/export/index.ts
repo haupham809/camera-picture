@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { Share } from 'react-native';
 import type { ApiClient } from '../api/client';
 import { UserError } from '../state/messages';
@@ -29,7 +30,7 @@ export function createDeviceExporter(
       if (!isAssetUri(uri)) return uri || null;
       const url = await urls.resolve(uri);
       if (!url && urls.needsRelink(uri)) {
-        throw new UserError('Ảnh vẫn còn, nhưng cần liên kết lại nơi lưu trữ trong Cài đặt trước khi xuất.');
+        throw new UserError(t('the_photo_still_exists_but_you_need_to_reconnect'));
       }
       return url;
     },

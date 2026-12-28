@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, HIT_SIZE, radius, spacing, typography } from '../../ui/theme';
@@ -105,7 +106,7 @@ export function AdjustSlider({
         </View>
         <Pressable
           role="button"
-          aria-label={`Đặt lại ${label}`}
+          aria-label={t('reset_p0', { p0: label })}
           aria-disabled={!changed}
           disabled={!changed}
           onPress={onReset}

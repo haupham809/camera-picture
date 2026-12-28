@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import type { CSSProperties } from 'react';
 import { qrPathData, QR_QUIET_ZONE } from './qrSvg';
 import type { QrViewProps } from './QrViewProps';
@@ -22,7 +23,7 @@ export function QrView({ code, size, quiet = QR_QUIET_ZONE }: QrViewProps) {
       height={size}
       shapeRendering="crispEdges"
       role="img"
-      aria-label="Mã QR của link album"
+      aria-label={t('album_link_qr_code')}
       style={style}
     >
       <rect width={total} height={total} fill="#ffffff" />
