@@ -7,7 +7,7 @@
 | Đợt | 2 |
 | Migration được cấp | `0045_studio_team.sql` |
 | Vùng file chính | store, api (phân quyền), Cài đặt |
-| Pull request | — |
+| Pull request | #40 |
 
 ## Vì sao
 
@@ -56,20 +56,21 @@ Studio trả tiền theo nhóm; đây là lý do lên gói cao hơn.
 
 **Đã thử**
 
-- `gofmt`, `go vet`, `go test -p 2 -count=1 -race -timeout 20m ./...` với Postgres
-  và MinIO thật: xem log trong scratch; không có SKIP.
+- `gofmt`, `go vet`, `go test -p 2 -count=1 -race -timeout 20m -v ./...` với
+  Postgres và MinIO thật: tất cả 40 gói `ok`, không có SKIP/FAIL/DATA RACE.
 - Conformance store `Studio*` chạy cả memory và pg (mời, thu hồi, hết hạn, hết lượt,
   nhận đồng thời, vai trò/bất biến, cô lập hai studio).
 - API test ma trận vai trò cho sessions, images/edit, presets, gallery shares,
   export, studio management; test race nhận lời mời qua HTTP.
 - `mobile npx tsc --noEmit`; `preview npm test` (có `studio-test.ts`),
   `npm run typecheck`, `vite build` (đã xoá `dist`).
-- Itest thật với server cổng 8456 (Postgres + MinIO): 285 đạt, 0 hỏng, 0 bỏ qua,
+- Itest thật với server cổng 8456 (Postgres + MinIO): 288 đạt, 0 hỏng, 0 bỏ qua,
   gồm luồng studio mới.
 - `check.sh --full`: gofmt/vet/tsc/typecheck/luật Cascable/RAW/HALD đạt. Lead đổi số
   migration sang `0045_studio_team.sql` theo thứ tự merge (TN-04 dùng 0044) sau khi
   `develop` gộp TN-13 (`0043_guest_insights.sql`); đã `git mv` và merge lại
-  `origin/develop`.
+  `origin/develop` (gồm cả TN-10 mã QR và TN-13 guest insights). Mục kiểm số migration
+  của script vẫn đòi `0044` vì nhánh TN-04 chưa vào `develop`; giữ đúng số lead giao.
 
 **CHƯA kiểm chứng**
 
