@@ -65,6 +65,10 @@ var exportSections = []exportSection{
 	{"clients", false, exportRow(`
 		SELECT id, name, phone, email, note, created_at AS "createdAt", updated_at AS "updatedAt"
 		FROM clients WHERE user_id = $1 ORDER BY created_at, id`)},
+	{"exportRecipes", false, exportRow(`
+		SELECT id, name, long_edge AS "longEdge", quality, watermark, watermark_logo AS "watermarkLogo",
+		       filename_pattern AS "filenamePattern", created_at AS "createdAt", updated_at AS "updatedAt"
+		FROM export_recipes WHERE user_id = $1 ORDER BY created_at, id`)},
 	{"sessions", false, exportRow(`
 		SELECT id, name, client_id AS "clientId", client_name AS "clientName", started_at AS "startedAt", ended_at AS "endedAt",
 		       look, created_at AS "createdAt", updated_at AS "updatedAt"

@@ -56,11 +56,11 @@ func (p Position) Valid() bool {
 
 // LogoConfig là vị trí và độ đậm của logo. Luôn đã qua CleanLogoConfig.
 type LogoConfig struct {
-	Position Position
+	Position Position `json:"position"`
 	// Scale là bề rộng logo chia cho cạnh NGẮN của ảnh.
-	Scale float64
+	Scale float64 `json:"scale"`
 	// Opacity nhân vào kênh alpha của logo, 1 là giữ nguyên.
-	Opacity float64
+	Opacity float64 `json:"opacity"`
 }
 
 // CleanLogoConfig kiểm tra tuỳ chọn do client gửi. Bỏ trống trường nào thì dùng

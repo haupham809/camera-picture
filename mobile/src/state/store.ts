@@ -19,6 +19,7 @@ import { DeliveryProfileStore, IDLE_DELIVERY_PROFILE } from './deliveryProfile';
 import { EventFeed, pollDelayMs, type FeedState } from './eventFeed';
 import { EditHistoryStore, IDLE_EDIT_HISTORY } from './editHistory';
 import { ExportTracker } from './exportTracker';
+import { ExportRecipeStore, IDLE_EXPORT_RECIPES, RecipeRunTracker } from './exportRecipes';
 import { probeFeatures, type FeaturesOff } from './features';
 import { ORIGINAL_PRESET, PresetStore, type PresetsState } from './presets';
 import { IDLE_PURCHASES, Purchases } from './purchases';
@@ -384,6 +385,16 @@ export function usePresets(client: ApiClient | null) {
   return { ...state, store };
 }
 
+/** Công thức xuất: tải khi mở bảng xuất, giữ giữa các lần mở trong cùng phiên. */
+export function useExportRecipes(client: ApiClient | null, visible: boolean) {
+  const store = useMemo(() => (client ? new ExportRecipeStore(client) : null), [client]);
+  const state = useObservable(store, IDLE_EXPORT_RECIPES);
+  useEffect(() => {
+    if (visible) void store?.reload();
+  }, [store, visible]);
+  return { ...state, store };
+}
+
 /**
  * Xuất ảnh, gợi ý, chia sẻ và sửa hàng loạt cho buổi chụp đang mở.
  *
@@ -427,6 +438,18 @@ export function useSessionTools(
     return made;
   }, [api, session, trackers]);
 
+  // Giữ theo buổi chụp như lượt xuất thường: rời bảng xuất rồi quay lại vẫn thấy tiến độ và tải được ZIP.
+  const recipeTrackers = useMemo(() => new Map<string, RecipeRunTracker>(), [api]);
+  useEffect(() => () => recipeTrackers.forEach(t => t.stop()), [recipeTrackers]);
+  const recipeRun = useMemo(() => {
+    if (!api || !session) return null;
+    const have = recipeTrackers.get(session.sessionId);
+    if (have) return have;
+    const made = new RecipeRunTracker(api);
+    recipeTrackers.set(session.sessionId, made);
+    return made;
+  }, [api, session, recipeTrackers]);
+
   const culling = useMemo(
     () => (api && session ? new CullingWatcher(api, session.sessionId) : null),
     [api, session],
@@ -453,5 +476,5 @@ export function useSessionTools(
     [session],
   );
 
-  return { api, off, exporter, culling, batch, inbox };
+  return { api, off, exporter, recipeRun, culling, batch, inbox };
 }

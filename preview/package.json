@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "tsx capture-test.ts && tsx tether-test.ts && tsx app-test.ts && tsx adjust-test.ts && tsx crop-test.ts && tsx features-test.ts && tsx events-test.ts && tsx export-meta-test.ts && tsx purchases-test.ts && tsx tags-test.ts && tsx contact-sheet-test.ts && tsx rename-test.ts && tsx audit-test.ts && tsx release-test.ts && tsx tone-curve-test.ts && tsx live-test.ts && tsx vignette-grain-test.ts && tsx leak-trace-test.ts && tsx share-qr-test.ts && tsx insights-test.ts && tsx clients-test.ts",
+    "test": "tsx capture-test.ts && tsx tether-test.ts && tsx app-test.ts && tsx adjust-test.ts && tsx crop-test.ts && tsx features-test.ts && tsx events-test.ts && tsx export-meta-test.ts && tsx purchases-test.ts && tsx tags-test.ts && tsx contact-sheet-test.ts && tsx rename-test.ts && tsx audit-test.ts && tsx release-test.ts && tsx tone-curve-test.ts && tsx live-test.ts && tsx vignette-grain-test.ts && tsx leak-trace-test.ts && tsx share-qr-test.ts && tsx insights-test.ts && tsx export-recipes-test.ts && tsx clients-test.ts",
     "itest": "tsx itest.ts",
     "shoot": "node shoot.mjs"
   },
