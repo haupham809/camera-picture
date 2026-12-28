@@ -38,6 +38,13 @@ func TestDisabledFeaturesReturn501(t *testing.T) {
 		{"GET", "/v1/me/watermark-logo"},
 		{"PUT", "/v1/me/watermark-logo"},
 		{"DELETE", "/v1/me/watermark-logo"},
+		{"GET", "/v1/me/album-branding"},
+		{"PUT", "/v1/me/album-branding"},
+		{"DELETE", "/v1/me/album-branding"},
+		{"PUT", "/v1/me/album-branding/logo"},
+		{"DELETE", "/v1/me/album-branding/logo"},
+		{"PUT", "/v1/me/album-branding/cover"},
+		{"DELETE", "/v1/me/album-branding/cover"},
 		{"GET", "/v1/sessions/" + sid + "/contact-sheet"},
 	} {
 		if rec := c.do(t, r[0], r[1], map[string]any{}); rec.Code != 501 {
