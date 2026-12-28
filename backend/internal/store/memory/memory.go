@@ -34,6 +34,7 @@ type Store struct {
 	newID    store.IDGen
 	now      store.Clock
 	sessions map[string]*store.Session
+	clients  map[string]*store.Client
 	cameras  map[string]*store.Camera
 	images   map[string]*imageRow
 	// byClient khoá theo (sessionID, clientID) — nền tảng của tính idempotent.
@@ -69,6 +70,7 @@ func New(idGen store.IDGen, clock store.Clock) *Store {
 		newID:         idGen,
 		now:           clock,
 		sessions:      map[string]*store.Session{},
+		clients:       map[string]*store.Client{},
 		cameras:       map[string]*store.Camera{},
 		images:        map[string]*imageRow{},
 		byClient:      map[string]string{},
@@ -175,19 +177,8 @@ func (s *Store) nextRevision(sess *store.Session) int64 {
 	return sess.Revision
 }
 
-func (s *Store) CreateSession(_ context.Context, userID, name, clientName string, startedAt time.Time) (store.Session, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	sess := &store.Session{
-		ID:         s.newID(),
-		UserID:     userID,
-		Name:       name,
-		ClientName: clientName,
-		StartedAt:  startedAt,
-	}
-	s.sessions[sess.ID] = sess
-	return *sess, nil
+func (s *Store) CreateSession(ctx context.Context, userID, name, clientName string, startedAt time.Time) (store.Session, error) {
+	return s.CreateSessionWithClient(ctx, userID, name, clientName, "", startedAt)
 }
 
 func matchesAll(text string, words []string) bool {
@@ -302,6 +293,11 @@ func (s *Store) DeleteUser(_ context.Context, userID string) error {
 	for id, cam := range s.cameras {
 		if cam.UserID == userID {
 			delete(s.cameras, id)
+		}
+	}
+	for id, cl := range s.clients {
+		if cl.UserID == userID {
+			delete(s.clients, id)
 		}
 	}
 	// Tài khoản bị xoá biến mất khỏi mọi studio, và studio của họ bị gỡ cùng.

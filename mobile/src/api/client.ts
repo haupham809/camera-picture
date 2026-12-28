@@ -42,10 +42,37 @@ export interface Session {
   UserID: string;
   Name: string;
   ClientName: string;
+  /** Khách trong sổ khách hàng; vắng là buổi chụp chỉ có tên khách tự do như cũ. */
+  ClientID?: string;
   StartedAt: string;
   Revision: number;
   /** Màu cho ảnh chụp tiếp; null là không đặt. */
   Look?: LookRecord | null;
+}
+
+/** Một khách trong sổ khách hàng (trường viết hoa vì server trả thẳng struct Go). */
+export interface Client {
+  ID: string;
+  UserID: string;
+  Name: string;
+  Phone: string;
+  Email: string;
+  Note: string;
+  CreatedAt: string;
+  UpdatedAt: string;
+}
+
+export interface ClientInput {
+  name: string;
+  phone: string;
+  email: string;
+  note: string;
+}
+
+export interface ClientPage {
+  clients: Client[];
+  /** Con trỏ mờ do server cấp, rỗng khi đã hết. */
+  nextBefore: string;
 }
 
 /** Màu dùng chung: cùng khoá và đơn vị với `EditRecord`. */
@@ -868,9 +895,17 @@ export class ApiClient {
     return { sessions: page.sessions ?? [], nextBefore: page.nextBefore ?? '' };
   }
 
-  /** Thay CẢ HAI trường: `clientName` rỗng nghĩa là xoá tên khách. */
-  renameSession(id: string, name: string, clientName: string): Promise<Session> {
-    return this.request<Session>('PATCH', `/v1/sessions/${encodeURIComponent(id)}`, { name, clientName });
+  /**
+   * Thay CẢ HAI trường: `clientName` rỗng nghĩa là xoá tên khách.
+   * `clientId` vắng mặt giữ liên kết hiện có; `null` hoặc `''` gỡ liên kết;
+   * id cụ thể gắn buổi chụp vào khách đó (server lấy tên khách từ sổ).
+   */
+  renameSession(id: string, name: string, clientName: string, clientId?: string | null): Promise<Session> {
+    return this.request<Session>('PATCH', `/v1/sessions/${encodeURIComponent(id)}`, {
+      name,
+      clientName,
+      ...(clientId === undefined ? {} : { clientId: clientId ?? '' }),
+    });
   }
 
   /** Đặt màu cho ảnh chụp tiếp. Ảnh đã có trong buổi không đổi màu. */
@@ -888,12 +923,62 @@ export class ApiClient {
     return this.request<void>('DELETE', `/v1/sessions/${encodeURIComponent(id)}`);
   }
 
-  createSession(name: string, clientName?: string, startedAt?: Date): Promise<Session> {
+  createSession(name: string, clientName?: string, startedAt?: Date, clientId?: string): Promise<Session> {
     return this.request<Session>('POST', '/v1/sessions', {
       name,
-      clientName,
+      ...(clientName ? { clientName } : {}),
+      ...(clientId ? { clientId } : {}),
       startedAt: (startedAt ?? new Date()).toISOString(),
     });
+  }
+
+  // --- sổ khách hàng ---
+
+  /** Một trang khách hàng, mới nhất trước. `before` là `nextBefore` của trang trước. */
+  async listClients(opts: { limit?: number; before?: string; query?: string } = {}): Promise<ClientPage> {
+    const q = [`limit=${opts.limit ?? 50}`];
+    if (opts.before) q.push(`before=${encodeURIComponent(opts.before)}`);
+    if (opts.query) q.push(`q=${encodeURIComponent(opts.query)}`);
+    const page = await this.request<ClientPage>('GET', `/v1/clients?${q.join('&')}`);
+    return { clients: page.clients ?? [], nextBefore: page.nextBefore ?? '' };
+  }
+
+  getClient(id: string): Promise<Client> {
+    return this.request<Client>('GET', `/v1/clients/${encodeURIComponent(id)}`);
+  }
+
+  /** Server chuẩn hoá tên/điện thoại/email/ghi chú và trả bản đã lưu. */
+  createClient(input: ClientInput): Promise<Client> {
+    return this.request<Client>('POST', '/v1/clients', input);
+  }
+
+  updateClient(id: string, input: ClientInput): Promise<Client> {
+    return this.request<Client>('PATCH', `/v1/clients/${encodeURIComponent(id)}`, input);
+  }
+
+  /** Xoá khách khỏi sổ; các buổi chụp đã gắn vẫn còn, chỉ gỡ liên kết. */
+  deleteClient(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/clients/${encodeURIComponent(id)}`);
+  }
+
+  /** Các buổi chụp đang gắn với khách, mới nhất trước. */
+  async listClientSessions(id: string): Promise<SessionPage> {
+    const page = await this.request<SessionPage>('GET', `/v1/clients/${encodeURIComponent(id)}/sessions`);
+    return { sessions: page.sessions ?? [], nextBefore: page.nextBefore ?? '' };
+  }
+
+  attachClientSession(clientId: string, sessionId: string): Promise<Session> {
+    return this.request<Session>(
+      'PUT',
+      `/v1/clients/${encodeURIComponent(clientId)}/sessions/${encodeURIComponent(sessionId)}`,
+    );
+  }
+
+  detachClientSession(clientId: string, sessionId: string): Promise<void> {
+    return this.request<void>(
+      'DELETE',
+      `/v1/clients/${encodeURIComponent(clientId)}/sessions/${encodeURIComponent(sessionId)}`,
+    );
   }
 
   /**
