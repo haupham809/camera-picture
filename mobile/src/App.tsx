@@ -14,7 +14,7 @@ import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
 import { afterCull, nextId, position, previousId } from './features/cull/navigation';
 import { applyCull, planCull, toPatch, toRequest, type CullAction, type Selection } from './features/cull/selection';
 import { ImportScreen } from './screens/ImportScreen';
-import { ExportScreen, RenameScreen, ShareScreen, SuggestScreen } from './screens/SessionTools';
+import { ExportScreen, RenameScreen, ShareScreen, StatsScreen, SuggestScreen } from './screens/SessionTools';
 import { IDLE_BATCH } from './state/batchEditor';
 import { submissionHeadline } from './features/share/status';
 import { settleEdits } from './state/exportTracker';
@@ -49,6 +49,7 @@ import { previewFiles } from './platform/previewFiles';
 import { platformQueueStorage } from './platform/queueStorage';
 import type { QueueStorage } from './state/durableStore';
 import { PreviewUrls, previewUriFor } from './state/previewUrls';
+import { SessionStatsWatcher } from './state/sessionStats';
 import {
   useAuditLog,
   useAuthProviders,
@@ -329,6 +330,10 @@ function Shell({
   const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId, user?.id ?? null, queueStorage);
   const tools = useSessionTools(active, sync.session, sync);
+  const statsWatcher = useMemo(
+    () => (active && sessionId ? new SessionStatsWatcher(active, sessionId) : null),
+    [active, sessionId],
+  );
   const batch = useObservable(tools.batch, IDLE_BATCH);
   const inbox = useObservable(tools.inbox, IDLE_INBOX);
   const previewUrls = useMemo(
@@ -897,6 +902,7 @@ function Shell({
                 onSuggest: () => setRoute({ ...route, name: 'suggest' }),
                 onImport: () => setRoute({ ...route, name: 'import' }),
                 onShare: () => setRoute({ ...route, name: 'share' }),
+                onStats: () => setRoute({ ...route, name: 'stats' }),
                 onRename: () => setRoute({ ...route, name: 'rename' }),
                 submitted: inbox.shares?.filter(x => x.submission).length,
                 off: tools.off,
@@ -1038,6 +1044,10 @@ function Shell({
             footer={batchNotice}
             onBack={back}
           />
+        )}
+
+        {route.name === 'stats' && statsWatcher && (
+          <StatsScreen title="Thống kê buổi chụp" onBack={back} watcher={statsWatcher} />
         )}
 
         {route.name === 'rename' && sync.session && (

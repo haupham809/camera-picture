@@ -207,6 +207,7 @@ POST   /v1/sessions/{id}/images/batch    đẩy metadata, idempotent theo client
 GET    /v1/sessions/{id}/changes?since=  kéo delta bằng con trỏ revision
 GET    /v1/sessions/{id}/events          lời nhắc SSE khi buổi chụp đổi (chỉ chủ, token trong header)
 GET    /v1/sessions/{id}/xmp             ZIP sidecar XMP và CSV cho Lightroom, Capture One
+GET    /v1/sessions/{id}/stats           thống kê buổi chụp (một truy vấn tổng hợp)
 PUT    /v1/images/{id}/edit              chỉnh sửa không phá huỷ
 GET    /v1/images/{id}/edits?limit=      lịch sử chỉnh sửa, mới nhất trước (giữ 50 bản/ảnh)
 POST   /v1/images/{id}/edits/{entryID}/restore  khôi phục một phiên bản (ghi thành revision mới)
@@ -290,6 +291,7 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   đổi hay xoá logo sau đó không đổi link cũ. Chữ đóng dấu vẫn ở góc dưới phải nên nếu logo
   cũng chọn dưới phải thì hai thứ chồng lên nhau (chữ vẽ đè lên logo). App iOS chọn logo
   qua `ImageExport.pickImage` (PHPicker, thu về tối đa 1024 px).
+- **Thống kê buổi chụp** — số ảnh theo giờ (UTC), ống kính, tiêu cự, ISO, tốc độ và tỉ lệ giữ (giữ = không bị loại); ảnh thiếu EXIF đếm riêng, không đoán; Postgres tổng hợp trong một truy vấn: [docs/session-stats.md](docs/session-stats.md).
 - **Khách tải ảnh** chỉ khi link bật `allowDownload` (mặc định tắt). File tải về đúng là
   ảnh album đang hiện, không phải bản gốc. ZIP gửi tới đâu dựng tới đó; ảnh hỏng được
   ghi vào `ANH-THIEU.txt`. Tối đa 2 ZIP cùng lúc mỗi link, 4 mỗi tiến trình.

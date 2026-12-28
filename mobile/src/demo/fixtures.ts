@@ -7,6 +7,7 @@
  */
 
 import type { StorageUsage } from '../account/types';
+import type { SessionStats } from '../api/client';
 import type { CameraView, PresetView, SessionView, ShotView, StorageOptionView } from '../screens/types';
 
 /** Dữ liệu mẫu dùng ĐÚNG các kiểu mà màn hình nhận từ API thật. Nếu tách kiểu
@@ -37,6 +38,56 @@ export function demoShots(count = 12): ShotView[] {
     };
   });
 }
+
+/** Thống kê mẫu cho bản xem trước màn hình thống kê buổi chụp. */
+export const demoSessionStats: SessionStats = {
+  sessionId: 's1',
+  total: 12,
+  kept: 10,
+  rejected: 2,
+  flagged: 3,
+  keepRate: 10 / 12,
+  byHour: [
+    { value: '09', count: 2 },
+    { value: '10', count: 3 },
+    { value: '11', count: 1 },
+    { value: '14', count: 2 },
+    { value: '15', count: 1 },
+    { value: '16', count: 3 },
+  ],
+  byRating: [
+    { value: '0', count: 3 },
+    { value: '1', count: 0 },
+    { value: '2', count: 2 },
+    { value: '3', count: 1 },
+    { value: '4', count: 2 },
+    { value: '5', count: 4 },
+  ],
+  byLens: [
+    { value: 'NIKKOR Z 85mm f/1.8 S', count: 4 },
+    { value: 'NIKKOR Z 50mm f/1.8 S', count: 3 },
+    { value: 'NIKKOR Z 24-70mm f/2.8 S', count: 3 },
+  ],
+  byFocal: [
+    { value: '85mm', count: 4 },
+    { value: '50mm', count: 3 },
+    { value: '35mm', count: 2 },
+    { value: '24mm', count: 1 },
+  ],
+  byISO: [
+    { value: '100', count: 4 },
+    { value: '400', count: 3 },
+    { value: '800', count: 2 },
+    { value: '1600', count: 1 },
+  ],
+  byShutter: [
+    { value: '1/250', count: 4 },
+    { value: '1/500', count: 3 },
+    { value: '1/125', count: 2 },
+    { value: '1/1000', count: 1 },
+  ],
+  missing: { noExif: 1, lens: 2, focal: 2, iso: 2, shutter: 2 },
+};
 
 /**
  * Preset mẫu.
