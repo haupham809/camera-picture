@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet } from 'react-native';
-import type { DeliveryProfile } from '../export/jpegMeta';
+import type { DeliveryProfile, DeliveryTextField } from '../export/jpegMeta';
+import { ToggleRow } from '../features/widgets';
 import { Button, Card, Field, Input, Notice, SectionLabel } from '../ui/components';
 import { colors, spacing } from '../ui/theme';
 import { useAction } from '../ui/useAction';
@@ -14,7 +15,7 @@ export interface DeliveryActions {
 }
 
 // Cùng giới hạn với backend/internal/delivery để người dùng thấy ngay khi gõ tới cuối ô.
-const LIMITS: Record<keyof DeliveryProfile, number> = {
+const LIMITS: Record<DeliveryTextField, number> = {
   creator: 100,
   copyright: 200,
   credit: 100,
@@ -40,9 +41,13 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
     setForm(delivery.profile);
   }, [delivery.profile]);
 
-  const set = (key: keyof DeliveryProfile, value: string) => {
+  const set = (key: DeliveryTextField, value: string) => {
     setSaved(false);
     setForm(f => ({ ...f, [key]: value }));
+  };
+  const setProvenance = (value: boolean) => {
+    setSaved(false);
+    setForm(f => ({ ...f, provenance: value }));
   };
 
   return (
@@ -136,8 +141,20 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
               maxLength={LIMITS.caption}
             />
           </Field>
+          <ToggleRow
+            label="Ký chữ ký nguồn gốc khi xuất ảnh"
+            hint="Máy chủ ký JPEG do máy chủ kết xuất (một ảnh, cả buổi, ZIP công thức xuất) bằng khoá của máy chủ. Mặc định tắt. Bản xuất ngay trên máy và ảnh album cho khách không mang chữ ký này."
+            value={form.provenance}
+            onChange={setProvenance}
+          />
           {error ? <Notice tone="danger">{error}</Notice> : null}
           {saved ? <Notice tone="info">Đã lưu. Ảnh xuất từ bây giờ sẽ mang thông tin này.</Notice> : null}
+          {form.provenance ? (
+            <Notice tone="info">
+              Chữ ký nguồn gốc chỉ được nhúng khi máy chủ có khoá ký cấu hình; thiếu khoá thì ảnh xuất ra
+              không có chữ ký.
+            </Notice>
+          ) : null}
           <Button
             label="Lưu thông tin giao ảnh"
             loading={busy}
