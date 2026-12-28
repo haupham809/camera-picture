@@ -178,6 +178,25 @@ export interface ShareFeedback {
   comments: ShareComment[];
 }
 
+/** Tổng hợp mức chú ý của một ảnh trong link, chủ album đọc được. */
+export interface ShareInsightPhoto {
+  imageId: string;
+  filename?: string;
+  opens: number;
+  reopen: number;
+  dwellMs: number;
+}
+
+/** Thống kê một link: tổng hợp theo link + ảnh, và số khách đang xem lúc này. */
+export interface ShareInsights {
+  shareId: string;
+  totals: { opens: number; reopen: number; dwellMs: number };
+  photos: ShareInsightPhoto[];
+  /** Số ảnh có số liệu nhưng đã bị loại/xoá hoặc không còn lọt bộ lọc link. */
+  hiddenImages: number;
+  watching: { count: number; images: { imageId: string; count: number }[] };
+}
+
 /** Link khớp khi xác minh ảnh nghi rò rỉ. `status` thuộc `active`, `revoked`, `expired`. */
 export interface LeakTraceShare {
   id: string;
@@ -303,6 +322,32 @@ export function createFeaturesApi(request: FeatureRequest) {
         comments?: ShareComment[] | null;
       }>('GET', `/v1/shares/${seg(shareId)}/feedback`);
       return { favourites: res.favourites ?? [], comments: res.comments ?? [] };
+    },
+
+    /** Thống kê khách xem một link của chính chủ album (người khác nhận 404). */
+    getShareInsights: async (shareId: string): Promise<ShareInsights> => {
+      const res = (await request<{
+        shareId?: string;
+        totals?: Partial<ShareInsights['totals']> | null;
+        photos?: (Omit<ShareInsightPhoto, 'opens' | 'reopen' | 'dwellMs'> & Partial<ShareInsightPhoto>)[] | null;
+        hiddenImages?: number | null;
+        watching?: { count?: number | null; images?: { imageId: string; count?: number | null }[] | null } | null;
+      } | null>('GET', `/v1/shares/${seg(shareId)}/insights`)) ?? {};
+      return {
+        shareId: res.shareId ?? shareId,
+        totals: { opens: 0, reopen: 0, dwellMs: 0, ...res.totals },
+        photos: (res.photos ?? []).map(p => ({
+          ...p,
+          opens: p.opens ?? 0,
+          reopen: p.reopen ?? 0,
+          dwellMs: p.dwellMs ?? 0,
+        })),
+        hiddenImages: res.hiddenImages ?? 0,
+        watching: {
+          count: res.watching?.count ?? 0,
+          images: (res.watching?.images ?? []).map(x => ({ imageId: x.imageId, count: x.count ?? 0 })),
+        },
+      };
     },
 
     /** Gửi ảnh nghi rò rỉ (base64 thuần, JPEG hoặc PNG) để máy chủ đọc dấu chìm. Ảnh không được lưu. */

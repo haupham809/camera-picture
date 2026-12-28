@@ -109,6 +109,8 @@ type Handler struct {
 	// một tài khoản không đốt hết CPU của máy chủ bằng ảnh lớn.
 	trace      traceLimiter
 	traceSlots chan struct{}
+	// "Khách đang xem" sống trong RAM của tiến trình, không ghi DB.
+	presence *presenceBoard
 }
 
 // New kiểm tra cấu hình ngay lúc khởi động: một origin sai chính tả sẽ chỉ hiện ra
@@ -127,7 +129,8 @@ func New(d Deps) (*Handler, error) {
 	}
 	h := &Handler{d: d, base: base, origins: map[string]bool{}, csrf: http.NewCrossOriginProtection(),
 		zips: zipSlots{byShare: map[string]int{}}, stall: writeStall,
-		trace: traceLimiter{hits: map[string]traceHit{}}, traceSlots: make(chan struct{}, traceConcurrency)}
+		trace: traceLimiter{hits: map[string]traceHit{}}, traceSlots: make(chan struct{}, traceConcurrency),
+		presence: newPresenceBoard()}
 	var list []string
 	for _, o := range d.ImageOrigins {
 		n, err := normalizeOrigin(o)
@@ -180,6 +183,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/sessions/{sessionID}/shares", h.owner(h.listShares))
 	mux.HandleFunc("DELETE /v1/shares/{shareID}", h.owner(h.revokeShare))
 	mux.HandleFunc("GET /v1/shares/{shareID}/feedback", h.owner(h.feedback))
+	mux.HandleFunc("GET /v1/shares/{shareID}/insights", h.owner(h.ownerInsights))
 	mux.HandleFunc("GET /v1/shares/{shareID}/submissions", h.owner(h.submissions))
 	mux.HandleFunc("POST /v1/shares/{shareID}/submissions/{submissionID}/reopen", h.owner(h.reopenSubmission))
 	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(h.getLogo))
@@ -200,6 +204,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/comments", h.public(h.comments))
 	mux.HandleFunc("POST /g/{token}/photos/{imageID}/comments", h.public(h.addComment))
 	mux.HandleFunc("POST /g/{token}/submission", h.public(h.submit))
+	mux.HandleFunc("POST /g/{token}/insights", h.public(h.recordInsights))
+	mux.HandleFunc("POST /g/{token}/presence", h.public(h.presencePing))
 	// Bắt mọi thứ còn lại dưới /g/, nếu không 404 mặc định của mux sẽ thiếu các header
 	// no-store/no-referrer và trông khác với 404 của link sai.
 	mux.HandleFunc("/g/", h.public(func(http.ResponseWriter, *http.Request) error { return ErrNotFound }))

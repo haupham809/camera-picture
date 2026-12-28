@@ -97,6 +97,7 @@ docs/audit-log.md       Nhật ký hoạt động tài khoản
 docs/batch-rename.md    Đổi tên hàng loạt ảnh theo mẫu
 docs/leak-trace.md      Dấu chìm truy vết ảnh rò rỉ theo link album
 docs/live-album.md      Album trực tiếp và trình chiếu cho khách
+docs/guest-insights.md  Thấu hiểu khách xem ảnh: mức chú ý và khách đang xem
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```
@@ -292,6 +293,7 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   điện thoại là hai người), chốt cùng lúc thì một người được. `limit` là tối đa, không phải
   đúng bằng. Chốt xong lượt yêu thích của cả link bị khoá tới khi chủ album mở lại; bản cũ
   được giữ làm lịch sử, và không đổi khi ảnh bị loại hay xoá sau đó.
+- **Thấu hiểu khách xem** — trang khách đo lượt mở, thời gian dừng (chỉ lúc tab hiện) và xem lại từng ảnh, gửi gộp; chủ album xem ảnh lâu nhất, ảnh bị bỏ qua và "Đang có N khách xem" (presence trong RAM). Chỉ tổng hợp theo link+ảnh, không lưu IP/từng người: [docs/guest-insights.md](docs/guest-insights.md).
 
 Cả ba cần MinIO; thiếu thì trả 501.
 

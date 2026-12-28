@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, EmptyState, Field, Input, Notice, Pill, SectionLabel } from '../../ui/components';
 import { formatBytes } from '../../ui/format';
@@ -6,10 +6,14 @@ import { colors, radius, spacing, typography } from '../../ui/theme';
 import { useAction } from '../../ui/useAction';
 import { UserError } from '../../state/messages';
 import type {
-  CreatedShare, CreateShareOptions, ShareFeedback, ShareSummary, WatermarkLogoInfo, WatermarkLogoOptions,
+  CreatedShare, CreateShareOptions, ShareFeedback, ShareInsights, ShareSummary, WatermarkLogoInfo, WatermarkLogoOptions,
 } from '../api';
+import { useObservable } from '../../state/store';
 import { ChipGroup, ErrorText, PanelHeader, Thumb, ToggleRow, WatermarkField } from '../widgets';
 import { LeakTraceSection, type LeakTraceActions } from './LeakTraceSection';
+import {
+  attentionLine, formatDwell, GuestInsights, rankAttention, watchingText,
+} from './insights';
 import { logoPicker } from './logoPicker';
 import { SubmissionBlock, type SubmissionActions } from './SubmissionBlock';
 import {
@@ -57,6 +61,8 @@ export function SharePanel({
   onUploadLogo,
   onRemoveLogo,
   leakTrace,
+  /** Thống kê mức chú ý của khách; vắng là ẩn phần này. */
+  insights,
   now = Date.now(),
 }: {
   shares: ShareSummary[];
@@ -84,6 +90,7 @@ export function SharePanel({
   onRemoveLogo?: () => Promise<void>;
   /** Truy vết ảnh rò rỉ; vắng là ẩn phần này (ví dụ máy chủ chưa bật). */
   leakTrace?: LeakTraceActions;
+  insights?: { load: (shareId: string) => Promise<ShareInsights> };
   now?: number;
 }) {
   const [title, setTitle] = useState(defaultTitle);
@@ -269,6 +276,7 @@ export function SharePanel({
             shotOf={shotOf}
             onFlagPicks={onFlagPicks}
             submissions={submissions}
+            insights={insights}
           />
         ))}
       </View>
@@ -458,6 +466,7 @@ function ShareCard({
   shotOf,
   onFlagPicks,
   submissions,
+  insights,
 }: {
   share: ShareSummary;
   now: number;
@@ -467,9 +476,11 @@ function ShareCard({
   shotOf: (id: string) => { uri: string; filename: string; rejected?: boolean } | undefined;
   onFlagPicks?: (ids: string[]) => void;
   submissions?: SubmissionActions;
+  insights?: { load: (shareId: string) => Promise<ShareInsights> };
 }) {
   const [confirming, setConfirming] = useState(false);
   const [feedback, setFeedback] = useState<ShareFeedback | null>(null);
+  const [showInsights, setShowInsights] = useState(false);
   const load = useAction();
   const revoke = useAction();
   const active = shareState(share, now) === 'active';
@@ -496,6 +507,17 @@ function ShareCard({
 
       {share.selection && submissions ? (
         <SubmissionBlock share={share} actions={submissions} shotOf={shotOf} onFlagPicks={onFlagPicks} />
+      ) : null}
+
+      {insights ? (
+        <Button
+          label={showInsights ? 'Ẩn thống kê xem ảnh' : 'Thống kê xem ảnh'}
+          variant="secondary"
+          onPress={() => setShowInsights(v => !v)}
+        />
+      ) : null}
+      {showInsights && insights ? (
+        <InsightsPanel load={insights.load} shareId={share.id} shotOf={shotOf} />
       ) : null}
 
       {active && share.url && onCopy ? <CopyButton url={share.url} onCopy={onCopy} /> : null}
@@ -547,6 +569,89 @@ function ShareCard({
 
       {feedback ? <Feedback feedback={feedback} shotOf={shotOf} onFlagPicks={onFlagPicks} /> : null}
     </Card>
+  );
+}
+
+/** "Đang có N khách xem" + ảnh xem lâu nhất + ảnh bị bỏ qua, tự làm mới khi mở. */
+function InsightsPanel({
+  load,
+  shareId,
+  shotOf,
+}: {
+  load: (shareId: string) => Promise<ShareInsights>;
+  shareId: string;
+  shotOf: (id: string) => { uri: string; filename: string } | undefined;
+}) {
+  const ctrl = useMemo(() => new GuestInsights({ getShareInsights: load }, shareId), [load, shareId]);
+  const state = useObservable(ctrl, ctrl.getSnapshot());
+  useEffect(() => {
+    void ctrl.reload();
+    ctrl.watch();
+    return () => ctrl.stop();
+  }, [ctrl]);
+
+  const report = state.report;
+  const summary = useMemo(() => (report ? rankAttention(report.photos) : null), [report]);
+  const nameOf = (id: string, fallback?: string) => shotOf(id)?.filename ?? fallback ?? 'Ảnh';
+  return (
+    <View style={s.section}>
+      <View style={s.head}>
+        <Text style={[s.label, s.grow]}>Khách đang xem</Text>
+        <Button
+          label="Làm mới"
+          variant="secondary"
+          loading={state.loading}
+          onPress={() => void ctrl.reload()}
+        />
+      </View>
+      {state.error ? <ErrorText>{state.error}</ErrorText> : null}
+      {!report && state.loading ? <Text style={s.caption}>Đang tải thống kê…</Text> : null}
+      {report && summary ? (
+        <>
+          <Text style={s.attentionTitle}>{watchingText(report.watching.count)}</Text>
+          {report.watching.images.length > 0 ? (
+            <Text style={s.caption}>
+              {`Đang xem: ${report.watching.images.map(x => `${nameOf(x.imageId)} (${x.count})`).join(', ')}`}
+            </Text>
+          ) : null}
+          <Text style={s.caption}>
+            {`${summary.totalOpens} lượt mở · tổng thời gian dừng ${formatDwell(summary.totalDwellMs)}`}
+          </Text>
+          {summary.longest.length > 0 ? (
+            <View style={s.section}>
+              <Text style={s.label}>Xem lâu nhất</Text>
+              {summary.longest.map(row => (
+                <View key={row.imageId} style={s.attentionRow}>
+                  <Text style={[s.caption, s.grow]} numberOfLines={1}>{nameOf(row.imageId, row.filename)}</Text>
+                  <Text style={s.caption}>{attentionLine(row)}</Text>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text style={s.caption}>Chưa có lượt xem ảnh lớn nào.</Text>
+          )}
+          {summary.skippedCount > 0 ? (
+            <View style={s.section}>
+              <Text style={s.label}>{`Bị bỏ qua (${summary.skippedCount})`}</Text>
+              {summary.skipped.map(row => (
+                <View key={row.imageId} style={s.attentionRow}>
+                  <Text style={[s.caption, s.grow]} numberOfLines={1}>{nameOf(row.imageId, row.filename)}</Text>
+                  <Text style={s.caption}>{attentionLine(row)}</Text>
+                </View>
+              ))}
+              {summary.skippedCount > summary.skipped.length ? (
+                <Text style={s.caption}>{`… và ${summary.skippedCount - summary.skipped.length} ảnh nữa`}</Text>
+              ) : null}
+            </View>
+          ) : null}
+          {report.hiddenImages > 0 ? (
+            <Text style={s.caption}>
+              {`${report.hiddenImages} ảnh đã có số liệu nhưng không còn hiện trong link.`}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+    </View>
   );
 }
 
@@ -630,6 +735,8 @@ const s = StyleSheet.create({
   pickImg: { width: 64, height: 64, borderRadius: radius.sm, overflow: 'hidden' },
   comment: { borderLeftWidth: 2, borderLeftColor: colors.border, paddingLeft: spacing.md, gap: 2 },
   commentText: { ...typography.body, fontSize: 14, lineHeight: 20 },
+  attentionTitle: { ...typography.body, fontWeight: '600' },
+  attentionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   logoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   logoPreview: {
     width: 72, height: 56, borderRadius: radius.sm,
