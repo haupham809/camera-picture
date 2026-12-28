@@ -7,7 +7,7 @@
 | Đợt | 2 |
 | Migration được cấp | `0041_clients.sql` |
 | Vùng file chính | store, api, SessionsScreen |
-| Pull request | — |
+| Pull request | #38 |
 
 ## Vì sao
 
