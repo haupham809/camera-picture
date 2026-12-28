@@ -5,7 +5,7 @@
 | Trạng thái | Chờ duyệt |
 | Nhánh | `feature/clients` |
 | Đợt | 2 |
-| Migration được cấp | `0041_clients.sql` |
+| Migration được cấp | `0046_clients.sql` (gốc `0041`, đổi số khi gộp PR #37) |
 | Vùng file chính | store, api, SessionsScreen |
 | Pull request | #38 |
 
@@ -27,6 +27,51 @@ Tên khách hiện chỉ là một dòng chữ, không tìm lại được các 
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
+### 2026-12-28 — gộp develop PR #37 (thấu hiểu khách xem) và đổi số migration thành 0046
+
+**Quyết định**
+
+- Gộp `origin/develop` (`3df19a4`, PR #37 TN-13 guest insights). Xung đột nội dung duy nhất ở
+  `preview/package.json` và `backend/internal/legal/web/privacy.html`: giữ cả hai phía —
+  `scripts.test` chạy đủ `... leak-trace-test.ts && share-qr-test.ts && insights-test.ts &&
+  clients-test.ts`; chính sách giữ mục Sổ khách hàng / xoá khách của TN-06 và câu "thống kê
+  mức xem" của TN-13 (cả mục xoá buổi chụp, xoá ảnh). Các file auto-merge đã kiểm giữ cả hai:
+  README, `legal_test.go` (`clients` + `gallery_insights`), `account_export.go`/`account_test.go`
+  (`clients` + `gallery_insights` trong export/seed), `preview/itest.ts` (Sổ khách hàng + thấu
+  hiểu khách xem); `App.tsx`, `api/client.ts`, `SessionsScreen.tsx`, `StorageScreen.tsx`,
+  `state/*` không xung đột.
+- Đánh lại `0041_clients.sql` → `0046_clients.sql` theo thứ tự chốt TN-04 0044, TN-05 0045,
+  TN-06 0046 (develop đã có `0043_guest_insights.sql`); nội dung migration giữ nguyên, cập
+  nhật test backfill và tài liệu, commit riêng `chore(clients)`.
+- Trước khi chạy itest live, dựng lại schema `public` của DB `cam_17` vì lần chạy trước đã
+  ghi version `0041` vào `schema_migrations`; migration file đổi tên nên cần trạng thái sạch.
+  Server live chạy 25 migration (gồm 0043 và 0046).
+
+**Đã thử sau khi gộp**
+
+- `mobile`: `npx tsc --noEmit` sạch.
+- `preview`: `npm test` 21 bộ 0 hỏng (gồm `share-qr-test.ts`, `insights-test.ts`,
+  `clients-test.ts` 49 đạt); `npm run typecheck` sạch; `npx vite build` xong rồi xoá `preview/dist`.
+- Live server cổng 8457 (DB `cam_17`, bucket `cam-17`):
+  `ITEST_STRICT=1 API_BASE=http://127.0.0.1:8457 npx tsx itest.ts` → **298 đạt, 0 hỏng,
+  0 bỏ qua** (gồm Sổ khách hàng và thấu hiểu khách xem); đã kill server theo pid.
+- Backend full `go test -p 2 -count=1 -race -timeout 20m -v ./...` với Postgres/MinIO thật:
+  **41 gói `ok`, 0 FAIL, 0 SKIP, 0 data race, EXIT=0** (`internal/api` 561s,
+  `internal/store/pg` 242s, `internal/auth` 109s, `auth/memrepo` 188s, `gallery` 39s).
+- `check.sh --full`: gofmt, go vet, tsc mobile, typecheck preview, luật Cascable, file cấm,
+  HALD và 6 commit Conventional Commit đều ĐẠT. Mục **Migration vẫn báo lỗi số liên tục**:
+  script mong `0044` kế tiếp vì `develop` mới tới `0043`, còn nhánh có `0046_clients.sql`
+  theo đúng thứ tự chốt TN-04 0044, TN-05 0045, TN-06 0046; TN-04/TN-05 chưa gộp vào
+  `develop` (PR #39 đang mở). Không tự thêm 0044/0045 vì chúng thuộc nhánh khác; lead cần
+  gộp hai nhánh đó rồi chạy lại `check.sh` — khi đó 0044, 0045, 0046 liên tục và ĐẠT.
+
+**CHƯA kiểm chứng sau khi gộp**
+
+- Các mục "CHƯA kiểm chứng" của mục trước vẫn nguyên (iOS thật, dữ liệu sản xuất, hiệu năng,
+  gộp khách trùng tên). Chưa thử migration trên database đã áp dụng bản `0041` cũ: production
+  chưa từng chạy nhánh này nên không cần đường nâng từ 0041 lên 0046; nếu có môi trường thử
+  nào đã chạy `0041_clients.sql` thì phải dựng lại/đổi tên version trong `schema_migrations`.
+
 ### 2026-12-28 — Sổ khách hàng, backfill và màn hình điện thoại
 
 **Quyết định**
@@ -38,7 +83,7 @@ Tên khách hiện chỉ là một dòng chữ, không tìm lại được các 
 - Backfill tạo **một khách riêng cho mỗi buổi** có `client_name` khác rỗng, không gộp
   theo tên: chữ gõ tay không có mã định danh, hai người trùng tên rất phổ biến, gộp sai
   sẽ sửa/xoá nhầm người khác; khách dư thì người dùng tự xoá được. Có test Postgres dựng
-  lược đồ trước `0041`, gieo hai buổi cùng tên + NULL + rỗng, chạy migration và kiểm
+  lược đồ trước `0046`, gieo hai buổi cùng tên + NULL + rỗng, chạy migration và kiểm
   từng buổi có khách riêng đúng chủ.
 - Chuẩn hoá ở một chỗ (`backend/internal/clients`): tên gộp khoảng trắng ≤ 120 ký tự;
   điện thoại nhận số quốc tế/định dạng Việt Nam phổ biến (`+84 912…`, `0912.345.678`,
@@ -76,18 +121,16 @@ Tên khách hiện chỉ là một dòng chữ, không tìm lại được các 
   `ITEST_STRICT=1 API_BASE=http://127.0.0.1:8457 npx tsx itest.ts`:
   **295 đạt, 0 hỏng, 0 bỏ qua** (gồm 26 check Sổ khách hàng: chuẩn hoá, ownership 404,
   gắn/gỡ buổi, xoá khách giữ buổi); đã kill server theo pid sau khi xong.
-- `check.sh --full`: gofmt, go vet, tsc mobile, typecheck preview, luật Cascable, file cấm,
-  HALD và 3 commit Conventional Commit đều ĐẠT. Mục **Migration báo lỗi số liên tục**: script
-  mong `0039` kế tiếp vì số lớn nhất trên `develop` là `0038`, nhưng nhánh được cấp
-  `0041_clients.sql` (0039/0040 thuộc TN-04/TN-05 đang ở nhánh song song chưa gộp), không
-  đổi số theo đúng ràng buộc được cấp; cần lead chạy lại sau khi 0039/0040 vào `develop`.
+- `check.sh --full` ở lần đầu: mọi mục ĐẠT trừ mục migration báo lỗi số liên tục vì khi đó
+  nhánh được cấp `0041` còn `develop` dừng ở `0038` (TN-04/TN-05 chưa gộp). Sau gộp PR #37
+  đã đổi số thành `0046`; kết quả kiểm tra cuối ở mục gộp develop bên trên.
 
 **CHƯA kiểm chứng**
 
 - Chưa bấm tay trên iOS Simulator/máy thật; màn hình mới chỉ qua `tsc`, preview test
   (`ClientBook`/`ClientDetail`/ApiClient) và `vite build`, chưa chụp ảnh màn hình với dữ
   liệu khách thật (Harness không truyền clients mẫu vào `#sessions`).
-- Backfill mới kiểm trên schema dựng lại trước 0041 với vài buổi (trùng tên, NULL, rỗng),
+- Backfill mới kiểm trên schema dựng lại trước 0046 với vài buổi (trùng tên, NULL, rỗng),
   chưa chạy trên bản sao dữ liệu sản xuất thật; thời gian migration với hàng chục nghìn
   buổi cũ chưa đo (vòng lặp tạo khách + nối từng buổi trong một giao dịch).
 - Tìm kiếm khách nhiều từ dùng `foldSQL`/`strpos` như sessions; chưa đo hiệu năng với
@@ -97,5 +140,5 @@ Tên khách hiện chỉ là một dòng chữ, không tìm lại được các 
 
 **Việc còn lại**
 
-- Lead cập nhật số PR vào bảng trên khi mở PR; gộp `develop` khi có 0039/0040 để
-  `check.sh --full` qua mục migration.
+- Lead gộp TN-04 (0044) và TN-05 (0045) vào `develop` để `check.sh --full` qua mục migration
+  liên tục; nhánh này đã sẵn `0046_clients.sql` theo đúng thứ tự chốt.
