@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
@@ -18,18 +19,15 @@ import (
 // Vì server không thấy dữ liệu đi qua, mọi lời client nói về nó đều phải kiểm lại với
 // chính nơi lưu trữ: file có thật không, của ai, và nặng bao nhiêu.
 
-// ownedLiveImage lấy ảnh chưa xoá thuộc về người gọi, tự trả lỗi nếu không được.
-func (s *Server) ownedLiveImage(w http.ResponseWriter, r *http.Request) (userID, sessionID string, img protocol.ImageRecord, ok bool) {
+// ownedLiveImage lấy ảnh chưa xoá mà actor được phép chạm theo action. Trả ownerID
+// (chủ studio) để mọi thao tác kho file dùng đúng tiền tố của chủ ảnh.
+func (s *Server) ownedLiveImage(w http.ResponseWriter, r *http.Request, action authz.Action) (userID, sessionID string, img protocol.ImageRecord, ok bool) {
 	imageID := r.PathValue("imageID")
-	if !s.ownsImage(w, r, imageID) {
+	sessionID, userID, ok = s.authorizeImage(w, r, imageID, action)
+	if !ok {
 		return "", "", img, false
 	}
-	user, _ := userFrom(r.Context())
-	sessionID, err := s.store.SessionOfImage(r.Context(), imageID)
-	if err != nil {
-		s.failStore(w, err, "SessionOfImage")
-		return "", "", img, false
-	}
+	var err error
 	if img, err = s.store.GetImage(r.Context(), imageID); err != nil {
 		s.failStore(w, err, "GetImage")
 		return "", "", img, false
@@ -38,7 +36,7 @@ func (s *Server) ownedLiveImage(w http.ResponseWriter, r *http.Request) (userID,
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 		return "", "", img, false
 	}
-	return user.ID, sessionID, img, true
+	return userID, sessionID, img, true
 }
 
 // assetKey dựng khoá của một asset. Chỉ server đặt khoá, và lúc confirm server dựng
@@ -76,7 +74,7 @@ func displayName(img protocol.ImageRecord, tier protocol.AssetTier) string {
 }
 
 func (s *Server) assetUploadURL(w http.ResponseWriter, r *http.Request) {
-	userID, sessionID, img, ok := s.ownedLiveImage(w, r)
+	userID, sessionID, img, ok := s.ownedLiveImage(w, r, authz.ActionWrite)
 	if !ok {
 		return
 	}
@@ -154,7 +152,7 @@ func managedBytes(a protocol.AssetRecord) int64 {
 }
 
 func (s *Server) confirmAsset(w http.ResponseWriter, r *http.Request) {
-	userID, sessionID, img, ok := s.ownedLiveImage(w, r)
+	userID, sessionID, img, ok := s.ownedLiveImage(w, r, authz.ActionWrite)
 	if !ok {
 		return
 	}
@@ -242,7 +240,7 @@ func (s *Server) commitAsset(ctx context.Context, p storage.Provider, userID, im
 }
 
 func (s *Server) assetDownloadURL(w http.ResponseWriter, r *http.Request) {
-	userID, _, img, ok := s.ownedLiveImage(w, r)
+	userID, _, img, ok := s.ownedLiveImage(w, r, authz.ActionRead)
 	if !ok {
 		return
 	}

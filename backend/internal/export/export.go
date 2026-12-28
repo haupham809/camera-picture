@@ -38,6 +38,9 @@ const (
 // ErrNotFound dùng chung cho không tồn tại và của người khác.
 var ErrNotFound = errors.New("không tìm thấy")
 
+// ErrForbidden: thành viên studio nhưng vai trò không đủ (ví dụ viewer xin xuất).
+var ErrForbidden = errors.New("không đủ quyền")
+
 // Job là một việc trong hàng đợi.
 type Job struct {
 	ID        string

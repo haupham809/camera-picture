@@ -72,6 +72,12 @@ func Run(t *testing.T, newStore Factory) {
 		{"EditHistoryRestoreIsNewPut", testEditHistoryRestoreIsNewPut},
 		{"EditHistoryConcurrentPuts", testEditHistoryConcurrentPuts},
 		{"EditHistoryDeletedWithSession", testEditHistoryDeletedWithSession},
+		{"StudioInviteAcceptAndMembers", testStudioInviteAcceptAndMembers},
+		{"StudioInviteLimitsAndLifetime", testStudioInviteLimitsAndLifetime},
+		{"StudioMembershipConflict", testStudioMembershipConflict},
+		{"StudioRolesAndInvariants", testStudioRolesAndInvariants},
+		{"StudioConcurrentAccept", testStudioConcurrentAccept},
+		{"StudioIsolation", testStudioIsolation},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

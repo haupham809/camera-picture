@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/imaging/contactsheet"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
@@ -52,14 +53,14 @@ func (s *Server) sessionContactSheet(w http.ResponseWriter, r *http.Request) {
 	// Kiểm quyền sở hữu TRƯỚC cả việc tính năng đã bật hay chưa: buổi chụp của
 	// người khác phải giống hệt buổi chụp không tồn tại (404), không để lộ là có
 	// thật bằng mã 501.
-	if !s.ownsSession(w, r, sessionID) {
+	sess, ok := s.authorizeSession(w, r, sessionID, authz.ActionRead)
+	if !ok {
 		return
 	}
 	if s.contactSheet == nil {
 		s.notConfigured(w, "bảng ghép ảnh")
 		return
 	}
-	user, _ := userFrom(r.Context())
 
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -87,16 +88,11 @@ func (s *Server) sessionContactSheet(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("page phải trong khoảng 1..%d", pages))
 		return
 	}
-	sess, err := s.store.GetSession(r.Context(), sessionID)
-	if err != nil {
-		s.failStore(w, err, "GetSession")
-		return
-	}
 
 	sheet := contactsheet.Sheet{
 		Name: sess.Name, ClientName: sess.ClientName, Items: items,
 		Load: func(ctx context.Context, it contactsheet.Item) ([]byte, error) {
-			return s.contactSheetJPEG(ctx, user.ID, live[it.ID])
+			return s.contactSheetJPEG(ctx, sess.UserID, live[it.ID])
 		},
 	}
 	select {

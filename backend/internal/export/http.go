@@ -32,7 +32,10 @@ type Deps struct {
 	Wake        func()
 	RequireAuth func(http.HandlerFunc) http.HandlerFunc
 	UserID      func(context.Context) (string, bool)
-	Log         *slog.Logger
+	// Resolve đổi actor thành chủ tài khoản của tài nguyên sau khi kiểm quyền
+	// (studio). Nil nghĩa là actor thao tác trên tài nguyên của chính mình.
+	Resolve func(ctx context.Context, r *http.Request, actorID string) (ownerID string, err error)
+	Log     *slog.Logger
 }
 
 type Handler struct{ d Deps }
@@ -68,6 +71,14 @@ func (h *Handler) route(next func(w http.ResponseWriter, r *http.Request, userID
 		if !validID(id) {
 			h.failErr(w, ErrNotFound, "")
 			return
+		}
+		if h.d.Resolve != nil {
+			ownerID, err := h.d.Resolve(r.Context(), r, userID)
+			if err != nil {
+				h.failErr(w, err, "")
+				return
+			}
+			userID = ownerID
 		}
 		next(w, r, userID, id)
 	})
@@ -220,6 +231,10 @@ func (h *Handler) getJob(w http.ResponseWriter, r *http.Request, userID, id stri
 func (h *Handler) failErr(w http.ResponseWriter, err error, op string) {
 	if errors.Is(err, ErrNotFound) {
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+		return
+	}
+	if errors.Is(err, ErrForbidden) {
+		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, "vai trò của bạn không đủ cho thao tác này")
 		return
 	}
 	h.d.Log.Error("export: lỗi máy chủ", "op", op, "err", err)

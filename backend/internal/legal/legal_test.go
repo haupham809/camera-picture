@@ -83,6 +83,8 @@ var disclosed = map[string]string{
 	"auth_totp_challenges":      "phiếu đăng nhập tạm",
 	"auth_email_codes":          "Mã đặt lại mật khẩu và xác minh email",
 	"sessions":                  "tên khách bạn nhập",
+	"studio_members":            "Thành viên studio:",
+	"studio_invites":            "Lời mời vào studio:",
 	"images":                    "tên file, định dạng, dung lượng",
 	"cameras":                   "hãng, đời máy, phiên bản firmware",
 	"image_assets":              "ảnh xem trước JPEG và bản xuất",

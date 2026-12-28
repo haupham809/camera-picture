@@ -3,13 +3,15 @@ package api
 import (
 	"net/http"
 
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/look"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
 // putSessionLook đặt màu cho ảnh chụp tiếp. Ảnh đã có trong buổi giữ nguyên màu.
 func (s *Server) putSessionLook(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+	sess, ok := s.authorizeSession(w, r, r.PathValue("sessionID"), authz.ActionWrite)
+	if !ok {
 		return
 	}
 	var req protocol.Look
@@ -20,19 +22,19 @@ func (s *Server) putSessionLook(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, protocol.ErrCodeInvalidInput, err.Error())
 		return
 	}
-	if !s.checkPresetID(w, r, req.PresetID) {
+	if !s.checkPresetID(w, r, sess.UserID, req.PresetID) {
 		return
 	}
-	sess, err := s.store.SetSessionLook(r.Context(), r.PathValue("sessionID"), &req)
+	saved, err := s.store.SetSessionLook(r.Context(), r.PathValue("sessionID"), &req)
 	if err != nil {
 		s.failStore(w, err, "SetSessionLook")
 		return
 	}
-	respond(w, http.StatusOK, sess)
+	respond(w, http.StatusOK, saved)
 }
 
 func (s *Server) clearSessionLook(w http.ResponseWriter, r *http.Request) {
-	if !s.ownsSession(w, r, r.PathValue("sessionID")) {
+	if _, ok := s.authorizeSession(w, r, r.PathValue("sessionID"), authz.ActionWrite); !ok {
 		return
 	}
 	if _, err := s.store.SetSessionLook(r.Context(), r.PathValue("sessionID"), nil); err != nil {

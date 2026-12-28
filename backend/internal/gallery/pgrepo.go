@@ -204,6 +204,18 @@ func (r *PGRepo) SharesOfOwner(ctx context.Context, ownerID string) ([]Share, er
 	return list, nil
 }
 
+func (r *PGRepo) ShareOwner(ctx context.Context, shareID string) (string, error) {
+	if !validID(shareID) {
+		return "", ErrNotFound
+	}
+	var owner string
+	err := r.pool.QueryRow(ctx, `SELECT owner_id FROM gallery_shares WHERE id = $1`, shareID).Scan(&owner)
+	if err != nil {
+		return "", pgErr(err, "đọc chủ link")
+	}
+	return owner, nil
+}
+
 func (r *PGRepo) RevokeShare(ctx context.Context, ownerID, shareID string, at time.Time) error {
 	if !validID(ownerID) || !validID(shareID) {
 		return ErrNotFound

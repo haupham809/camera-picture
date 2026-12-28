@@ -18,8 +18,13 @@ type Deps struct {
 	Service     *Service
 	RequireAuth func(http.HandlerFunc) http.HandlerFunc
 	UserID      func(context.Context) (string, bool)
-	Log         *slog.Logger
+	// Resolve đổi actor thành chủ buổi chụp sau khi kiểm quyền (studio).
+	Resolve func(ctx context.Context, r *http.Request, actorID string, write bool) (ownerID string, err error)
+	Log     *slog.Logger
 }
+
+// ErrForbidden: thành viên studio nhưng vai trò không đủ.
+var ErrForbidden = errors.New("không đủ quyền")
 
 type Handler struct{ d Deps }
 
@@ -36,7 +41,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 }
 
 func (h *Handler) analyze(w http.ResponseWriter, r *http.Request) {
-	userID, ok := h.user(w, r)
+	userID, ok := h.user(w, r, true)
 	if !ok {
 		return
 	}
@@ -55,7 +60,7 @@ func (h *Handler) analyze(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) report(w http.ResponseWriter, r *http.Request) {
-	userID, ok := h.user(w, r)
+	userID, ok := h.user(w, r, false)
 	if !ok {
 		return
 	}
@@ -67,11 +72,19 @@ func (h *Handler) report(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, rep)
 }
 
-func (h *Handler) user(w http.ResponseWriter, r *http.Request) (string, bool) {
+func (h *Handler) user(w http.ResponseWriter, r *http.Request, write bool) (string, bool) {
 	id, ok := h.d.UserID(r.Context())
 	if !ok || id == "" {
 		fail(w, http.StatusUnauthorized, protocol.ErrCodeUnauthorized, "phiên không hợp lệ")
 		return "", false
+	}
+	if h.d.Resolve != nil {
+		ownerID, err := h.d.Resolve(r.Context(), r, id, write)
+		if err != nil {
+			h.fail(w, err, "Resolve")
+			return "", false
+		}
+		id = ownerID
 	}
 	return id, true
 }
@@ -81,6 +94,8 @@ func (h *Handler) fail(w http.ResponseWriter, err error, op string) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
+	case errors.Is(err, ErrForbidden):
+		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, "vai trò của bạn không đủ cho thao tác này")
 	case errors.Is(err, ErrNotConfigured):
 		fail(w, http.StatusNotImplemented, protocol.ErrCodeNotConfigured,
 			"gợi ý chọn ảnh cần lưu trữ trên máy chủ, hiện chưa được bật")

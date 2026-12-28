@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/store"
@@ -51,13 +52,13 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessionID := r.PathValue("sessionID")
-	if !s.ownsSession(w, r, sessionID) {
+	actor, ok := s.actorID(w, r)
+	if !ok {
 		return
 	}
-	// Postgres nhận cả UUID viết hoa, còn hub so chuỗi: phải dùng id do store trả về.
-	sess, err := s.store.GetSession(r.Context(), sessionID)
+	sess, _, err := s.authz.AuthorizeSession(r.Context(), actor, sessionID, authz.ActionRead)
 	if err != nil {
-		s.failStore(w, err, "GetSession")
+		s.failAuthz(w, err, "AuthorizeSession")
 		return
 	}
 	sub, err := s.events.Subscribe(sess.UserID, sess.ID)
@@ -105,7 +106,7 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request) {
 		case <-heartbeat.C:
 			msg = ":\n\n"
 		case <-recheck.C:
-			fresh, ok := s.stillAllowed(r, sess)
+			fresh, ok := s.stillAllowed(r, actor, sess)
 			if !ok {
 				return
 			}
@@ -141,22 +142,24 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// stillAllowed kiểm lại phiên và quyền sở hữu của một kết nối đang mở. requireAuth chỉ
-// chạy lúc bắt đầu, còn kết nối này sống hàng giờ.
-func (s *Server) stillAllowed(r *http.Request, was store.Session) (store.Session, bool) {
+// stillAllowed kiểm lại phiên và quyền của một kết nối đang mở. requireAuth chỉ
+// chạy lúc bắt đầu, còn kết nối này sống hàng giờ — thành viên có thể bị xoá khỏi
+// studio hoặc bị hạ vai trò giữa chừng.
+func (s *Server) stillAllowed(r *http.Request, actorID string, was store.Session) (store.Session, bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := s.auth.Authenticate(ctx, bearerToken(r)); err != nil {
+	user, err := s.auth.Authenticate(ctx, bearerToken(r))
+	if err != nil || user.ID != actorID {
 		return was, false
 	}
-	now, err := s.store.GetSession(ctx, was.ID)
-	if errors.Is(err, store.ErrNotFound) {
+	now, _, err := s.authz.AuthorizeSession(ctx, actorID, was.ID, authz.ActionRead)
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrForbidden) {
 		return was, false
 	}
 	if err != nil {
 		return was, true // cơ sở dữ liệu trục trặc không phải là mất quyền
 	}
-	return now, now.UserID == was.UserID
+	return now, true
 }
 
 type eventWriter struct {
