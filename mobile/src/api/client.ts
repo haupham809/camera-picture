@@ -308,6 +308,27 @@ export interface PresetRecord {
   updatedAt: string;
 }
 
+/** Body tạo preset từ ảnh nguồn + ảnh tham chiếu. Ảnh là base64 thuần JPEG/PNG. */
+export interface ReferenceLookRequest {
+  name: string;
+  sourceImageBase64: string;
+  referenceImageBase64: string;
+  /** 0..1, vắng thì máy chủ dùng 0.85. 0 là LUT danh tính. */
+  strength?: number;
+}
+
+/** Độ lệch màu trước/sau trên ảnh nguồn (đơn vị OKLab, càng nhỏ càng gần mẫu). */
+export interface ReferenceLookMetrics {
+  before: number;
+  after: number;
+  reduced: number;
+}
+
+export interface ReferenceLookResult {
+  preset: PresetRecord;
+  metrics: ReferenceLookMetrics;
+}
+
 // ---------------------------------------------------------------------------
 // Công thức xuất — phản chiếu backend/internal/recipe
 // ---------------------------------------------------------------------------
@@ -598,6 +619,9 @@ interface RequestOptions {
 
 /** Máy chủ tự dừng sau 4 phút. */
 const DELETE_ACCOUNT_TIMEOUT_MS = 250_000;
+
+/** Khớp màu phải giải mã hai ảnh và dựng LUT 33³; 20 giây mặc định hơi sát. */
+const REFERENCE_LOOK_TIMEOUT_MS = 60_000;
 
 export class ApiClient {
   readonly tokens: TokenStore;
@@ -1223,6 +1247,16 @@ export class ApiClient {
     curves: Partial<Record<'toneCurve' | 'toneCurveRed' | 'toneCurveGreen' | 'toneCurveBlue', readonly [number, number][]>> = {},
   ): Promise<PresetRecord> {
     return this.request<PresetRecord>('POST', '/v1/presets', { name, basic, ...curves });
+  }
+
+  /**
+   * Dựng preset LUT từ ảnh nguồn và ảnh tham chiếu. Máy chủ phân tích màu trên
+   * hai ảnh rồi lưu preset; ảnh chỉ nằm trong RAM của lượt gọi.
+   */
+  createReferenceLookPreset(req: ReferenceLookRequest): Promise<ReferenceLookResult> {
+    return this.request<ReferenceLookResult>('POST', '/v1/presets/reference-look', req, {
+      timeoutMs: REFERENCE_LOOK_TIMEOUT_MS,
+    });
   }
 
   renamePreset(id: string, name: string): Promise<PresetRecord> {

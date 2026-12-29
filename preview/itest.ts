@@ -1538,6 +1538,59 @@ async function main() {
   await c.deletePreset(curvePreset.id);
   await c.deletePreset(curveOnly.id);
 
+  // --- khớp màu theo ảnh mẫu ---
+  console.log('\nKhớp màu theo ảnh mẫu');
+  {
+    const srcBytes = readFileSync(new URL('./public/shot-00.jpg', import.meta.url).pathname);
+    const refBytes = readFileSync(new URL('./public/shot-05.jpg', import.meta.url).pathname);
+    const srcB64 = srcBytes.toString('base64');
+    const refB64 = refBytes.toString('base64');
+    const look = await c.createReferenceLookPreset({
+      name: 'Khớp màu itest',
+      sourceImageBase64: srcB64,
+      referenceImageBase64: refB64,
+      strength: 0.8,
+    });
+    check(
+      'khớp màu tạo preset LUT',
+      !!look.preset.id && look.preset.name === 'Khớp màu itest' && !look.preset.basic,
+      JSON.stringify(look),
+    );
+    check(
+      'tóm tắt độ lệch màu trước/sau',
+      Number.isFinite(look.metrics.before) && Number.isFinite(look.metrics.after) && look.metrics.after < look.metrics.before,
+      JSON.stringify(look.metrics),
+    );
+    check('preset khớp màu có trong danh sách', (await c.listPresets()).some(p => p.id === look.preset.id && p.name === 'Khớp màu itest'));
+    const lookLut = Buffer.from((await c.presetLutDataUri(look.preset.id)).split(',')[1]!, 'base64');
+    check('LUT khớp màu là PNG 512x512', lookLut.readUInt32BE(16) === 512 && lookLut.readUInt32BE(20) === 512);
+    await reopened.putEdit(firstId, { presetId: look.preset.id, overrides: { amount: 1 } });
+    check('áp preset khớp màu cho ảnh', reopened.getSnapshot().edits.get(firstId)?.presetId === look.preset.id);
+
+    const identity = await c.createReferenceLookPreset({
+      name: 'Khớp màu cường độ 0',
+      sourceImageBase64: srcB64,
+      referenceImageBase64: refB64,
+      strength: 0,
+    });
+    check(
+      'cường độ 0 không đổi màu',
+      identity.metrics.before === identity.metrics.after && identity.metrics.reduced === 0,
+      JSON.stringify(identity.metrics),
+    );
+    await expectError(
+      'ảnh khớp màu hỏng bị từ chối rõ',
+      () => c.createReferenceLookPreset({ name: 'Hỏng', sourceImageBase64: srcB64, referenceImageBase64: 'khong-phai-anh', strength: 0.5 }),
+      'invalid_input',
+    );
+    const stranger = newClient();
+    await stranger.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+    check('người khác không thấy preset khớp màu', (await stranger.listPresets()).every(p => p.id !== look.preset.id));
+    await expectError('người khác không lấy được LUT khớp màu', () => stranger.presetLutDataUri(look.preset.id), 'not_found');
+    await c.deletePreset(identity.preset.id);
+    await c.deletePreset(look.preset.id);
+  }
+
   const beforeAsset = await pullAllChanges(c, session.ID, afterEdit.revision);
 
   // --- asset ---

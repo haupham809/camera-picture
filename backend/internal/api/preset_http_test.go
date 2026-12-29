@@ -252,6 +252,7 @@ func TestPresetRoutesRequireAuthAndConfig(t *testing.T) {
 	for _, rt := range [][2]string{
 		{"GET", "/v1/presets"}, {"POST", "/v1/presets"}, {"PUT", "/v1/presets/x"},
 		{"DELETE", "/v1/presets/x"}, {"GET", "/v1/presets/x/lut"},
+		{"POST", "/v1/presets/reference-look"},
 	} {
 		wantError(t, do(t, h, rt[0], rt[1], nil), 401, protocol.ErrCodeUnauthorized)
 		wantError(t, c.do(t, rt[0], rt[1], nil), 501, protocol.ErrCodeNotConfigured)
