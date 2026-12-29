@@ -28,15 +28,15 @@ grep -H "^| Trạng thái\|^| Pull request" docs/tasks/T*.md
 |---|---|---|---|
 | [TN-02](TN-02-tone-curve.md) | Đường cong tông màu | `feature/tone-curve` | — |
 | [TN-03](TN-03-vignette-grain.md) | Tối góc và hạt phim | `feature/vignette-grain` | — |
-| [TN-04](TN-04-export-recipes.md) | Công thức xuất nhiều bản | `feature/export-recipes` | 0039 |
-| [TN-05](TN-05-studio-team.md) | Làm việc nhóm trong studio | `feature/studio-team` | 0040 |
-| [TN-06](TN-06-clients.md) | Sổ khách hàng | `feature/clients` | 0041 |
-| [TN-07](TN-07-album-branding.md) | Thương hiệu riêng cho album | `feature/album-branding` | 0042 |
+| [TN-04](TN-04-export-recipes.md) | Công thức xuất nhiều bản | `feature/export-recipes` | 0044 |
+| [TN-05](TN-05-studio-team.md) | Làm việc nhóm trong studio | `feature/studio-team` | 0045 |
+| [TN-06](TN-06-clients.md) | Sổ khách hàng | `feature/clients` | 0046 |
+| [TN-07](TN-07-album-branding.md) | Thương hiệu riêng cho album | `feature/album-branding` | 0047 |
 | [TN-08](TN-08-session-stats.md) | Thống kê buổi chụp | `feature/session-stats` | — |
 | [TN-09](TN-09-offline-durable.md) | Chụp không mạng, không mất gì | `feature/offline-durable` | — |
 | [TN-10](TN-10-share-qr.md) | Mã QR cho link album | `feature/share-qr` | — |
 
-Số `0036`–`0037` để trống: TN-11 đã dùng `0038` khi gộp trước khi các việc TN-04–07 được nhận. Số migration mới tiếp theo là `0039`.
+Số `0036`–`0037` để trống (TN-11 đã dùng `0038` trước khi TN-04–07 được nhận). Dãy đã gộp: `0034`–`0035`, `0038`, `0043`–`0048`. Số migration mới tiếp theo là `0049`.
 
 ## Đợt 3
 
@@ -51,11 +51,16 @@ Số `0036`–`0037` để trống: TN-11 đã dùng `0038` khi gộp trước k
 |---|---|---|---|
 | [TN-11](TN-11-live-album.md) | Album trực tiếp và trình chiếu cho khách | `feature/live-album` | 0038 |
 | [TN-12](TN-12-leak-trace.md) | Dấu chìm truy vết rò rỉ ảnh | `feature/leak-trace` | — |
+| [TN-13](TN-13-guest-insights.md) | Thấu hiểu khách xem ảnh | `feature/guest-insights` | 0043 |
+| [TN-14](TN-14-provenance.md) | Chữ ký nguồn gốc ảnh | `feature/provenance` | — |
 
-## Đang làm ở phiên khác
+## Đợt 5 — thương mại hoá
 
-`feature/audit-log`, `feature/batch-rename`, `feature/contact-sheet`,
-`feature/photo-tags`, `chore/agent-skills`. Đừng nhận trùng.
+| Mã | Việc | Nhánh | Migration |
+|---|---|---|---|
+| [TN-15](TN-15-album-layout.md) | Tự dàn trang album in | `feature/album-layout` | — |
+| [TN-16](TN-16-reference-look.md) | Học look từ ảnh tham chiếu | `feature/reference-look` | — |
+| [TN-17](TN-17-delivery-receipt.md) | Biên nhận giao ảnh có chữ ký khách | `feature/delivery-receipt` | 0048 |
 
 ## Nhận việc
 
