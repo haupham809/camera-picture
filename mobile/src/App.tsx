@@ -9,6 +9,8 @@ import { createCaptureSource, demoMode as nativeDemoMode, type CaptureSource, ty
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
 import { createDeviceExporter, wipeLocalFiles, type DeviceRender } from './export';
+import { provenancePicker } from './features/export/provenancePicker';
+import { IDLE_PROVENANCE, ProvenanceController } from './state/provenance';
 import type { CreateShareOptions, SessionExportOptions } from './features/api';
 import { BatchNotice } from './features/cull/BatchNotice';
 import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
@@ -392,6 +394,17 @@ function Shell({
   const referenceLookState = useObservable(referenceLook, IDLE_REFERENCE_LOOK);
   const exportRecipes = useExportRecipes(active, route.name === 'export');
   const delivery = useDeliveryProfile(active);
+  const provenance = useMemo(
+    () =>
+      active
+        ? new ProvenanceController(
+            imageBase64 => active.verifyProvenance(imageBase64),
+            provenancePicker ?? (async () => null),
+          )
+        : null,
+    [active],
+  );
+  const provenanceState = useObservable(provenance, IDLE_PROVENANCE);
   const sync = useSessionSync(active, sessionId, user?.id ?? null, queueStorage);
   const tools = useSessionTools(active, sync.session, sync);
   const statsWatcher = useMemo(
@@ -1347,6 +1360,15 @@ function Shell({
                     error: delivery.error ? errorText(delivery.error) : null,
                     onRetry: () => void delivery.store?.reload(),
                     save: p => delivery.store!.save(p),
+                  }
+                : undefined
+            }
+            provenance={
+              provenance
+                ? {
+                    state: provenanceState,
+                    canPick: !!provenancePicker,
+                    onRun: () => void provenance.run(),
                   }
                 : undefined
             }

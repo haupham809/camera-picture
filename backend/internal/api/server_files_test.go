@@ -27,6 +27,7 @@ import (
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/provenance"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/storage/gdrive"
 	"github.com/hauph/camera/backend/internal/store"
@@ -72,7 +73,7 @@ type driveWorld struct {
 	denied  bool
 }
 
-func newDriveWorld(t *testing.T) *driveWorld {
+func newDriveWorld(t *testing.T, keys ...*provenance.Keyring) *driveWorld {
 	t.Helper()
 	d := &driveWorld{t: t, objects: map[string][]byte{}}
 	var google *httptest.Server
@@ -122,6 +123,9 @@ func newDriveWorld(t *testing.T) *driveWorld {
 		slog.New(slog.DiscardHandler))
 	d.files = srv.Files(d.managed)
 	srv.SetDeliveryProfiles(delivery.NewMemRepo())
+	if len(keys) > 0 {
+		srv.SetProvenance(keys[0])
+	}
 	d.export = srv.SetExport(export.NewMemRepo(time.Now), d.managed)
 	if err := srv.SetGallery(gallery.Deps{Repo: gallery.NewMemRepo(st), PublicBaseURL: "http://anh.test",
 		ImageOrigins: []string{"https://minio.test"}}, d.managed); err != nil {

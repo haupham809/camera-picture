@@ -140,10 +140,11 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 	lookup := exportLookup{s.store, files.Ref}
 	w := export.NewWorker(export.Config{
 		Repo: repo, Lookup: lookup, Log: s.log,
-		Objects:  files,
-		LUTs:     exportLUTs{s.presets},
-		Delivery: exportDelivery{s},
-		Logos:    s.logos,
+		Objects:    files,
+		LUTs:       exportLUTs{s.presets},
+		Delivery:   exportDelivery{s},
+		Logos:      s.logos,
+		Provenance: s.provenance,
 		// Bản của công thức xuất luôn nằm ở kho của ta, không đổ sang Drive của
 		// người dùng, và được dọn sau 24 giờ kể từ lúc ghi.
 		PutVariant: func(ctx context.Context, userID, key string, data []byte) (string, error) {
@@ -454,7 +455,7 @@ func exportErr(err error) error {
 // bằng Renderer không có Delivery nên không mang email liên hệ của nhiếp ảnh gia.
 type exportDelivery struct{ s *Server }
 
-func (d exportDelivery) DeliveryProfile(ctx context.Context, userID string) (*jpegmeta.Metadata, error) {
+func (d exportDelivery) DeliveryProfile(ctx context.Context, userID string) (*export.Delivery, error) {
 	if d.s.profiles == nil {
 		return nil, nil
 	}
@@ -470,10 +471,14 @@ func (d exportDelivery) DeliveryProfile(ctx context.Context, userID string) (*jp
 		Email: p.Email, Website: p.Website, UsageTerms: p.UsageTerms,
 		LicenseURL: p.LicenseURL, Caption: p.Caption,
 	}
-	if m.IsEmpty() {
+	if m.IsEmpty() && !p.Provenance {
 		return nil, nil
 	}
-	return &m, nil
+	out := &export.Delivery{Provenance: p.Provenance}
+	if !m.IsEmpty() {
+		out.Meta = &m
+	}
+	return out, nil
 }
 
 type exportLUTs struct{ presets preset.Repo }

@@ -46,6 +46,11 @@ func TestNormalizeTrimsAndAccepts(t *testing.T) {
 	if err != nil || !spaces.IsEmpty() {
 		t.Errorf("toàn khoảng trắng: %+v, %v", spaces, err)
 	}
+	// Cờ chữ ký giữ nguyên khi chuẩn hoá và không làm hồ sơ thành "có trường chữ".
+	prov, err := delivery.Normalize(delivery.Profile{Provenance: true})
+	if err != nil || !prov.Provenance || !prov.IsEmpty() {
+		t.Errorf("chỉ bật chữ ký: %+v, %v", prov, err)
+	}
 }
 
 func TestNormalizeRuneLimits(t *testing.T) {
