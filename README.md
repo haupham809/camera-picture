@@ -105,6 +105,7 @@ docs/guest-insights.md  Thấu hiểu khách xem ảnh: mức chú ý và khách
 docs/export-recipes.md  Công thức xuất nhiều bản và tải ZIP
 docs/offline-durable.md Hàng đợi đồng bộ bền trên đĩa, chống mất/trùng khi tắt app
 docs/english.md         Giao diện tiếng Anh: bảng chữ có kiểu, ngôn ngữ máy, trang album theo trình duyệt
+docs/delivery-receipt.md Biên nhận giao ảnh có chữ ký khách: snapshot, HMAC, PDF A4, giới hạn pháp lý
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```
@@ -309,6 +310,9 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   điện thoại là hai người), chốt cùng lúc thì một người được. `limit` là tối đa, không phải
   đúng bằng. Chốt xong lượt yêu thích của cả link bị khoá tới khi chủ album mở lại; bản cũ
   được giữ làm lịch sử, và không đổi khi ảnh bị loại hay xoá sau đó.
+- **Biên nhận giao ảnh** — link bật `receipt` cho khách ký xác nhận đã nhận đúng
+  danh sách ảnh; server chốt snapshot lúc ký, ký HMAC-SHA256 và xuất PDF A4 có thương
+  hiệu studio (bằng chứng nội bộ, không phải chữ ký số hợp pháp): [docs/delivery-receipt.md](docs/delivery-receipt.md).
 - **Thấu hiểu khách xem** — trang khách đo lượt mở, thời gian dừng (chỉ lúc tab hiện) và xem lại từng ảnh, gửi gộp; chủ album xem ảnh lâu nhất, ảnh bị bỏ qua và "Đang có N khách xem" (presence trong RAM). Chỉ tổng hợp theo link+ảnh, không lưu IP/từng người: [docs/guest-insights.md](docs/guest-insights.md).
 
 Cả ba cần MinIO; thiếu thì trả 501.

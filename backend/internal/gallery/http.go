@@ -59,6 +59,12 @@ type Deps struct {
 	// nhúng dấu và tắt luôn endpoint xác minh. Đặt tối thiểu 16 byte.
 	TraceKey []byte
 
+	// ReceiptKey ký HMAC-SHA256 biên nhận giao ảnh (32 byte). Rỗng là tắt tính năng:
+	// tạo link bật biên nhận bị từ chối, không có chữ ký bịa. ReceiptOldKeys là các
+	// khoá trước để kiểm biên nhận cũ trong lúc xoay khoá.
+	ReceiptKey     []byte
+	ReceiptOldKeys [][]byte
+
 	// PublicBaseURL là địa chỉ khách mở, ví dụ "https://anh.example.com". Lấy từ cấu
 	// hình chứ KHÔNG suy ra từ header Host: Host do người gọi đặt, suy ra từ nó là
 	// cho phép tạo link trỏ về tên miền của kẻ khác.
@@ -136,6 +142,14 @@ func New(d Deps) (*Handler, error) {
 	if len(d.TraceKey) > 0 && len(d.TraceKey) < 16 {
 		return nil, errors.New("gallery: TraceKey cần ít nhất 16 byte")
 	}
+	if len(d.ReceiptKey) > 0 && len(d.ReceiptKey) != 32 {
+		return nil, errors.New("gallery: ReceiptKey phải đúng 32 byte")
+	}
+	for _, k := range d.ReceiptOldKeys {
+		if len(k) != 32 {
+			return nil, errors.New("gallery: ReceiptOldKeys có khoá không đúng 32 byte")
+		}
+	}
 	h := &Handler{d: d, base: base, origins: map[string]bool{}, csrf: http.NewCrossOriginProtection(),
 		zips: zipSlots{byShare: map[string]int{}}, stall: writeStall,
 		trace: traceLimiter{hits: map[string]traceHit{}}, traceSlots: make(chan struct{}, traceConcurrency),
@@ -165,7 +179,8 @@ func New(d Deps) (*Handler, error) {
 	if h.d.ClientIP == nil {
 		h.d.ClientIP = remoteIP
 	}
-	h.svc = &service{repo: d.Repo, now: h.d.Now, cost: bcryptCost, canRender: d.Render != nil, canDownload: d.Open != nil}
+	h.svc = &service{repo: d.Repo, now: h.d.Now, cost: bcryptCost, canRender: d.Render != nil, canDownload: d.Open != nil,
+		receiptKey: d.ReceiptKey, receiptOldKeys: d.ReceiptOldKeys}
 	return h, nil
 }
 
@@ -195,6 +210,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/shares/{shareID}/insights", h.owner(AccessRead, h.ownerInsights))
 	mux.HandleFunc("GET /v1/shares/{shareID}/submissions", h.owner(AccessRead, h.submissions))
 	mux.HandleFunc("POST /v1/shares/{shareID}/submissions/{submissionID}/reopen", h.owner(AccessManage, h.reopenSubmission))
+	mux.HandleFunc("GET /v1/shares/{shareID}/receipts", h.owner(AccessRead, h.receipts))
+	mux.HandleFunc("POST /v1/shares/{shareID}/receipts/{receiptID}/reopen", h.owner(AccessManage, h.reopenReceipt))
+	mux.HandleFunc("GET /v1/shares/{shareID}/receipt/pdf", h.owner(AccessRead, h.ownerReceiptPDF))
 	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(AccessRead, h.getLogo))
 	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(AccessManage, h.putLogo))
 	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(AccessManage, h.deleteLogo))
@@ -222,6 +240,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /g/{token}/photos/{imageID}/comments", h.public(h.comments))
 	mux.HandleFunc("POST /g/{token}/photos/{imageID}/comments", h.public(h.addComment))
 	mux.HandleFunc("POST /g/{token}/submission", h.public(h.submit))
+	mux.HandleFunc("POST /g/{token}/receipt", h.public(h.confirmReceipt))
+	mux.HandleFunc("GET /g/{token}/receipt/pdf", h.public(h.guestReceiptPDF))
 	mux.HandleFunc("POST /g/{token}/insights", h.public(h.recordInsights))
 	mux.HandleFunc("POST /g/{token}/presence", h.public(h.presencePing))
 	// Bắt mọi thứ còn lại dưới /g/, nếu không 404 mặc định của mux sẽ thiếu các header
@@ -267,6 +287,7 @@ type createRequest struct {
 	WatermarkLogo *watermarkLogoRequest `json:"watermarkLogo"`
 	Selection     *selectionRequest     `json:"selection"`
 	Live          bool                  `json:"live"`
+	Receipt       bool                  `json:"receipt"`
 }
 
 type createResponse struct {
@@ -313,6 +334,9 @@ type sharePayload struct {
 	FavouriteCount int          `json:"favouriteCount"`
 	CommentCount   int          `json:"commentCount"`
 
+	Receipt        bool            `json:"receipt,omitempty"`
+	ReceiptSummary *receiptSummary `json:"receiptSummary,omitempty"`
+
 	Selection  *selectionPayload  `json:"selection,omitempty"`
 	Submission *submissionSummary `json:"submission,omitempty"`
 }
@@ -329,7 +353,7 @@ func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string)
 			Active: s.active(h.d.Now()), HasPassword: len(s.PasswordHash) > 0,
 			MinRating: s.MinRating, FlaggedOnly: s.FlaggedOnly, ShowFilenames: s.ShowFilenames,
 			Graded: s.Graded, Watermark: s.Watermark, HasLogo: s.Logo != nil, WatermarkLogo: toLogoPayload(s.Logo),
-			AllowDownload: s.AllowDownload, Live: s.Live,
+			AllowDownload: s.AllowDownload, Live: s.Live, Receipt: s.Receipt, ReceiptSummary: toReceiptSummary(s.ReceiptSummary),
 			PhotoCount: s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
 			Selection: toSelectionPayload(s.Share), Submission: toSubmissionSummary(s.Submission),
 		})
@@ -457,6 +481,9 @@ func (h *Handler) info(w http.ResponseWriter, r *http.Request) error {
 		"branding": branding,
 	}
 	if err := h.selectionInfo(r.Context(), sh, viewer, out); err != nil {
+		return err
+	}
+	if err := h.receiptInfo(r.Context(), sh, out); err != nil {
 		return err
 	}
 	respond(w, http.StatusOK, out)
@@ -841,8 +868,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 	case errors.Is(err, ErrStorageOffline):
 		fail(w, http.StatusServiceUnavailable, codeStorageOffline, ErrStorageOffline.Error())
-	case errors.Is(err, errTraceOff):
-		fail(w, http.StatusNotImplemented, protocol.ErrCodeNotConfigured, errTraceOff.Error())
+	case errors.Is(err, errTraceOff), errors.Is(err, errReceiptKeyMiss):
+		fail(w, http.StatusNotImplemented, protocol.ErrCodeNotConfigured, err.Error())
 	case errors.Is(err, ErrLocked):
 		fail(w, http.StatusUnauthorized, codePasswordRequired, ErrLocked.Error())
 	case errors.Is(err, ErrWrongPassword):
@@ -853,6 +880,10 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, err.Error())
 	case errors.Is(err, ErrSelectionLocked):
 		fail(w, http.StatusConflict, codeSelectionLocked, ErrSelectionLocked.Error())
+	case errors.Is(err, ErrReceiptExists):
+		fail(w, http.StatusConflict, codeReceiptExists, ErrReceiptExists.Error())
+	case errors.Is(err, ErrReceiptTampered):
+		fail(w, http.StatusConflict, codeReceiptInvalid, ErrReceiptTampered.Error())
 	case errors.Is(err, ErrSelectionChanged):
 		fail(w, http.StatusConflict, codeSelectionChanged, ErrSelectionChanged.Error())
 	case errors.As(err, new(overLimitError)):

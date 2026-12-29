@@ -35,6 +35,7 @@ export function shareTraits(share: ShareSummary): string {
     share.allowDownload ? t('allow_download') : '',
     share.selection ? (share.selection.limit ? t('finalize_up_to_p0_photos', { p0: share.selection.limit }) : t('allow_finalizing_selection')) : '',
     share.live ? t('live_album') : '',
+    share.receipt ? t('photo_delivery_receipt') : '',
   ].filter(Boolean).join(' · ');
 }
 

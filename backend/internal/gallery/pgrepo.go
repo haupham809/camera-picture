@@ -20,7 +20,7 @@ type PGRepo struct{ pool *pgxpool.Pool }
 func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool} }
 
 const shareCols = `s.id, s.session_id, s.owner_id, s.title, s.token_hash, s.password_hash,
-	s.min_rating, s.flagged_only, s.show_filenames, s.graded, s.watermark, s.allow_download, s.live,
+	s.min_rating, s.flagged_only, s.show_filenames, s.graded, s.watermark, s.allow_download, s.live, s.receipt_enabled,
 	s.expires_at, s.created_at, s.revoked_at, s.selection_enabled, COALESCE(s.selection_limit, 0),
 	sw.share_id IS NOT NULL, sw.sha256, COALESCE(sw.position, ''), COALESCE(sw.scale, 0), COALESCE(sw.opacity, 0)`
 
@@ -30,7 +30,7 @@ const shareLeftJoin = ` LEFT JOIN share_watermarks sw ON sw.share_id = s.id`
 
 func shareDest(s *Share) []any {
 	return []any{&s.ID, &s.SessionID, &s.OwnerID, &s.Title, &s.TokenHash, &s.PasswordHash,
-		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.Graded, &s.Watermark, &s.AllowDownload, &s.Live,
+		&s.MinRating, &s.FlaggedOnly, &s.ShowFilenames, &s.Graded, &s.Watermark, &s.AllowDownload, &s.Live, &s.Receipt,
 		&s.ExpiresAt, &s.CreatedAt, &s.RevokedAt, &s.Selection, &s.SelectionLimit}
 }
 
@@ -111,12 +111,12 @@ func (r *PGRepo) CreateShare(ctx context.Context, s Share, maxActive int) error 
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO gallery_shares (id, session_id, owner_id, title, token_hash, password_hash,
-			                            min_rating, flagged_only, show_filenames, graded, watermark, allow_download, live, expires_at, created_at,
-			                            selection_enabled, selection_limit)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NULLIF($17, 0))`,
+			                            min_rating, flagged_only, show_filenames, graded, watermark, allow_download, live, receipt_enabled,
+			                            expires_at, created_at, selection_enabled, selection_limit)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULLIF($18, 0))`,
 			s.ID, s.SessionID, s.OwnerID, s.Title, s.TokenHash, s.PasswordHash,
-			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.AllowDownload, s.Live, s.ExpiresAt, s.CreatedAt,
-			s.Selection, s.SelectionLimit); err != nil {
+			s.MinRating, s.FlaggedOnly, s.ShowFilenames, s.Graded, s.Watermark, s.AllowDownload, s.Live, s.Receipt,
+			s.ExpiresAt, s.CreatedAt, s.Selection, s.SelectionLimit); err != nil {
 			return fmt.Errorf("tạo link: %w", err)
 		}
 		if s.Logo != nil {
@@ -175,7 +175,10 @@ func (r *PGRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string)
 	if err != nil {
 		return nil, err
 	}
-	return list, r.attachSubmissions(ctx, sessionID, list)
+	if err := r.attachSubmissions(ctx, sessionID, list); err != nil {
+		return nil, err
+	}
+	return list, r.attachReceipts(ctx, sessionID, list)
 }
 
 func (r *PGRepo) SharesOfOwner(ctx context.Context, ownerID string) ([]Share, error) {

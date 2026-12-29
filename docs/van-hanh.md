@@ -185,6 +185,7 @@ Nâng Postgres lên phiên bản chính mới (16 → 17) **không** làm bằng
 | | Mất thì sao | Đổi được không |
 |---|---|---|
 | `STORAGE_SECRET_KEY` | Mọi liên kết Drive và TOTP không giải mã được nữa | **Chưa hỗ trợ**, xem dưới |
+| `RECEIPT_KEY` | Biên nhận giao ảnh cũ không kiểm/ra PDF được nếu cũng mất khoá trong `RECEIPT_KEY_PREVIOUS` | Được: chuyển khoá cũ vào `RECEIPT_KEY_PREVIOUS` rồi thay `RECEIPT_KEY`, xem `docs/delivery-receipt.md` |
 | `RESTIC_PASSWORD` | Mất toàn bộ bản sao lưu | Có |
 | `POSTGRES_PASSWORD` | Đặt lại được từ trong container | Có |
 | `MINIO_ROOT_PASSWORD` | Đặt lại được bằng `.env` | Có |

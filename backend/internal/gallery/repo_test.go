@@ -43,6 +43,8 @@ type fixture interface {
 	session(t *testing.T, userID string) string
 	photo(t *testing.T, sessionID string, p photoSpec) string
 	update(t *testing.T, imageID string, p photoSpec)
+	deleteShare(t *testing.T, shareID string)
+	receiptRowCount(t *testing.T, shareID string) int
 }
 
 func (p photoSpec) defaults() photoSpec {
@@ -122,6 +124,21 @@ func (f *memFixture) photo(t *testing.T, sid string, p photoSpec) string {
 	f.update(t, id, p)
 	return id
 }
+func (f *memFixture) deleteShare(_ *testing.T, shareID string) {
+	f.r.mu.Lock()
+	defer f.r.mu.Unlock()
+	delete(f.r.shares, shareID)
+}
+
+func (f *memFixture) receiptRowCount(_ *testing.T, shareID string) int {
+	f.r.mu.Lock()
+	defer f.r.mu.Unlock()
+	if s := f.r.shares[shareID]; s != nil {
+		return len(s.receipts)
+	}
+	return 0
+}
+
 func (f *memFixture) update(_ *testing.T, id string, p photoSpec) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -217,6 +234,21 @@ func (f *pgFixture) update(t *testing.T, id string, p photoSpec) {
 	f.exec(t, `INSERT INTO image_edits (image_id, rating, flagged, rejected, revision) VALUES ($1, $2, $3, $4, 1)
 		ON CONFLICT (image_id) DO UPDATE SET rating = $2, flagged = $3, rejected = $4`,
 		id, p.rating, p.flagged, p.rejected)
+}
+
+func (f *pgFixture) deleteShare(t *testing.T, shareID string) {
+	t.Helper()
+	f.exec(t, `DELETE FROM gallery_shares WHERE id = $1`, shareID)
+}
+
+func (f *pgFixture) receiptRowCount(t *testing.T, shareID string) int {
+	t.Helper()
+	var n int
+	if err := f.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM gallery_receipts WHERE share_id = $1`, shareID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func memOnly() fixture {

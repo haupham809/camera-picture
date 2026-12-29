@@ -15,6 +15,8 @@
     onlyFav: false, total: 0, favs: 0, index: -1, commentsFor: '',
     // selection null: link không nhận chốt. submission null: chưa ai chốt.
     selection: null, submission: null,
+    // receipt false: link không bật biên nhận. receiptConfirmed null: chưa ai ký.
+    receipt: false, receiptConfirmed: null,
     linkLive: false, expiresAt: '', freshFirstId: '',
   };
 
@@ -106,6 +108,8 @@
       selection_locked: 'err.selectionLocked',
       selection_changed: 'err.selectionChanged',
       selection_over_limit: 'err.selectionOverLimit',
+      receipt_exists: 'err.receiptExists',
+      receipt_invalid: 'err.receiptInvalid',
       download_busy: 'err.downloadBusy',
       storage_offline: 'err.storageOffline',
       forbidden: 'err.forbidden',
@@ -231,6 +235,7 @@
       const when = new Date(sub.submittedAt).toLocaleString(galleryI18n.locale(), { dateStyle: 'short', timeStyle: 'short' });
       $('picked').textContent = picks.locked(sub, when);
     }
+    applyReceipt(info);
     renderCounts();
   }
 
@@ -509,10 +514,14 @@
       return;
     }
     if (info.locked) { handled({ code: 'password_required' }); return; }
-    const key = () => state.submission?.submittedAt;
-    const before = key();
+    const subKey = () => state.submission?.submittedAt || '';
+    const receiptKey = () => state.receiptConfirmed?.id || '';
+    const beforeSub = subKey();
+    const beforeReceipt = receiptKey();
     applyInfo(info);
-    if (before === key()) return;
+    if (beforeSub === subKey() && beforeReceipt === receiptKey()) return;
+    // Biên nhận vừa đổi ở máy khác: chỉ phần biên nhận cần vẽ lại, lưới giữ nguyên.
+    if (beforeSub === subKey()) return;
     // Lưới sắp dựng lại nên số thứ tự của ảnh đang mở không còn đúng.
     closeViewer();
     closeConfirm();
@@ -535,7 +544,7 @@
     touchPresence();
     if (liveState.on) pollLive(liveState.epoch);
     if (presentState.open) presentSchedule();
-    if (!state.selection || $('gallery').hidden) return;
+    if ((!state.selection && !state.receipt) || $('gallery').hidden) return;
     await Promise.all(inflight);
     refresh();
   });
@@ -1222,6 +1231,111 @@
   setInterval(() => {
     if (!document.hidden) flushInsights(false);
   }, insights.FLUSH_EVERY);
+
+  // ---- xác nhận đã nhận ảnh (biên nhận giao ảnh) ----
+
+  function applyReceipt(info) {
+    const section = $('receipt');
+    const confirmed = info.receiptConfirmed || null;
+    state.receipt = !!info.receipt;
+    state.receiptConfirmed = confirmed;
+    section.hidden = !state.receipt;
+    if (!state.receipt) return;
+    $('receipt-form').hidden = !!confirmed;
+    $('receipt-done').hidden = !confirmed;
+    if (confirmed) {
+      const when = new Date(confirmed.confirmedAt).toLocaleString(galleryI18n.locale(), { dateStyle: 'short', timeStyle: 'short' });
+      $('receipt-done-text').textContent = receiptRules.confirmedText(confirmed, when);
+      $('receipt-code').textContent = receiptRules.codeText(confirmed.code);
+    }
+  }
+
+  const receiptCanvas = $('receipt-signature');
+  const receiptCtx = receiptCanvas.getContext('2d');
+  const receiptPad = { hasInk: false, drawing: false, last: null };
+
+  function receiptPoint(e) {
+    const r = receiptCanvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * receiptCanvas.width / Math.max(1, r.width),
+      y: (e.clientY - r.top) * receiptCanvas.height / Math.max(1, r.height),
+    };
+  }
+
+  function receiptClear() {
+    receiptCtx.fillStyle = '#ffffff';
+    receiptCtx.fillRect(0, 0, receiptCanvas.width, receiptCanvas.height);
+    receiptPad.hasInk = false;
+    receiptPad.drawing = false;
+    receiptPad.last = null;
+  }
+
+  receiptCanvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    receiptPad.drawing = true;
+    try { receiptCanvas.setPointerCapture(e.pointerId); } catch { /* trình duyệt cũ */ }
+    const p = receiptPoint(e);
+    const radius = Math.max(1.5, receiptCanvas.width / 400);
+    receiptCtx.fillStyle = '#111111';
+    receiptCtx.beginPath();
+    receiptCtx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    receiptCtx.fill();
+    receiptPad.hasInk = true;
+    receiptPad.last = p;
+    $('receipt-error').textContent = '';
+  });
+  receiptCanvas.addEventListener('pointermove', (e) => {
+    if (!receiptPad.drawing) return;
+    e.preventDefault();
+    const p = receiptPoint(e);
+    const l = receiptPad.last || p;
+    receiptCtx.strokeStyle = '#111111';
+    receiptCtx.lineWidth = Math.max(2, receiptCanvas.width / 180);
+    receiptCtx.lineCap = 'round';
+    receiptCtx.lineJoin = 'round';
+    receiptCtx.beginPath();
+    receiptCtx.moveTo(l.x, l.y);
+    receiptCtx.lineTo(p.x, p.y);
+    receiptCtx.stroke();
+    receiptPad.hasInk = true;
+    receiptPad.last = p;
+  });
+  const receiptEnd = () => { receiptPad.drawing = false; receiptPad.last = null; };
+  receiptCanvas.addEventListener('pointerup', receiptEnd);
+  receiptCanvas.addEventListener('pointercancel', receiptEnd);
+  receiptCanvas.addEventListener('lostpointercapture', receiptEnd);
+  receiptClear();
+  $('receipt-clear').addEventListener('click', receiptClear);
+
+  $('receipt-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const button = $('receipt-submit');
+    if (button.disabled) return;
+    const name = $('receipt-name').value;
+    const note = $('receipt-note').value;
+    const check = receiptRules.validate(name, receiptPad.hasInk);
+    if (!check.ok) { $('receipt-error').textContent = T(check.errorKey); return; }
+    const body = receiptRules.payload(name, note, receiptCanvas.toDataURL('image/png'));
+    if (!body.signaturePngBase64) { $('receipt-error').textContent = T('receiptSignatureRequired'); return; }
+    button.disabled = true;
+    $('receipt-error').textContent = '';
+    try {
+      await api('/receipt', { method: 'POST', body });
+      $('receipt-note').value = '';
+      receiptClear();
+      await refresh();
+      toast(T('receiptDone'));
+    } catch (err) {
+      if (handled(err)) return;
+      if (err.code === 'receipt_exists') { await refresh(); toast(T('err.receiptExists')); return; }
+      $('receipt-error').textContent = explain(err);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  $('receipt-download').addEventListener('click', (e) => download(e.currentTarget, '/receipt/pdf', T('receiptDownloadStarted')));
+
   setInterval(touchPresence, insights.PRESENCE_EVERY);
 
   start(false);
