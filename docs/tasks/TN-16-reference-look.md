@@ -7,7 +7,7 @@
 | Đợt | 5 — thương mại hoá |
 | Migration được cấp | — (dùng preset/LUT sẵn có) |
 | Vùng file chính | backend/internal/imaging (gói mới), lut/preset, api, mobile preset/adjust, preview tests |
-| Pull request | — |
+| Pull request | #48 |
 
 ## Vì sao
 
@@ -92,9 +92,14 @@ gói chuyên nghiệp.
   (gồm `reference-look-test.ts` 28 đạt cho controller/API/adopt). `npx vite build`: thành công,
   đã xoá `preview/dist`.
 - Build `cmd/api`, chạy server 8468 với Postgres/MinIO thật, `ITEST_STRICT=1 ... npx tsx
-  itest.ts`: 361 đạt, 0 hỏng, 0 bỏ qua — gồm khớp màu từ 2 JPEG thật → tạo preset → có trong
-  danh sách → LUT PNG 512×512 → áp vào ảnh; cường độ 0 giữ nguyên màu; ảnh hỏng báo lỗi rõ;
-  người khác không thấy preset/LUT (404). Đã kill server theo pid.
+  itest.ts`: 361 đạt, 0 hỏng, 0 bỏ qua trước khi merge — gồm khớp màu từ 2 JPEG thật → tạo
+  preset → có trong danh sách → LUT PNG 512×512 → áp vào ảnh; cường độ 0 giữ nguyên màu; ảnh
+  hỏng báo lỗi rõ; người khác không thấy preset/LUT (404). Đã kill server theo pid.
+- Sau merge `origin/develop` (PR #47): `go test -race` lại `./internal/api ./internal/preset
+  ./internal/imaging/refmatch ./internal/provenance` = 4 gói ok, 0 FAIL, 0 SKIP; `npm test`
+  preview vẫn đạt; build lại `cmd/api` + chạy server 8468 + `ITEST_STRICT=1`: 362 đạt, 0 hỏng,
+  0 bỏ qua (thêm test nguồn gốc của develop); `check.sh --full` ĐẠT; `vite build` ok, đã xoá
+  `preview/dist`. Đã kill server theo pid.
 
 **CHƯA kiểm chứng**
 
