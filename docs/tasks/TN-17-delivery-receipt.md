@@ -7,7 +7,7 @@
 | Đợt | 5 — thương mại hoá |
 | Migration được cấp | `0048_delivery_receipts.sql` |
 | Vùng file chính | backend/internal/gallery (Go + web), api, mobile SharePanel, preview tests |
-| Pull request | — |
+| Pull request | #49 |
 
 ## Vì sao
 
