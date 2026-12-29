@@ -2,7 +2,7 @@ import { t } from '../i18n';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
-  CreateShareOptions, FeaturesApi, SessionExportOptions, WatermarkLogoInfo,
+  CreateShareOptions, FeaturesApi, SessionExportOptions, ShareSummary, WatermarkLogoInfo,
 } from '../features/api';
 import type { CullAction } from '../features/cull/selection';
 import { SuggestionPanel } from '../features/cull/SuggestionPanel';
@@ -22,6 +22,7 @@ import { errorText } from '../state/messages';
 import { evaluatePattern, PLACEHOLDER_HINTS } from '../state/renamePattern';
 import type { SessionStatsWatcher } from '../state/sessionStats';
 import type { ShareInbox } from '../state/shareInbox';
+import type { ReceiptActions } from '../state/shareReceipt';
 import { useObservable } from '../state/store';
 import { SessionStatsPanel } from '../features/stats/SessionStatsPanel';
 import { Button, Field, Input, Notice } from '../ui/components';
@@ -140,6 +141,7 @@ export function ShareScreen({
   onFlagPicks,
   onShowInGrid,
   onExport,
+  onDownloadReceiptPdf,
   footer,
 }: Common & {
   api: FeaturesApi;
@@ -153,6 +155,8 @@ export function ShareScreen({
   onFlagPicks: (ids: string[]) => void;
   onShowInGrid: (ids: string[], label: string) => void;
   onExport?: (ids: string[]) => void;
+  /** Tải PDF biên nhận giao ảnh; vắng khi bản build chưa ghi được file. */
+  onDownloadReceiptPdf?: (share: ShareSummary) => Promise<void>;
   footer?: ReactNode;
 }) {
   const { shares, error, arrived } = useObservable(inbox, inbox.getSnapshot());
@@ -162,6 +166,16 @@ export function ShareScreen({
   const leakTrace = useMemo(
     () => new LeakTraceController(api.verifyLeak, tracePicker ?? (async () => null)),
     [api],
+  );
+  const receiptActions = useMemo<ReceiptActions>(
+    () => ({
+      downloadPdf: onDownloadReceiptPdf,
+      reopen: async (shareId, receiptId) => {
+        await api.reopenReceipt(shareId, receiptId);
+        await inbox.reload();
+      },
+    }),
+    [api, inbox, onDownloadReceiptPdf],
   );
   const leakTraceState = useObservable(leakTrace, leakTrace.getSnapshot());
 
@@ -227,6 +241,7 @@ export function ShareScreen({
           onShowInGrid,
           onExport,
         }}
+        receipts={receiptActions}
         logo={logo}
         logoLoading={!logoLoaded}
         logoError={logoError}

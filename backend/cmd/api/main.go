@@ -216,6 +216,10 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	// Đọc khoá mã hoá trước, vì quyết định có bật Drive hay không phụ thuộc nó.
 	var cipher *secrets.Cipher
 	var traceKey []byte
+	receiptKey, receiptOldKeys, err := loadReceiptKeys()
+	if err != nil {
+		return a, err
+	}
 	if raw := os.Getenv("STORAGE_SECRET_KEY"); raw != "" {
 		c, err := secrets.FromEnv("STORAGE_SECRET_KEY")
 		if err != nil {
@@ -552,13 +556,18 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		if len(traceKey) == 0 {
 			log.Warn("thiếu STORAGE_SECRET_KEY — dấu chìm truy vết ảnh album bị tắt")
 		}
+		if len(receiptKey) == 0 {
+			log.Warn("thiếu RECEIPT_KEY — biên nhận giao ảnh bị tắt")
+		}
 		d := gallery.Deps{
-			Repo:          gallery.NewPGRepo(pool),
-			PublicBaseURL: base,
-			ImageOrigins:  []string{managed.PublicOrigin()},
-			TraceKey:      traceKey,
-			Now:           time.Now,
-			ClientIP:      fromHeader,
+			Repo:           gallery.NewPGRepo(pool),
+			PublicBaseURL:  base,
+			ImageOrigins:   []string{managed.PublicOrigin()},
+			TraceKey:       traceKey,
+			ReceiptKey:     receiptKey,
+			ReceiptOldKeys: receiptOldKeys,
+			Now:            time.Now,
+			ClientIP:       fromHeader,
 		}
 		if err := srv.SetGallery(d, managed); err != nil {
 			return a, err
@@ -726,4 +735,40 @@ func splitEnv(name string) []string {
 		}
 	}
 	return out
+}
+
+// loadReceiptKeys đọc khoá ký HMAC biên nhận giao ảnh. RECEIPT_KEY (hoặc
+// PROVENANCE_KEY nếu để trống) là khoá hiện hành; RECEIPT_KEY_PREVIOUS là danh sách khoá
+// cũ phân tách bằng dấu phẩy, chỉ dùng để kiểm biên nhận đã ký trước khi xoay khoá.
+// Thiếu khoá thì tính năng tắt rõ ràng, không bao giờ ký bằng khoá bịa.
+func loadReceiptKeys() (key []byte, old [][]byte, err error) {
+	raw := strings.TrimSpace(os.Getenv("RECEIPT_KEY"))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("PROVENANCE_KEY"))
+	}
+	if raw != "" {
+		if key, err = decodeReceiptKey(raw); err != nil {
+			return nil, nil, fmt.Errorf("RECEIPT_KEY: %w", err)
+		}
+	}
+	for _, part := range strings.Split(os.Getenv("RECEIPT_KEY_PREVIOUS"), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, err := decodeReceiptKey(part)
+		if err != nil {
+			return nil, nil, fmt.Errorf("RECEIPT_KEY_PREVIOUS: %w", err)
+		}
+		old = append(old, k)
+	}
+	return key, old, nil
+}
+
+func decodeReceiptKey(raw string) ([]byte, error) {
+	k, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil || len(k) != 32 {
+		return nil, errors.New("phải là base64 của đúng 32 byte")
+	}
+	return k, nil
 }

@@ -66,7 +66,9 @@ type Share struct {
 	Selection      bool
 	SelectionLimit int
 	// Live: trang khách tự hỏi ảnh mới và có chế độ trình chiếu. Tắt thì mọi thứ như cũ.
-	Live      bool
+	Live bool
+	// Receipt: khách ký xác nhận đã nhận ảnh; mặc định tắt.
+	Receipt   bool
 	ExpiresAt time.Time
 	CreatedAt time.Time
 	RevokedAt *time.Time
@@ -103,6 +105,8 @@ type ShareSummary struct {
 	Comments   int
 	// Submission là bản chốt còn hiệu lực, nil khi chưa ai chốt.
 	Submission *Submission
+	// ReceiptSummary là biên nhận giao ảnh còn hiệu lực, nil khi chưa ai xác nhận.
+	ReceiptSummary *ReceiptSummary
 }
 
 // Photo là một ảnh ĐÃ lọt qua bộ lọc của link.
@@ -276,6 +280,19 @@ type Repo interface {
 	// ReopenSubmission nhận id của ĐÚNG bản chốt chủ album đang xem: mở lại "bản hiện
 	// tại" có thể huỷ nhầm bản khách vừa chốt mà chủ album chưa thấy. Idempotent.
 	ReopenSubmission(ctx context.Context, ownerID, shareID, submissionID string, at time.Time) error
+
+	// ConfirmReceipt chụp danh sách ảnh link đang cho thấy và ký biên nhận trong cùng
+	// giao dịch, rồi lưu. Mỗi link chỉ có một biên nhận hiện hành: đã có thì
+	// ErrReceiptExists. sign phải điền Signature, KeyID, CodeHash từ rc.Photos.
+	ConfirmReceipt(ctx context.Context, s Share, rc *Receipt, maxPhotos int, sign func(*Receipt) error) error
+	// CurrentReceipt trả biên nhận hiện hành (chưa mở lại) của link thuộc ownerID;
+	// chưa có thì ErrNotFound.
+	CurrentReceipt(ctx context.Context, ownerID, shareID string) (Receipt, error)
+	// Receipts trả mọi lần xác nhận của link, mới nhất trước, kèm ảnh chụp.
+	Receipts(ctx context.Context, ownerID, shareID string) ([]Receipt, error)
+	// ReopenReceipt đánh dấu biên nhận đã mở lại để khách xác nhận lần nữa; bản cũ
+	// thành lịch sử. Idempotent, không đụng thời điểm mở lại lần đầu.
+	ReopenReceipt(ctx context.Context, ownerID, shareID, receiptID string, at time.Time) error
 
 	CreateViewerSession(ctx context.Context, shareID string, tokenHash []byte, expiresAt time.Time) error
 	ViewerSessionValid(ctx context.Context, shareID string, tokenHash []byte, now time.Time) (bool, error)

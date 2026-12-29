@@ -35,11 +35,14 @@ var liveJS string
 //go:embed web/insights.js
 var insightsJS string
 
+//go:embed web/receipt.js
+var receiptJS string
+
 //go:embed web/app.js
 var mainJS string
 
 // Một khối <script> duy nhất nên CSP chỉ cần một hash.
-var appJS = guestI18nJS + brandingJS + picksJS + liveJS + insightsJS + mainJS
+var appJS = guestI18nJS + brandingJS + picksJS + liveJS + insightsJS + receiptJS + mainJS
 
 // CSS và JS được nhúng thẳng vào trang và cho phép bằng HASH trong CSP, không phải
 // 'unsafe-inline' hay 'self'. Nhờ vậy trang chỉ là một request, không có file tĩnh
@@ -100,6 +103,17 @@ var pageTexts = map[string]map[string]string{
 		"present.exit":    "Thoát trình chiếu",
 		"present.prev":    "Ảnh trước",
 		"present.next":    "Ảnh sau",
+		"rcpt.title":      "Xác nhận đã nhận ảnh",
+		"rcpt.intro":      "Nhập họ tên, ký tên và xác nhận bạn đã nhận các ảnh trong album này. Biên nhận ghi lại danh sách ảnh tại thời điểm xác nhận.",
+		"rcpt.name":       "Họ và tên",
+		"rcpt.nameph":     "Họ và tên của bạn",
+		"rcpt.note":       "Ghi chú (không bắt buộc)",
+		"rcpt.sign":       "Chữ ký",
+		"rcpt.signhint":   "Ký trong khung bằng ngón tay hoặc chuột.",
+		"rcpt.clear":      "Xóa chữ ký",
+		"rcpt.submit":     "Xác nhận đã nhận ảnh",
+		"rcpt.download":   "Tải biên nhận PDF",
+		"rcpt.warn":       "Biên nhận này là bằng chứng nội bộ giữa bạn và nhiếp ảnh gia, không phải chữ ký số hợp pháp đã được xác thực.",
 		"notfound.title":  "Không mở được album",
 		"notfound.text":   "Đường link này không đúng hoặc không còn hiệu lực. Hãy kiểm tra lại link, hoặc nhờ nhiếp ảnh gia gửi link mới.",
 	},
@@ -148,6 +162,17 @@ var pageTexts = map[string]map[string]string{
 		"present.exit":    "Exit slideshow",
 		"present.prev":    "Previous photo",
 		"present.next":    "Next photo",
+		"rcpt.title":      "Confirm photo delivery",
+		"rcpt.intro":      "Enter your full name, sign and confirm that you received the photos in this album. The receipt records the photo list at the time of confirmation.",
+		"rcpt.name":       "Full name",
+		"rcpt.nameph":     "Your full name",
+		"rcpt.note":       "Note (optional)",
+		"rcpt.sign":       "Signature",
+		"rcpt.signhint":   "Sign in the box with your finger or mouse.",
+		"rcpt.clear":      "Clear signature",
+		"rcpt.submit":     "Confirm receipt",
+		"rcpt.download":   "Download receipt PDF",
+		"rcpt.warn":       "This receipt is internal evidence between you and the photographer, not a legally verified digital signature.",
 		"notfound.title":  "Could not open album",
 		"notfound.text":   "This link is incorrect or no longer valid. Check the link, or ask the photographer for a new link.",
 	},
