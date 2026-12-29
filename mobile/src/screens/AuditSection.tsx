@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { AuditEvent } from '../api/client';
 import { auditDetail, auditLabel, formatAuditTime } from '../state/audit';
@@ -31,17 +32,15 @@ export function AuditSection({ audit }: { audit: AuditActions | null }) {
 
   return (
     <Card style={s.card}>
-      <SectionLabel>NHẬT KÝ HOẠT ĐỘNG</SectionLabel>
+      <SectionLabel>{t('activity_log')}</SectionLabel>
       <Text style={s.body}>
-        Các thao tác quan trọng trên tài khoản: đăng nhập, xác thực hai lớp, xoá dữ liệu,
-        đổi nơi lưu và preset. Nhật ký không ghi mật khẩu, mã xác thực hay nội dung ảnh.
-      </Text>
+        {t('important_account_actions_sign_in_two_factor_aut')}</Text>
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {(loading || !loaded) && !error ? <ActivityIndicator color={colors.textMuted} /> : null}
 
       {!loading && loaded && events.length === 0 && !error ? (
-        <Notice tone="info">Chưa có hoạt động nào được ghi.</Notice>
+        <Notice tone="info">{t('no_activity_recorded_yet')}</Notice>
       ) : null}
 
       {events.map(e => {
@@ -58,11 +57,11 @@ export function AuditSection({ audit }: { audit: AuditActions | null }) {
       })}
 
       {error && events.length === 0 ? (
-        <Button label="Thử lại" variant="secondary" onPress={audit.onRetry} />
+        <Button label={t('try_again')} variant="secondary" onPress={audit.onRetry} />
       ) : null}
       {hasMore ? (
         <Button
-          label="Tải thêm"
+          label={t('load_more')}
           variant="secondary"
           loading={loadingMore}
           disabled={loading}

@@ -1,8 +1,9 @@
+import { t } from '../i18n';
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { MfaFactor } from '../account/types';
 import type { ProviderState } from '../state/authOptions';
-import { LEGAL_LABEL, LEGAL_OPEN_ERROR, type LegalPage } from '../state/legalLinks';
+import { LEGAL_LABEL, legalOpenError, type LegalPage } from '../state/legalLinks';
 import { credentialProblem, errorText } from '../state/messages';
 import { mfaFactorBody, mfaFactorProblem, shouldAutoSubmitTotp } from '../state/totp';
 import { Button, Divider, Field, Input, Notice } from '../ui/components';
@@ -141,7 +142,7 @@ export function SignInScreen({
     <Text
       style={s.legalLink}
       accessibilityRole="link"
-      onPress={() => void onOpenLegal(page).catch(() => setError(LEGAL_OPEN_ERROR))}
+      onPress={() => void onOpenLegal(page).catch(() => setError(legalOpenError()))}
     >
       {LEGAL_LABEL[page]}
     </Text>
@@ -152,7 +153,7 @@ export function SignInScreen({
       <View style={s.brand}>
         <Text style={s.logo}>◐</Text>
         <Text style={s.title}>hfoto</Text>
-        <Text style={s.tagline}>Màu của bạn, ngay tại buổi chụp</Text>
+        <Text style={s.tagline}>{t('your_color_right_at_the_shoot')}</Text>
       </View>
 
       <View style={s.stack}>
@@ -161,12 +162,12 @@ export function SignInScreen({
 
         {mode === 'mfa' && mfa ? (
           <>
-            <Text style={s.mfaTitle}>Xác thực hai lớp</Text>
+            <Text style={s.mfaTitle}>{t('two_factor_authentication')}</Text>
             {factor === 'totp' ? (
               <>
                 <Field
-                  label="Mã xác thực 6 chữ số"
-                  hint="Mở ứng dụng xác thực (Google Authenticator, 1Password…) và nhập mã đang hiện."
+                  label={t('n_6_digit_authentication_code')}
+                  hint={t('open_your_authenticator_app_google_authenticator')}
                 >
                   <Input
                     value={code}
@@ -180,16 +181,16 @@ export function SignInScreen({
                     onSubmitEditing={() => sendMfa(code)}
                   />
                 </Field>
-                <Button label="Xác nhận" loading={mfaBusy} onPress={() => sendMfa(code)} />
+                <Button label={t('confirm')} loading={mfaBusy} onPress={() => sendMfa(code)} />
                 <Pressable onPress={() => switchFactor('backup_code')} style={s.switchRow}>
-                  <Text style={s.switchText}>Dùng mã dự phòng</Text>
+                  <Text style={s.switchText}>{t('use_backup_code')}</Text>
                 </Pressable>
               </>
             ) : (
               <>
                 <Field
-                  label="Mã dự phòng"
-                  hint="Mỗi mã chỉ dùng được một lần. Có dấu gạch ngang hay không đều được."
+                  label={t('backup_code')}
+                  hint={t('each_code_works_once_dashes_are_optional')}
                 >
                   <Input
                     value={code}
@@ -202,16 +203,16 @@ export function SignInScreen({
                     onSubmitEditing={() => sendMfa(code)}
                   />
                 </Field>
-                <Button label="Xác nhận" loading={mfaBusy} onPress={() => sendMfa(code)} />
+                <Button label={t('confirm')} loading={mfaBusy} onPress={() => sendMfa(code)} />
                 <Pressable onPress={() => switchFactor('totp')} style={s.switchRow}>
-                  <Text style={s.switchText}>Dùng mã xác thực</Text>
+                  <Text style={s.switchText}>{t('use_authentication_code')}</Text>
                 </Pressable>
               </>
             )}
             {mfaError ? <Notice tone="danger">{mfaError}</Notice> : null}
             <Divider />
             <Button
-              label="Quay lại đăng nhập"
+              label={t('back_to_sign_in')}
               variant="ghost"
               disabled={mfaBusy}
               onPress={() => goto('email')}
@@ -236,7 +237,7 @@ export function SignInScreen({
           <>
             {apple.visible ? (
               <Button
-                label="Đăng nhập bằng Apple"
+                label={t('sign_in_with_apple')}
                 // Logo Apple, chỉ có trong phông hệ thống của Apple.
                 icon={'\uF8FF'}
                 variant="provider"
@@ -246,7 +247,7 @@ export function SignInScreen({
             ) : null}
             {google.visible ? (
               <Button
-                label="Đăng nhập bằng Google"
+                label={t('sign_in_with_google')}
                 icon="G"
                 variant="provider"
                 disabled={!google.enabled || busy}
@@ -256,20 +257,20 @@ export function SignInScreen({
             {unreachable ? (
               <Pressable accessibilityRole="button" onPress={onRetryProviders} style={s.switchRow}>
                 <Text style={s.reason}>{unreachable}</Text>
-                <Text style={s.switchText}>Thử lại</Text>
+                <Text style={s.switchText}>{t('try_again')}</Text>
               </Pressable>
             ) : null}
 
             {hasProvider ? (
               <View style={s.orRow}>
                 <View style={s.orLine} />
-                <Text style={s.orText}>hoặc</Text>
+                <Text style={s.orText}>{t('or')}</Text>
                 <View style={s.orLine} />
               </View>
             ) : null}
 
             <Button
-              label="Dùng email"
+              label={t('use_email')}
               variant={hasProvider ? 'ghost' : 'primary'}
               disabled={busy}
               onPress={() => goto('email')}
@@ -290,10 +291,10 @@ export function SignInScreen({
             </Field>
 
             <Field
-              label="Mật khẩu"
+              label={t('password')}
               hint={
                 isSignUp
-                  ? 'Tối thiểu 12 ký tự. Độ dài quan trọng hơn ký tự đặc biệt.'
+                  ? t('at_least_12_characters_length_matters_more_than')
                   : undefined
               }
             >
@@ -309,14 +310,14 @@ export function SignInScreen({
             </Field>
 
             <Button
-              label={isSignUp ? 'Tạo tài khoản' : 'Đăng nhập'}
+              label={isSignUp ? t('create_account') : t('sign_in')}
               loading={busy}
               onPress={submit}
             />
 
             {recovery && !isSignUp ? (
               <Pressable onPress={() => goto('forgot')} style={s.switchRow}>
-                <Text style={s.switchText}>Quên mật khẩu?</Text>
+                <Text style={s.switchText}>{t('forgot_password')}</Text>
               </Pressable>
             ) : null}
 
@@ -328,18 +329,18 @@ export function SignInScreen({
               style={s.switchRow}
             >
               <Text style={s.switchText}>
-                {isSignUp ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký'}
+                {isSignUp ? t('already_have_an_account_sign_in') : t('no_account_yet_sign_up')}
               </Text>
             </Pressable>
 
             <Divider />
-            <Button label="Quay lại" variant="ghost" onPress={() => goto('choose')} />
+            <Button label={t('back')} variant="ghost" onPress={() => goto('choose')} />
           </>
         )}
       </View>
 
       <Text style={s.legal}>
-        Tiếp tục nghĩa là bạn đồng ý với {legalLink('terms')} và {legalLink('privacy')}.
+        {t('by_continuing_you_agree_to')} {legalLink('terms')} {t('and_word')} {legalLink('privacy')}.
       </Text>
     </ScrollView>
   );

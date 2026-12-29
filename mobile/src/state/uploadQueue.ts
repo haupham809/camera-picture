@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type {
   AssetTicket,
   AssetTier,
@@ -116,7 +117,7 @@ async function readLocal(uri: string): Promise<Blob> {
     if (!res.ok && res.status !== 0) throw new Error(`HTTP ${res.status}`);
     return await res.blob();
   } catch (e) {
-    throw Object.assign(new Error(`không đọc được file preview: ${errorInfo(e).message}`), {
+    throw Object.assign(new Error(t('could_not_read_preview_file_p0', { p0: errorInfo(e).message })), {
       status: 410,
       fromStorage: true,
     });
@@ -429,7 +430,7 @@ export class UploadQueue {
       if (e.meta !== 'accepted') pendingCount++;
       if (e.meta === 'failed') {
         rejectedCount++;
-        firstRejection ??= `Máy chủ từ chối ${e.item.filename}: ${e.metaError ?? 'không rõ lý do'}`;
+        firstRejection ??= t('server_rejected_p0_p1', { p0: e.item.filename, p1: e.metaError ?? t('unknown_reason') });
       }
       if (this.isUploadable(e)) uploadingCount++;
     }
@@ -486,7 +487,7 @@ export class UploadQueue {
           void this.drainMeta();
         }, backoff(this.metaAttempts));
       } else {
-        this.metaHalt = `Không gửi được danh sách ảnh: ${errorInfo(e).message}`;
+        this.metaHalt = t('could_not_send_photo_list_p0', { p0: errorInfo(e).message });
       }
       this.changed();
     } finally {
@@ -588,7 +589,7 @@ export class UploadQueue {
       } else {
         // Không có id thì mọi bước sau đều vô nghĩa; để "pending" sẽ gửi lại vô hạn.
         e.meta = 'failed';
-        e.metaError = 'máy chủ không trả về id';
+        e.metaError = t('server_did_not_return_an_id');
       }
     }
     if (accepted > 0) this.opts.onAccepted?.();
@@ -684,7 +685,7 @@ export class UploadQueue {
 
       const res = await this.putFile(preview.uri, target);
       if (res.status < 200 || res.status >= 300) {
-        throw Object.assign(new Error(`nơi lưu trữ trả về HTTP ${res.status}`), {
+        throw Object.assign(new Error(t('storage_returned_http_p0', { p0: res.status })), {
           status: res.status,
           fromStorage: true,
         });
@@ -732,7 +733,7 @@ export class UploadQueue {
     if (!fromStorage) this.storage = null;
     if (entry.assetRejections >= MAX_ASSET_REJECTIONS) {
       entry.asset = 'failed';
-      this.assetError = `Không tải được preview của ${entry.item.filename}: ${message}`;
+      this.assetError = t('could_not_download_preview_of_p0_p1', { p0: entry.item.filename, p1: message });
     }
   }
 
@@ -756,8 +757,8 @@ export class UploadQueue {
     }
     this.assetHalt =
       status === 507
-        ? 'Hết dung lượng lưu trữ. Ảnh vẫn an toàn trên thẻ, nhưng preview ngừng tải lên.'
-        : `Ngừng tải preview lên: ${message}`;
+        ? t('storage_is_full_photos_are_still_safe_on_the_car')
+        : t('stopped_uploading_previews_p0', { p0: message });
   }
 
   private resetAssets(): void {
@@ -1128,7 +1129,7 @@ export function driveFileId(body: string): string {
     id = undefined;
   }
   if (typeof id !== 'string' || id === '') {
-    throw Object.assign(new Error('Google Drive không trả về id file'), {
+    throw Object.assign(new Error(t('google_drive_did_not_return_a_file_id')), {
       status: 422,
       fromStorage: true,
     });

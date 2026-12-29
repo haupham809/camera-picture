@@ -1,4 +1,5 @@
 import { NativeModules } from 'react-native';
+import { t } from '../../i18n';
 
 export interface PickedProvenanceImage {
   imageBase64: string;
@@ -24,10 +25,7 @@ export const provenancePicker: (() => Promise<PickedProvenanceImage | null>) | n
     const res = await pick();
     if (!res?.base64) return null;
     if (res.mime && res.mime !== 'image/jpeg') {
-      throw new Error(
-        'Bản iOS hiện thu ảnh đã chọn về PNG thu nhỏ nên không giữ được chữ ký nguồn gốc. ' +
-          'Cần bản build có bộ chọn trả ảnh JPEG gốc.',
-      );
+      throw new Error(t('provenance_native_needs_jpeg'));
     }
     return { imageBase64: res.base64 };
   };

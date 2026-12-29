@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   LayoutChangeEvent,
@@ -34,8 +35,8 @@ type Tab = 'preset' | 'adjust' | 'compare';
 
 const TABS: readonly { value: Tab; label: string }[] = [
   { value: 'preset', label: 'Preset' },
-  { value: 'adjust', label: 'Chỉnh màu' },
-  { value: 'compare', label: 'So sánh' },
+  { value: 'adjust', get label() { return t('adjust_color'); } },
+  { value: 'compare', get label() { return t('compare'); } },
 ];
 
 /**
@@ -225,7 +226,7 @@ export function PhotoScreen({
   return (
     <View style={s.wrap}>
       <View style={s.header}>
-        <Pressable onPress={onBack} style={s.iconBtn} accessibilityLabel="Quay lại">
+        <Pressable onPress={onBack} style={s.iconBtn} accessibilityLabel={t('back')}>
           <Text style={s.back}>‹</Text>
         </Pressable>
         <View style={s.headerMain}>
@@ -247,26 +248,26 @@ export function PhotoScreen({
             style={s.historyBtn}
             role="button"
             aria-expanded={historyOpen}
-            aria-label="Lịch sử chỉnh sửa"
+            aria-label={t('edit_history')}
           >
-            <Text style={[s.historyText, historyOpen && s.historyTextOn]}>Lịch sử</Text>
+            <Text style={[s.historyText, historyOpen && s.historyTextOn]}>{t('history')}</Text>
           </Pressable>
         ) : null}
         <Pressable
           onPress={() => (cropMode ? applyCrop() : enterCrop())}
           style={[s.iconBtn, cropMode && s.iconBtnOn]}
           accessibilityRole="button"
-          accessibilityLabel={cropMode ? 'Xong cắt và xoay' : 'Cắt và xoay'}
+          accessibilityLabel={cropMode ? t('done_cropping_and_rotating') : t('crop_and_rotate')}
           aria-pressed={cropMode}
         >
           <Text style={[s.icon, cropMode && s.iconOn]}>✂</Text>
         </Pressable>
         {onExport ? (
-          <Pressable onPress={onExport} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Xuất ảnh này">
+          <Pressable onPress={onExport} style={s.iconBtn} accessibilityRole="button" accessibilityLabel={t('export_this_photo')}>
             <Text style={s.icon}>⤓</Text>
           </Pressable>
         ) : null}
-        <Pressable onPress={onClientMode} style={s.iconBtn} accessibilityLabel="Chế độ khách xem">
+        <Pressable onPress={onClientMode} style={s.iconBtn} accessibilityLabel={t('guest_view_mode')}>
           <Text style={s.icon}>⛶</Text>
         </Pressable>
       </View>
@@ -302,7 +303,7 @@ export function PhotoScreen({
             onPress={onPrevious}
             style={[s.step, { left: 0 }]}
             accessibilityRole="button"
-            accessibilityLabel="Ảnh trước"
+            accessibilityLabel={t('previous_photo')}
           >
             <Text style={s.stepText}>‹</Text>
           </Pressable>
@@ -312,7 +313,7 @@ export function PhotoScreen({
             onPress={onNext}
             style={[s.step, { right: 0 }]}
             accessibilityRole="button"
-            accessibilityLabel="Ảnh kế"
+            accessibilityLabel={t('next_photo')}
           >
             <Text style={s.stepText}>›</Text>
           </Pressable>
@@ -326,7 +327,7 @@ export function PhotoScreen({
             BÌNH THƯỜNG với phần lớn ảnh — nói rõ để người dùng không tưởng là
             đồng bộ hỏng. Xem docs/adr/0001-capture-strategy.md. */}
           <Pill
-            label={shot.originalUploaded ? 'RAW đã lên máy chủ' : 'RAW trên thẻ'}
+            label={shot.originalUploaded ? t('raw_uploaded_to_server') : t('raw_on_card')}
             tone={shot.originalUploaded ? 'success' : 'warning'}
             dot
           />
@@ -340,7 +341,7 @@ export function PhotoScreen({
             <View style={s.grow}>
               <Notice tone="danger">{error}</Notice>
             </View>
-            {onDismissError ? <IconButton icon="✕" label="Đóng thông báo lỗi" onPress={onDismissError} /> : null}
+            {onDismissError ? <IconButton icon="✕" label={t('dismiss_error_notice')} onPress={onDismissError} /> : null}
           </View>
         ) : null}
 
@@ -375,17 +376,15 @@ export function PhotoScreen({
             );
           })}
           <View style={s.grow} />
-          <IconButton icon="↶" label="Hoàn tác" onPress={() => editor.undo()} disabled={!canUndo(edit)} />
-          <IconButton icon="↷" label="Làm lại" onPress={() => editor.redo()} disabled={!canRedo(edit)} />
+          <IconButton icon="↶" label={t('undo')} onPress={() => editor.undo()} disabled={!canUndo(edit)} />
+          <IconButton icon="↷" label={t('redo')} onPress={() => editor.redo()} disabled={!canRedo(edit)} />
         </View>
 
         {tab === 'preset' ? (
           <>
             {orphaned ? (
               <Notice>
-                Preset của ảnh này đã bị xoá nên đang hiện màu gốc. Hãy chọn preset khác hoặc Gốc trước
-                khi xuất.
-              </Notice>
+                {t('this_photo_s_preset_was_deleted_so_it_is_showing')}</Notice>
             ) : null}
             {/* Bọc trong View có overflow hidden: ScrollView ngang mà không bị kẹp
                 sẽ kéo giãn chiều rộng của cha, và mọi thứ căn theo mép phải (nút
@@ -432,7 +431,7 @@ export function PhotoScreen({
               {hasPreset ? (
                 <View style={s.grow}>
                   <Slider
-                    label="Cường độ"
+                    label={t('strength')}
                     value={current.amount}
                     onChange={v => editor.change({ amount: v }, 'amount')}
                     onCommit={v => {
@@ -446,7 +445,7 @@ export function PhotoScreen({
               )}
               {onManagePresets ? (
                 <Pressable onPress={onManagePresets} style={s.manage} accessibilityRole="button">
-                  <Text style={s.link}>Nhập / quản lý</Text>
+                  <Text style={s.link}>{t('import_manage')}</Text>
                 </Pressable>
               ) : null}
             </View>
@@ -477,8 +476,9 @@ export function PhotoScreen({
 
         {onSetNewShotsLook && (tab === 'preset' || tab === 'adjust') ? (
           <UseForNewShots
-            // Lỗi của ảnh trước không được đứng lại dưới ảnh này.
-            key={shot.id}
+            // Lỗi của ảnh trước không được đứng lại dưới ảnh này. Key phải khác
+            // TagEditor vì hai component là anh em cùng cấp trong màn hình.
+            key={`new-shots-${shot.id}`}
             look={current}
             active={newShotsLook}
             presets={presets}
@@ -488,18 +488,18 @@ export function PhotoScreen({
 
         {tab === 'compare' ? (
           <ChipGroup
-            label="Cách so sánh"
+            label={t('compare_mode')}
             value={compareMode}
             onChange={setCompareMode}
             options={[
-              { value: 'split', label: 'Vạch kéo' },
-              { value: 'hold', label: 'Giữ để xem gốc' },
+              { value: 'split', label: t('slider') },
+              { value: 'hold', label: t('hold_to_view_original_2') },
             ]}
           />
         ) : null}
 
         {onTagsChange ? (
-          <TagEditor key={shot.id} tags={shot.tags ?? []} onChange={onTagsChange} />
+          <TagEditor key={`tag-editor-${shot.id}`} tags={shot.tags ?? []} onChange={onTagsChange} />
         ) : null}
 
         <View style={s.cullRow}>
@@ -511,7 +511,7 @@ export function PhotoScreen({
                   onCull?.({ type: 'rate', rating: rating === n ? 0 : n });
                 }}
                 style={s.star}
-                accessibilityLabel={`${n} sao`}
+                accessibilityLabel={t('p0_stars', { p0: n })}
               >
                 <Text style={[s.starText, n <= rating && s.starOn]}>★</Text>
               </Pressable>
@@ -522,7 +522,7 @@ export function PhotoScreen({
             {onAutoAdvanceChange ? (
               <IconButton
                 icon="⇥"
-                label={autoAdvance ? 'Đang tự sang ảnh kế, chạm để tắt' : 'Tự sang ảnh kế sau khi chấm'}
+                label={autoAdvance ? t('auto_advancing_tap_to_turn_off') : t('auto_advance_after_rating')}
                 active={!!autoAdvance}
                 onPress={() => onAutoAdvanceChange(!autoAdvance)}
               />
@@ -531,7 +531,7 @@ export function PhotoScreen({
               onPress={() => {
                 onCull?.({ type: 'flag', value: !flagged });
               }}
-              accessibilityLabel="Gắn cờ"
+              accessibilityLabel={t('flag')}
               style={[s.cullBtn, flagged && { borderColor: colors.flagged, backgroundColor: colors.flagged + '1a' }]}
             >
               <Text style={[s.cullIcon, flagged && { color: colors.flagged }]}>⚑</Text>
@@ -540,7 +540,7 @@ export function PhotoScreen({
               onPress={() => {
                 onCull?.({ type: 'reject', value: !rejected });
               }}
-              accessibilityLabel="Loại"
+              accessibilityLabel={t('reject')}
               style={[s.cullBtn, rejected && { borderColor: colors.rejected, backgroundColor: colors.rejected + '1a' }]}
             >
               <Text style={[s.cullIcon, rejected && { color: colors.rejected }]}>✕</Text>

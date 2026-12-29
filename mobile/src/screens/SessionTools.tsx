@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
@@ -47,7 +48,7 @@ export function Frame({
   return (
     <View style={s.wrap}>
       <View style={s.header}>
-        <Pressable onPress={onBack} style={s.backBtn} accessibilityRole="button" accessibilityLabel="Quay lại">
+        <Pressable onPress={onBack} style={s.backBtn} accessibilityRole="button" accessibilityLabel={t('back')}>
           <Text style={s.back}>‹</Text>
         </Pressable>
         <Text style={s.title} numberOfLines={1}>
@@ -387,7 +388,7 @@ export function RenameScreen({
       const res = await onApply({ pattern, start });
       setResult({
         tone: 'ok',
-        text: res.count > 0 ? `Đã đổi tên ${res.count} ảnh.` : 'Không có ảnh nào cần đổi tên.',
+        text: res.count > 0 ? t('renamed_p0_photos', { p0: res.count }) : t('no_photos_to_rename'),
       });
     } catch (e) {
       setResult({ tone: 'error', text: errorText(e) });
@@ -399,38 +400,36 @@ export function RenameScreen({
   return (
     <Frame title={title} onBack={onBack}>
       <ScrollView contentContainerStyle={s.rsContent} keyboardShouldPersistTaps="handled">
-        <Text style={s.rsHeading}>Đổi tên hàng loạt</Text>
+        <Text style={s.rsHeading}>{t('batch_rename')}</Text>
         <Text style={s.rsSub}>
-          Đổi tên mọi ảnh chưa xoá của buổi chụp theo mẫu. Phần mở rộng gốc của mỗi file
-          luôn được giữ nguyên.
-        </Text>
+          {t('rename_every_non_deleted_photo_in_the_session_us')}</Text>
 
-        <Field label="Mẫu tên file" hint={PLACEHOLDER_HINTS.map(x => `${x.token} ${x.label}`).join(' · ')}>
+        <Field label={t('file_name_pattern')} hint={PLACEHOLDER_HINTS.map(x => `${x.token} ${x.label}`).join(' · ')}>
           <Input
             value={pattern}
             onChangeText={setPattern}
             autoCapitalize="none"
             autoCorrect={false}
             placeholder="{ten}-{so}"
-            accessibilityLabel="Mẫu tên file"
+            accessibilityLabel={t('file_name_pattern')}
           />
         </Field>
 
-        <Field label="Số thứ tự bắt đầu" hint="Ít nhất 4 chữ số, tự nới rộng khi cần.">
+        <Field label={t('starting_number')} hint={t('at_least_4_digits_expands_as_needed')}>
           <Input
             value={startText}
             onChangeText={setStartText}
             keyboardType="number-pad"
-            accessibilityLabel="Số thứ tự bắt đầu"
+            accessibilityLabel={t('starting_number')}
           />
         </Field>
 
         <View style={s.rsPreview}>
-          <Text style={s.rsPreviewTitle}>Xem trước</Text>
+          <Text style={s.rsPreviewTitle}>{t('preview')}</Text>
           {!preview.ok ? (
             <Notice tone="danger">{preview.error}</Notice>
           ) : total === 0 ? (
-            <Text style={s.rsMuted}>Buổi chụp chưa có ảnh nào để đổi tên.</Text>
+            <Text style={s.rsMuted}>{t('this_session_has_no_photos_to_rename')}</Text>
           ) : (
             <>
               {shown.map(x => (
@@ -445,12 +444,12 @@ export function RenameScreen({
                 </View>
               ))}
               {total > shown.length ? (
-                <Text style={s.rsMuted}>{`… và ${total - shown.length} ảnh nữa`}</Text>
+                <Text style={s.rsMuted}>{t('and_p0_more_photos_2', { p0: total - shown.length })}</Text>
               ) : null}
               {changed === 0 ? (
-                <Text style={s.rsMuted}>Mẫu cho ra đúng tên hiện tại — không có gì để đổi.</Text>
+                <Text style={s.rsMuted}>{t('the_pattern_produces_the_current_names_nothing_t')}</Text>
               ) : (
-                <Text style={s.rsMuted}>{`${changed}/${total} ảnh sẽ đổi tên.`}</Text>
+                <Text style={s.rsMuted}>{t('p0_p1_photos_will_be_renamed', { p0: changed, p1: total })}</Text>
               )}
             </>
           )}
@@ -461,7 +460,7 @@ export function RenameScreen({
         ) : null}
 
         <Button
-          label={busy ? 'Đang đổi tên…' : 'Áp dụng cho cả buổi chụp'}
+          label={busy ? t('renaming') : t('apply_to_whole_session')}
           onPress={() => void apply()}
           disabled={busy || !preview.ok || changed === 0}
           loading={busy}

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import {
@@ -66,11 +67,11 @@ export function ForgotPassword({
 
   return (
     <>
-      <Text style={s.title}>Đặt lại mật khẩu</Text>
+      <Text style={s.title}>{t('reset_password')}</Text>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {step === 'email' ? (
         <>
-          <Field label="Email" hint="Chúng tôi gửi một mã 8 chữ số tới email này.">
+          <Field label="Email" hint={t('we_send_an_8_digit_code_to_this_email')}>
             <Input
               value={email}
               onChangeText={setEmail}
@@ -84,20 +85,19 @@ export function ForgotPassword({
               onSubmitEditing={send}
             />
           </Field>
-          <Button label="Gửi mã" loading={busy} onPress={send} />
+          <Button label={t('send_code')} loading={busy} onPress={send} />
         </>
       ) : (
         <>
           <Notice tone="info">
-            Nếu {email.trim()} có tài khoản, mã đang được gửi tới đó và dùng được trong 15 phút. Không
-            thấy thư thì xem cả mục thư rác. Mỗi lần gửi lại, mã cũ hết tác dụng.
+            {t('if_p0_has_an_account_a_code_is_being_sent_to_it_and_is_valid_for_15_minutes_if_you_do_not_see_the_email_check_spam_too_each_resend_invalidates_the_old_code', { p0: email.trim() })}
           </Notice>
           {/* Khoá sửa nhưng vẫn là ô nhập: iOS đọc ô "username" cạnh ô mật khẩu mới để
               lưu đúng cặp vào Mật khẩu. */}
           <Field label="Email">
             <Input value={email.trim()} editable={false} textContentType="username" autoComplete="username" />
           </Field>
-          <Field label="Mã trong thư">
+          <Field label={t('code_from_email')}>
             <Input
               value={code}
               onChangeText={setCode}
@@ -111,8 +111,8 @@ export function ForgotPassword({
             />
           </Field>
           <Field
-            label="Mật khẩu mới"
-            hint="Tối thiểu 12 ký tự. Đổi xong, mọi thiết bị đang đăng nhập sẽ phải đăng nhập lại."
+            label={t('new_password')}
+            hint={t('at_least_12_characters_after_changing_all_signed')}
           >
             <Input
               value={password}
@@ -126,9 +126,9 @@ export function ForgotPassword({
               onSubmitEditing={submit}
             />
           </Field>
-          <Button label="Đổi mật khẩu" loading={busy} onPress={submit} />
+          <Button label={t('change_password')} loading={busy} onPress={submit} />
           <Button
-            label={wait > 0 ? `Gửi lại mã sau ${wait} giây` : 'Gửi lại mã'}
+            label={wait > 0 ? t('resend_code_in_p0_seconds', { p0: wait }) : t('resend_code')}
             variant="ghost"
             disabled={busy || wait > 0}
             onPress={send}
@@ -136,7 +136,7 @@ export function ForgotPassword({
         </>
       )}
       <Divider />
-      <Button label="Quay lại đăng nhập" variant="ghost" disabled={busy} onPress={onBack} />
+      <Button label={t('back_to_sign_in')} variant="ghost" disabled={busy} onPress={onBack} />
     </>
   );
 }

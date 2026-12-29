@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import {
   ApiError,
   pullAllChanges,
@@ -346,7 +347,7 @@ export class SessionSync extends Observable<SessionSyncState> {
         if (!this.getSnapshot().loaded) {
           await this.sync();
           if (!this.getSnapshot().loaded) {
-            throw this.getSnapshot().error ?? new ApiError('network', 'chưa đồng bộ được');
+            throw this.getSnapshot().error ?? new ApiError('network', t('not_synced_yet'));
           }
         }
         if (op.kind === 'restore') {

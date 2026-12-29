@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GradedImage } from '../color/GradedImage';
@@ -100,12 +101,12 @@ const MAX_WATERMARK = 60;
 /** Ô chữ đóng dấu, dùng chung cho xuất ảnh và chia sẻ để hai nơi nói cùng một điều. */
 export function WatermarkField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <Field label="Đóng dấu chữ (không bắt buộc)" hint="Hiện mờ ở góc dưới bên phải mỗi ảnh.">
+    <Field label={t('text_watermark_optional')} hint={t('shown_faintly_in_the_bottom_right_corner_of_each')}>
       <Input
         value={value}
         onChangeText={onChange}
-        placeholder="© Tên studio"
-        aria-label="Đóng dấu chữ, không bắt buộc"
+        placeholder={t('studio_name')}
+        aria-label={t('text_watermark_optional_2')}
         maxLength={MAX_WATERMARK}
       />
     </Field>

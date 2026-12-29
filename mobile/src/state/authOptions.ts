@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { AuthProviders, OidcAdapter, OIDCSignInRequest } from '../account/types';
 
 export interface ProviderState {
@@ -24,12 +25,12 @@ export function providerState(
   adapter: OidcAdapter | null,
 ): ProviderState {
   if (!adapter?.isAvailable(provider)) {
-    return { visible: false, enabled: false, reason: 'Bản ứng dụng này chưa kèm phương thức đăng nhập này.' };
+    return { visible: false, enabled: false, reason: t('this_build_does_not_include_this_sign_in_method') };
   }
   if (!server) {
-    return { visible: true, enabled: false, reason: loading ? '' : 'Chưa hỏi được máy chủ. Kiểm tra mạng.' };
+    return { visible: true, enabled: false, reason: loading ? '' : t('could_not_ask_the_server_check_your_network') };
   }
-  if (!server[provider]) return { visible: false, enabled: false, reason: 'Máy chủ này chưa bật.' };
+  if (!server[provider]) return { visible: false, enabled: false, reason: t('this_server_has_not_enabled_it') };
   return { visible: true, enabled: true, reason: '' };
 }
 

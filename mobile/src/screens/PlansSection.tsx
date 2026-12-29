@@ -1,3 +1,4 @@
+import { getLocale, t } from '../i18n';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { CurrentPlan, PurchaseOffer } from '../account/types';
@@ -23,14 +24,15 @@ export interface PlanActions {
 }
 
 const OUTCOME: Record<BuyOutcome, string | null> = {
-  active: 'Đã đổi sang gói mới. Dung lượng dùng được ngay.',
-  scheduled: 'Đã ghi nhận. Gói mới bắt đầu khi hết kỳ đang trả tiền; tới lúc đó bạn vẫn dùng gói hiện tại.',
-  inactive: 'Giao dịch này đã hết hạn hoặc đã được hoàn tiền nên không cộng thêm dung lượng.',
-  pending: 'Đang chờ duyệt thanh toán. Dung lượng tự được cộng khi App Store xác nhận.',
+  get active() { return t('switched_to_the_new_plan_storage_is_available_im'); },
+  get scheduled() { return t('recorded_the_new_plan_starts_when_the_current_pa'); },
+  get inactive() { return t('this_transaction_has_expired_or_was_refunded_so'); },
+  get pending() { return t('waiting_for_payment_approval_storage_is_added_au'); },
   cancelled: null,
 };
 
-const dateOf = (iso: string) => new Date(iso).toLocaleDateString('vi-VN');
+const dateOf = (iso: string) =>
+  new Date(iso).toLocaleDateString(getLocale() === 'en' ? 'en-US' : 'vi-VN');
 
 /**
  * Bảng gói. Guideline 3.1.2 buộc nói đủ TRƯỚC khi bấm mua: tên gói, thời hạn, giá mỗi
@@ -58,8 +60,8 @@ export function PlansSection({ plans, hasDrive }: { plans: PlanActions; hasDrive
   if (!plans.enabled) {
     return (
       <Notice tone="info">
-        Máy chủ này chưa bật bán gói dung lượng.
-        {hasDrive ? ' Bạn vẫn có thể dùng Google Drive của mình.' : ''}
+        {t('plan_sales_not_enabled_on_this_server')}
+        {hasDrive ? t('you_can_still_use_your_own_google_drive') : ''}
       </Notice>
     );
   }
@@ -68,18 +70,17 @@ export function PlansSection({ plans, hasDrive }: { plans: PlanActions; hasDrive
 
   return (
     <Card style={s.card}>
-      <SectionLabel>GÓI DUNG LƯỢNG</SectionLabel>
+      <SectionLabel>{t('storage_plans_section')}</SectionLabel>
 
       {plans.current.map(p => (
         <View key={p.platform} style={s.gap}>
-          <Text style={s.title}>Đang dùng gói {p.name}</Text>
+          <Text style={s.title}>{t('current_plan_p0', { p0: p.name })}</Text>
           {p.inGrace ? (
             <Notice tone="warning">
-              App Store chưa trừ được tiền kỳ mới. Hãy cập nhật cách thanh toán trước{' '}
-              {dateOf(p.expiresAt)} để giữ gói.
+              {t('app_store_could_not_charge_the_new_period_update_payment_method_before_p0_to_keep_the_plan', { p0: dateOf(p.expiresAt) })}
             </Notice>
           ) : (
-            <Text style={s.sub}>Kỳ hiện tại tới {dateOf(p.expiresAt)}.</Text>
+            <Text style={s.sub}>{t('current_period_ends_p0', { p0: dateOf(p.expiresAt) })}</Text>
           )}
         </View>
       ))}
@@ -91,12 +92,12 @@ export function PlansSection({ plans, hasDrive }: { plans: PlanActions; hasDrive
       {loading.error ? (
         <>
           <Notice tone="danger">{loading.error}</Notice>
-          <Button label="Thử lại" variant="secondary" onPress={load} />
+          <Button label={t('try_again')} variant="secondary" onPress={load} />
         </>
       ) : offers === null ? (
         <ActivityIndicator color={colors.textMuted} />
       ) : offers.length === 0 ? (
-        <Notice tone="info">App Store chưa trả về gói nào. Hãy thử lại sau.</Notice>
+        <Notice tone="info">{t('the_app_store_returned_no_plans_try_again_later')}</Notice>
       ) : (
         offers.map(o => {
           const active = plans.current.some(p => p.productId === o.id);
@@ -104,19 +105,22 @@ export function PlansSection({ plans, hasDrive }: { plans: PlanActions; hasDrive
             <View key={o.id} style={[s.offer, active && s.offerActive]}>
               <View style={s.row}>
                 <Text style={s.title}>hfoto {o.name}</Text>
-                {active ? <Pill label="ĐANG DÙNG" tone="accent" /> : null}
+                {active ? <Pill label={t('active')} tone="accent" /> : null}
               </View>
               <Text style={s.price}>
                 {o.priceLabel}
                 <Text style={s.sub}> / {periodLabel(o.period)}</Text>
               </Text>
               <Text style={s.sub}>
-                Thêm {o.name} lưu ảnh trên máy chủ hfoto, ngoài {formatBytes(plans.freeBytes)} miễn
-                phí. Gói {periodLabel(o.period)}, tự gia hạn.
+                {t('adds_p0_of_photo_storage_on_the_hfoto_server_on_top_of_p1_free_plan_p2_auto_renews', {
+                  p0: o.name,
+                  p1: formatBytes(plans.freeBytes),
+                  p2: periodLabel(o.period),
+                })}
               </Text>
               {active ? null : (
                 <Button
-                  label={plans.current.length > 0 ? `Chuyển sang ${o.name}` : `Mua gói ${o.name}`}
+                  label={plans.current.length > 0 ? t('switch_to_p0', { p0: o.name }) : t('buy_p0', { p0: o.name })}
                   disabled={busy}
                   onPress={() => act(async () => OUTCOME[await plans.buy(o.id)])}
                 />
@@ -128,24 +132,19 @@ export function PlansSection({ plans, hasDrive }: { plans: PlanActions; hasDrive
 
       {period ? (
         <Text style={s.sub}>
-          Tiền được trừ vào tài khoản Apple của bạn khi xác nhận mua. Gói tự gia hạn mỗi{' '}
-          {periodLabel(period)} với giá ở trên cho tới khi bạn huỷ. Huỷ ít nhất 24 giờ trước ngày gia
-          hạn để không bị trừ kỳ tiếp theo, trong Quản lý gói hoặc phần Đăng ký của Apple. Mỗi tài
-          khoản dùng một gói: gói mới thay gói cũ, không cộng dồn.
+          {t('payment_is_charged_to_your_apple_account_on_confirmation_the_plan_auto_renews_every_p0_at_the_price_above_until_you_cancel_cancel_at_least_24_hours_before_renewal_to_avoid_the_next_charge_in_manage_plan_or_your_apple_subscriptions_each_account_has_one_plan_a_new_plan_replaces_the_old_one_it_does_not_stack', { p0: periodLabel(period) })}
         </Text>
       ) : null}
       <Text style={s.sub}>
-        Khi gói kết thúc, ảnh đã lưu không bị xoá: bạn vẫn xem và tải về được. Nếu đang dùng quá mức
-        miễn phí thì chỉ không tải thêm ảnh mới lên.
-      </Text>
+        {t('when_the_plan_ends_stored_photos_are_not_deleted')}</Text>
 
       <View style={s.links}>
-        <Button label="Điều khoản sử dụng" variant="ghost" onPress={() => act(() => plans.openLegal('terms').then(() => null))} />
-        <Button label="Quyền riêng tư" variant="ghost" onPress={() => act(() => plans.openLegal('privacy').then(() => null))} />
+        <Button label={t('terms_of_use')} variant="ghost" onPress={() => act(() => plans.openLegal('terms').then(() => null))} />
+        <Button label={t('privacy')} variant="ghost" onPress={() => act(() => plans.openLegal('privacy').then(() => null))} />
       </View>
-      <Button label="Quản lý gói" variant="secondary" disabled={busy} onPress={() => act(() => plans.manage().then(() => null))} />
+      <Button label={t('manage_plan')} variant="secondary" disabled={busy} onPress={() => act(() => plans.manage().then(() => null))} />
       <Button
-        label="Khôi phục giao dịch"
+        label={t('restore_purchases')}
         variant="ghost"
         disabled={busy}
         onPress={() =>
@@ -153,8 +152,8 @@ export function PlansSection({ plans, hasDrive }: { plans: PlanActions; hasDrive
             const { cancelled, active } = await plans.restore();
             if (cancelled) return null;
             return active > 0
-              ? 'Đã khôi phục gói của bạn.'
-              : 'Apple ID này không có gói nào đang có hiệu lực.';
+              ? t('your_plan_has_been_restored')
+              : t('this_apple_id_has_no_active_plan');
           })
         }
       />

@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import type { SessionStatsMissing, StatBucket } from '../../api/client';
 
 /**
@@ -44,7 +45,7 @@ export function hourLabel(value: string): string {
 }
 
 export function ratingLabel(value: string): string {
-  return value === '0' ? 'Chưa chấm' : `${value} sao`;
+  return value === '0' ? t('unrated') : t('p0_stars', { p0: value });
 }
 
 export interface MissingRow {
@@ -56,11 +57,11 @@ export interface MissingRow {
 /** Đủ cả năm dòng kể cả khi bằng 0: dòng thiếu EXIF phải luôn hiện rõ ràng. */
 export function missingRows(m: SessionStatsMissing): MissingRow[] {
   return [
-    { key: 'noExif', label: 'Không có EXIF', count: m.noExif },
-    { key: 'lens', label: 'Thiếu ống kính', count: m.lens },
-    { key: 'focal', label: 'Thiếu tiêu cự', count: m.focal },
-    { key: 'iso', label: 'Thiếu ISO', count: m.iso },
-    { key: 'shutter', label: 'Thiếu tốc độ', count: m.shutter },
+    { key: 'noExif', label: t('no_exif'), count: m.noExif },
+    { key: 'lens', label: t('missing_lens'), count: m.lens },
+    { key: 'focal', label: t('missing_focal_length'), count: m.focal },
+    { key: 'iso', label: t('missing_iso'), count: m.iso },
+    { key: 'shutter', label: t('missing_shutter_speed'), count: m.shutter },
   ];
 }
 

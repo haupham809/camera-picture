@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Button } from '../../ui/components';
 import { colors, HIT_SIZE, radius, spacing, typography } from '../../ui/theme';
@@ -45,11 +46,11 @@ export function SelectionBar({
     <View style={s.wrap}>
       <View style={s.head}>
         <Text style={s.count} aria-live="polite">
-          {progress ? `Đang lưu ${progress.finished}/${progress.total}` : `Đã chọn ${count}/${total}`}
+          {progress ? t('saving_p0_p1', { p0: progress.finished, p1: progress.total }) : t('selected_p0_p1', { p0: count, p1: total })}
         </Text>
-        {onUndo && !progress ? <TextButton label="Hoàn tác" onPress={onUndo} /> : null}
-        <TextButton label="Chọn hết" onPress={onSelectAll} disabled={count === total} />
-        <TextButton label="Xong" onPress={onDone} />
+        {onUndo && !progress ? <TextButton label={t('undo')} onPress={onUndo} /> : null}
+        <TextButton label={t('select_all')} onPress={onSelectAll} disabled={count === total} />
+        <TextButton label={t('done')} onPress={onDone} />
       </View>
 
       <View style={s.row}>
@@ -58,7 +59,7 @@ export function SelectionBar({
             <Pressable
               key={n}
               role="button"
-              aria-label={n === 0 ? 'Xoá sao của các ảnh đã chọn' : `Chấm ${n} sao cho các ảnh đã chọn`}
+              aria-label={n === 0 ? t('clear_rating_of_selected_photos') : t('rate_selected_photos_p0_stars', { p0: n })}
               aria-disabled={locked}
               disabled={locked}
               onPress={() => onAction({ type: 'rate', rating: n })}
@@ -77,7 +78,7 @@ export function SelectionBar({
         </View>
         <IconButton
           icon="⚑"
-          label={allFlagged ? 'Bỏ cờ các ảnh đã chọn' : 'Gắn cờ các ảnh đã chọn'}
+          label={allFlagged ? t('unflag_selected_photos') : t('flag_selected_photos')}
           active={allFlagged}
           tint={colors.flagged}
           disabled={locked}
@@ -85,7 +86,7 @@ export function SelectionBar({
         />
         <IconButton
           icon="✕"
-          label={allRejected ? 'Bỏ loại các ảnh đã chọn' : 'Loại các ảnh đã chọn'}
+          label={allRejected ? t('unreject_selected_photos') : t('reject_selected_photos')}
           active={allRejected}
           tint={colors.rejected}
           disabled={locked}
@@ -95,14 +96,14 @@ export function SelectionBar({
 
       <View style={s.row}>
         <Button
-          label="Dán look"
+          label={t('paste_look')}
           variant="secondary"
           disabled={locked || !onPasteLook}
           onPress={onPasteLook}
           style={s.grow}
         />
         {onExport ? (
-          <Button label="Xuất ảnh" variant="secondary" disabled={locked} onPress={onExport} style={s.grow} />
+          <Button label={t('export_photos')} variant="secondary" disabled={locked} onPress={onExport} style={s.grow} />
         ) : null}
       </View>
     </View>

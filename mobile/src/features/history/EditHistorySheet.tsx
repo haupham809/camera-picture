@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -64,11 +65,11 @@ export function EditHistorySheet({
 
   return (
     <View style={s.backdrop}>
-      <Pressable style={s.scrim} onPress={onClose} accessibilityLabel="Đóng lịch sử chỉnh sửa" />
+      <Pressable style={s.scrim} onPress={onClose} accessibilityLabel={t('close_edit_history')} />
       <View style={[s.sheet, { maxHeight: Math.round(height * 0.75) }]}>
         <View style={s.head}>
-          <Text style={s.title}>Lịch sử chỉnh sửa</Text>
-          <Pressable onPress={onClose} style={s.close} accessibilityRole="button" accessibilityLabel="Đóng">
+          <Text style={s.title}>{t('edit_history')}</Text>
+          <Pressable onPress={onClose} style={s.close} accessibilityRole="button" accessibilityLabel={t('close')}>
             <Text style={s.closeText}>✕</Text>
           </Pressable>
         </View>
@@ -78,23 +79,22 @@ export function EditHistorySheet({
         {loading && entries.length === 0 ? (
           <View style={s.state}>
             <ActivityIndicator color={colors.textMuted} />
-            <Text style={s.muted}>Đang tải lịch sử…</Text>
+            <Text style={s.muted}>{t('loading_history')}</Text>
           </View>
         ) : error && entries.length === 0 ? (
           <View style={s.state}>
             <Notice tone="danger">{error}</Notice>
-            <Button label="Thử lại" variant="secondary" onPress={onRetry} />
+            <Button label={t('try_again')} variant="secondary" onPress={onRetry} />
           </View>
         ) : entries.length === 0 ? (
           <View style={s.state}>
-            <Text style={s.emptyTitle}>Chưa có phiên bản nào</Text>
+            <Text style={s.emptyTitle}>{t('no_versions_yet')}</Text>
             <Text style={s.muted}>
-              Mỗi lần đổi sao, cờ hoặc màu, phiên bản sẽ được lưu ở đây để khôi phục lại sau.
-            </Text>
+              {t('every_change_to_rating_flag_or_color_is_saved_he')}</Text>
           </View>
         ) : (
           <ScrollView style={s.list} contentContainerStyle={s.listContent}>
-            {loading ? <Text style={s.muted}>Đang cập nhật…</Text> : null}
+            {loading ? <Text style={s.muted}>{t('updating')}</Text> : null}
             {entries.map((entry, i) => {
               const older = entries[i + 1];
               const sum = summarizeVersion(entry, older, presets);
@@ -104,37 +104,35 @@ export function EditHistorySheet({
                 <View key={entry.id} style={s.row}>
                   <View style={s.rowHead}>
                     <Text style={s.when}>{relativeTime(entry.recordedAt, now)}</Text>
-                    {i === 0 ? <Pill label="Mới nhất" tone="accent" /> : null}
+                    {i === 0 ? <Pill label={t('newest')} tone="accent" /> : null}
                   </View>
                   <View style={s.tags}>
                     <Text style={[s.stars, !sum.stars && s.muted]} numberOfLines={1}>
-                      {sum.stars || 'Chưa chấm sao'}
+                      {sum.stars || t('unrated_2')}
                     </Text>
                     <Text style={s.preset} numberOfLines={1}>
                       {sum.preset}
                     </Text>
                     {sum.flags.map(f => (
-                      <Pill key={f} label={f} tone={f === 'Loại' ? 'danger' : 'warning'} />
+                      <Pill key={f} label={f} tone={f === t('reject') ? 'danger' : 'warning'} />
                     ))}
                   </View>
                   <Text style={s.changes}>
                     {sum.changes.length > 0
                       ? sum.changes.join(' · ')
                       : older
-                        ? 'Không đổi chỉnh màu'
-                        : 'Chưa chỉnh màu'}
+                        ? t('no_color_change')
+                        : t('not_color_graded')}
                   </Text>
 
                   {confirming ? (
                     <View style={s.confirm}>
                       <Text style={s.confirmText}>
-                        Khôi phục phiên bản này? Trạng thái hiện tại sẽ được thay, và bản khôi phục cũng
-                        nằm trong lịch sử để hoàn tác được.
-                      </Text>
+                        {t('restore_this_version_the_current_state_will_be_r')}</Text>
                       <View style={s.confirmBtns}>
-                        <Button label="Huỷ" variant="ghost" onPress={() => setConfirmingId(null)} />
+                        <Button label={t('cancel')} variant="ghost" onPress={() => setConfirmingId(null)} />
                         <Button
-                          label="Khôi phục"
+                          label={t('restore')}
                           loading={restoring}
                           onPress={() => {
                             setConfirmingId(null);
@@ -145,7 +143,7 @@ export function EditHistorySheet({
                     </View>
                   ) : (
                     <Button
-                      label={restoring ? 'Đang khôi phục…' : 'Khôi phục bản này'}
+                      label={restoring ? t('restoring') : t('restore_this_version')}
                       variant="secondary"
                       loading={restoring}
                       disabled={!!restoringId && !restoring}

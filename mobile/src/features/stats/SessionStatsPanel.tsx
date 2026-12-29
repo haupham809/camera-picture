@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { SessionStats, StatBucket } from '../../api/client';
 import { Button, Card, Notice } from '../../ui/components';
@@ -39,10 +40,10 @@ export function SessionStatsPanel({
         {error ? (
           <View style={s.gap}>
             <Notice tone="danger">{error}</Notice>
-            <Button label="Thử lại" variant="secondary" onPress={onRetry} />
+            <Button label={t('try_again')} variant="secondary" onPress={onRetry} />
           </View>
         ) : (
-          <Text style={s.muted}>{loading || !loaded ? 'Đang tải thống kê…' : 'Chưa có thống kê.'}</Text>
+          <Text style={s.muted}>{loading || !loaded ? t('loading_stats') : t('no_statistics_yet')}</Text>
         )}
       </View>
     );
@@ -56,55 +57,53 @@ export function SessionStatsPanel({
       {error ? (
         <View style={s.gap}>
           <Notice tone="danger">{error}</Notice>
-          <Button label="Thử lại" variant="secondary" onPress={onRetry} />
+          <Button label={t('try_again')} variant="secondary" onPress={onRetry} />
         </View>
       ) : null}
 
       <Card style={s.gap}>
-        <Text style={s.title}>Tổng quan</Text>
+        <Text style={s.title}>{t('overview')}</Text>
         {stats.total === 0 ? (
-          <Text style={s.muted}>Buổi chụp chưa có ảnh nào.</Text>
+          <Text style={s.muted}>{t('this_session_has_no_photos_yet')}</Text>
         ) : (
           <>
             <View style={s.keepRow}>
               <Text style={s.keepRate}>{formatKeepRate(stats.keepRate)}</Text>
               <View style={s.keepMain}>
-                <Text style={s.keepTitle}>{`Giữ ${stats.kept}/${stats.total} ảnh`}</Text>
-                <Text style={s.muted}>{`Đã loại ${stats.rejected} · Gắn cờ ${stats.flagged}`}</Text>
+                <Text style={s.keepTitle}>{t('kept_p0_p1_photos', { p0: stats.kept, p1: stats.total })}</Text>
+                <Text style={s.muted}>{t('rejected_p0_flagged_p1', { p0: stats.rejected, p1: stats.flagged })}</Text>
               </View>
             </View>
             <Text style={s.hint}>
-              Giữ = ảnh chưa xoá và không bị đánh dấu loại. Số sao và cờ không làm ảnh bị loại.
-            </Text>
+              {t('kept_photos_not_deleted_and_not_marked_rejected')}</Text>
           </>
         )}
       </Card>
 
-      <BarSection title="Theo số sao" buckets={stats.byRating} labelOf={ratingLabel} emptyText="Chưa có ảnh." />
-      <BarSection title="Theo giờ chụp (UTC)" buckets={hourRows} labelOf={hourLabel} emptyText="Chưa có ảnh." />
-      <BarSection title="Theo ống kính" buckets={stats.byLens} emptyText="Chưa có ảnh nào báo ống kính." />
-      <BarSection title="Theo tiêu cự" buckets={stats.byFocal} emptyText="Chưa có ảnh nào báo tiêu cự." />
-      <BarSection title="Theo ISO" buckets={stats.byISO} emptyText="Chưa có ảnh nào báo ISO." />
+      <BarSection title={t('by_rating')} buckets={stats.byRating} labelOf={ratingLabel} emptyText={t('no_photos')} />
+      <BarSection title={t('by_capture_hour_utc')} buckets={hourRows} labelOf={hourLabel} emptyText={t('no_photos')} />
+      <BarSection title={t('by_lens')} buckets={stats.byLens} emptyText={t('no_photos_report_a_lens')} />
+      <BarSection title={t('by_focal_length')} buckets={stats.byFocal} emptyText={t('no_photos_report_a_focal_length')} />
+      <BarSection title="Theo ISO" buckets={stats.byISO} emptyText={t('no_photos_report_iso')} />
       <BarSection
-        title="Theo tốc độ màn trập"
+        title={t('by_shutter_speed')}
         buckets={stats.byShutter}
-        emptyText="Chưa có ảnh nào báo tốc độ."
+        emptyText={t('no_photos_report_shutter_speed')}
       />
 
       <Card style={[s.gap, missingAny ? s.missingCard : null]}>
-        <Text style={s.sectionTitle}>Ảnh thiếu EXIF / thông số</Text>
+        <Text style={s.sectionTitle}>{t('photos_missing_exif_metadata')}</Text>
         {missing.map(r => (
           <View key={r.key} style={s.row}>
             <Text style={s.label}>{r.label}</Text>
-            <Text style={[s.count, r.count > 0 && s.countWarn]}>{`${r.count} ảnh`}</Text>
+            <Text style={[s.count, r.count > 0 && s.countWarn]}>{t('p0_photos', { p0: r.count })}</Text>
           </View>
         ))}
         <Text style={s.hint}>
-          Các dòng đếm độc lập: một ảnh có thể thiếu nhiều thông số. Ảnh thiếu không được đoán giá trị.
-        </Text>
+          {t('rows_count_independently_one_photo_can_miss_seve')}</Text>
       </Card>
 
-      {loading ? <Text style={s.muted}>Đang làm mới…</Text> : null}
+      {loading ? <Text style={s.muted}>{t('refreshing')}</Text> : null}
     </ScrollView>
   );
 }

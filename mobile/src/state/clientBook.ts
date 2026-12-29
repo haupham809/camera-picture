@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import {
   toApiError,
   type ApiError,
@@ -232,23 +233,23 @@ export function cleanClientInput(input: ClientInput): ClientInput {
  */
 export function clientProblem(input: ClientInput): string | null {
   const name = input.name.trim();
-  if (!name) return 'Hãy nhập tên khách.';
-  if ([...name].length > MAX_NAME) return `Tên khách dài tối đa ${MAX_NAME} ký tự.`;
+  if (!name) return t('please_enter_the_client_name');
+  if ([...name].length > MAX_NAME) return t('client_name_is_at_most_p0_characters', { p0: MAX_NAME });
 
   const phone = input.phone.trim();
   if (phone) {
-    if ([...phone].length > 40) return 'Số điện thoại quá dài.';
-    if (!/^[0-9+\-.() ]+$/.test(phone)) return 'Số điện thoại chỉ gồm chữ số và các dấu + - . ( ).';
+    if ([...phone].length > 40) return t('phone_number_is_too_long');
+    if (!/^[0-9+\-.() ]+$/.test(phone)) return t('phone_number_may_only_contain_digits_and_the_cha');
     const digits = phone.replace(/[^0-9]/g, '');
-    if (digits.length < 7 || digits.length > 15) return 'Số điện thoại phải có từ 7 đến 15 chữ số.';
+    if (digits.length < 7 || digits.length > 15) return t('phone_number_must_have_7_to_15_digits');
   }
 
   const email = input.email.trim();
   if (email) {
-    if (email.length > 254) return 'Email quá dài.';
-    if (!/^[^\s@<>(),;:]+@[^\s@<>(),;:]+\.[^\s@<>(),;:]+$/.test(email)) return 'Email không hợp lệ.';
+    if (email.length > 254) return t('email_is_too_long');
+    if (!/^[^\s@<>(),;:]+@[^\s@<>(),;:]+\.[^\s@<>(),;:]+$/.test(email)) return t('invalid_email');
   }
 
-  if ([...input.note.trim()].length > MAX_NOTE) return `Ghi chú dài tối đa ${MAX_NOTE} ký tự.`;
+  if ([...input.note.trim()].length > MAX_NOTE) return t('notes_are_at_most_p0_characters', { p0: MAX_NOTE });
   return null;
 }

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { can } from '../capture/types';
@@ -160,7 +161,7 @@ export function TetherScreen({
   return (
     <View style={s.wrap}>
       <View style={s.header}>
-        <Pressable onPress={onBack} style={s.backBtn} accessibilityLabel="Quay lại">
+        <Pressable onPress={onBack} style={s.backBtn} accessibilityLabel={t('back')}>
           <Text style={s.back}>‹</Text>
         </Pressable>
         <View style={s.headerMain}>
@@ -168,20 +169,20 @@ export function TetherScreen({
             {title}
           </Text>
           <Text style={s.sub}>
-            {tiles.length} ảnh
+            {t('p0_photos_simple', { p0: tiles.length })}
           </Text>
         </View>
         {tools && !selecting ? (
           <View style={s.tools}>
             <IconButton
               icon="⧩"
-              label="Lọc và sắp xếp"
+              label={t('filter_and_sort')}
               active={panel === 'filter' || isFiltering(filter)}
               onPress={() => setPanel(p => (p === 'filter' ? null : 'filter'))}
             />
             <IconButton
               icon="☑"
-              label="Chọn nhiều ảnh"
+              label={t('select_multiple_photos')}
               disabled={order.length === 0}
               onPress={() => {
                 setPanel(null);
@@ -190,7 +191,7 @@ export function TetherScreen({
             />
             <IconButton
               icon="⋯"
-              label="Công cụ khác"
+              label={t('other_tools')}
               active={panel === 'menu'}
               onPress={() => setPanel(p => (p === 'menu' ? null : 'menu'))}
             />
@@ -202,32 +203,32 @@ export function TetherScreen({
         <View style={s.menu}>
           {tether?.available ? (
             <MenuItem
-              label="Nhập ảnh có sẵn trên thẻ"
+              label={t('import_photos_on_card')}
               off={!tether.camera || !can(tether.camera, 'storageBrowse')}
-              why={tether.camera ? 'Máy ảnh này không cho duyệt thẻ.' : 'Kết nối máy ảnh trước.'}
+              why={tether.camera ? t('this_camera_does_not_allow_card_browsing') : t('connect_a_camera_first')}
               onPress={openMenuItem(tools.onImport)}
             />
           ) : null}
           <MenuItem
-            label="Gợi ý chọn ảnh"
+            label={t('culling_suggestions')}
             off={tools.off.culling}
             onPress={openMenuItem(tools.onSuggest)}
           />
           <MenuItem
-            label={tools.submitted ? `Chia sẻ cho khách (${tools.submitted} link đã chốt ảnh)` : 'Chia sẻ cho khách'}
+            label={tools.submitted ? t('share_with_client_p0_links_finalized', { p0: tools.submitted }) : t('share_with_client')}
             off={tools.off.shares}
             onPress={openMenuItem(tools.onShare)}
           />
           <MenuItem
-            label="Thống kê buổi chụp"
+            label={t('session_statistics')}
             onPress={openMenuItem(tools.onStats)}
           />
           <MenuItem
-            label="Đổi tên hàng loạt"
+            label={t('batch_rename')}
             onPress={openMenuItem(tools.onRename)}
           />
           <MenuItem
-            label="Xuất ảnh của buổi chụp"
+            label={t('export_session_photos')}
             off={tools.sidecars ? undefined : tools.off.export}
             onPress={openMenuItem(() => tools.onExport(null))}
           />
@@ -244,13 +245,13 @@ export function TetherScreen({
       {/* Bộ lọc đang bật mà không nói thì ảnh vừa chụp "biến mất" không lý do. */}
       {tools && isFiltering(filter) ? (
         <View style={s.filtering}>
-          <Text style={s.filteringText}>{`${filter.only?.label ?? 'Đang lọc'}: ${visible.length}/${tiles.length} ảnh`}</Text>
+          <Text style={s.filteringText}>{t('p0_p1_p2_photos', { p0: filter.only?.label ?? t('filtered'), p1: visible.length, p2: tiles.length })}</Text>
           <Pressable
             onPress={() => tools.onFilterChange({ ...DEFAULT_FILTER, sort: filter.sort })}
             accessibilityRole="button"
             style={s.textBtn}
           >
-            <Text style={s.link}>Bỏ lọc</Text>
+            <Text style={s.link}>{t('clear_filter')}</Text>
           </Pressable>
         </View>
       ) : null}
@@ -267,7 +268,7 @@ export function TetherScreen({
             {cam.battery !== undefined ? (
               <Pill label={`Pin ${cam.battery}%`} tone={cam.battery < 20 ? 'warning' : 'neutral'} />
             ) : null}
-            <Pill label="RAW trên thẻ" tone="warning" />
+            <Pill label={t('raw_on_card')} tone="warning" />
           </>
         ) : (
           <Pill label={disconnectedLabel(tether)} tone="warning" dot />
@@ -279,9 +280,7 @@ export function TetherScreen({
       {demo ? (
         <View style={s.panel}>
           <Notice>
-            Chế độ dùng thử: máy ảnh và ảnh "DÙNG THỬ" là mô phỏng, không phải máy ảnh của bạn. Tắt
-            trong Cài đặt.
-          </Notice>
+            {t('trial_mode_the_camera_and_trial_photos_are_simul')}</Notice>
         </View>
       ) : null}
 
@@ -309,14 +308,14 @@ export function TetherScreen({
           tiles.length > 0 ? (
             <EmptyState
               icon="⧩"
-              title="Không có ảnh nào khớp bộ lọc"
-              body={`Buổi chụp có ${tiles.length} ảnh. Bỏ lọc để xem lại tất cả.`}
+              title={t('no_photos_match_the_filter')}
+              body={t('this_session_has_p0_photos_clear_the_filter_to_s', { p0: tiles.length })}
             />
           ) : (
             <EmptyState
               icon="◌"
-              title="Chưa có ảnh nào"
-              body="Bấm máy để ảnh chảy về đây. Ảnh hiện ra dưới một giây; file RAW vẫn ở lại trên thẻ."
+              title={t('no_photos_yet')}
+              body={t('press_the_shutter_and_photos_will_arrive_here_th')}
             />
           )
         }
@@ -342,7 +341,7 @@ export function TetherScreen({
               }
               role={selecting ? 'checkbox' : 'button'}
               aria-checked={selecting ? isPicked : undefined}
-              accessibilityLabel={isWaiting ? `${item.filename}, đang chờ gửi` : item.filename}
+              accessibilityLabel={isWaiting ? t('p0_waiting_to_send', { p0: item.filename }) : item.filename}
               style={({ pressed }) => pressed && !isWaiting && { opacity: 0.7 }}
             >
               <GradedImage
@@ -360,7 +359,7 @@ export function TetherScreen({
                   cần biết tấm nào vừa vào để không nhầm với tấm cũ. */}
               {item.id === newestId ? (
                 <View style={s.newest}>
-                  <Text style={s.newestText}>MỚI</Text>
+                  <Text style={s.newestText}>{t('new_pill')}</Text>
                 </View>
               ) : null}
               {item.rejected ? <View style={[s.mark, { backgroundColor: colors.rejected }]} /> : null}
@@ -417,7 +416,7 @@ export function TetherScreen({
           <Pressable
             onPress={() => void tether.triggerShutter()}
             accessibilityRole="button"
-            accessibilityLabel="Chụp"
+            accessibilityLabel={t('shoot')}
             style={({ pressed }) => [s.shutter, pressed && { opacity: 0.6 }]}
           >
             <View style={s.shutterCore} />
@@ -475,7 +474,7 @@ function mergeTiles(
 function MenuItem({
   label,
   off,
-  why = 'Máy chủ chưa bật tính năng này.',
+  why = t('the_server_has_not_enabled_this_feature'),
   onPress,
 }: {
   label: string;
@@ -499,41 +498,41 @@ function MenuItem({
 }
 
 function disconnectedLabel(tether: Tether | undefined): string {
-  if (!tether) return 'Chưa kết nối máy ảnh';
-  if (!tether.available) return 'Thiết bị này chưa hỗ trợ tether';
-  if (tether.connectingId) return 'Đang kết nối…';
-  if (tether.reconnecting) return 'Mất kết nối — đang tìm lại máy ảnh';
-  return 'Chưa kết nối máy ảnh';
+  if (!tether) return t('no_camera_connected_2');
+  if (!tether.available) return t('this_device_does_not_support_tethering');
+  if (tether.connectingId) return t('connecting');
+  if (tether.reconnecting) return t('disconnected_searching_for_the_camera_again');
+  return t('no_camera_connected_2');
 }
 
 /** Báo nhẹ rằng app đang nhận thay đổi ngay hay phải chờ lượt hỏi định kỳ. */
 function UpdatesPill({ status }: { status: FeedStatus }) {
-  if (status === 'live') return <Pill label="Trực tiếp" tone="success" dot />;
-  if (status === 'retrying') return <Pill label="Đang nối lại cập nhật" tone="warning" dot />;
-  if (status === 'off') return <Pill label="Cập nhật mỗi 20 giây" />;
+  if (status === 'live') return <Pill label={t('live')} tone="success" dot />;
+  if (status === 'retrying') return <Pill label={t('reconnecting_updates')} tone="warning" dot />;
+  if (status === 'off') return <Pill label={t('updates_every_20_seconds')} />;
   return null;
 }
 
 function SyncPills({ tether }: { tether: Tether }) {
   const waiting = tether.pendingCount - tether.rejectedCount;
   const pills: ReactNode[] = [];
-  if (tether.recovering) pills.push(<Pill key="card" label="Đang kiểm tra thẻ nhớ" />);
+  if (tether.recovering) pills.push(<Pill key="card" label={t('checking_memory_card')} />);
   if (waiting > 0) {
     pills.push(
       <Pill
         key="wait"
-        label={tether.offline ? `Mất mạng · ${waiting} ảnh chờ gửi` : `${waiting} ảnh chờ gửi`}
+        label={tether.offline ? t('offline_p0_photos_waiting_to_send', { p0: waiting }) : t('p0_photos_waiting_to_send', { p0: waiting })}
         tone={tether.offline ? 'warning' : 'neutral'}
       />,
     );
   } else if (tether.offline) {
-    pills.push(<Pill key="net" label="Mất mạng" tone="warning" />);
+    pills.push(<Pill key="net" label={t('offline')} tone="warning" />);
   }
   if (tether.rejectedCount > 0) {
-    pills.push(<Pill key="bad" label={`${tether.rejectedCount} ảnh bị từ chối`} tone="danger" />);
+    pills.push(<Pill key="bad" label={t('p0_photos_rejected', { p0: tether.rejectedCount })} tone="danger" />);
   }
   if (tether.uploadingCount > 0) {
-    pills.push(<Pill key="up" label={`Đang tải ${tether.uploadingCount} preview`} />);
+    pills.push(<Pill key="up" label={t('loading_p0_previews', { p0: tether.uploadingCount })} />);
   }
   return <>{pills}</>;
 }
@@ -544,9 +543,7 @@ function TetherPanel({ tether }: { tether: Tether }) {
     return (
       <View style={s.panel}>
         <Notice tone="info">
-          Thiết bị này chưa nhận ảnh trực tiếp từ máy ảnh được. Bạn vẫn xem và chỉnh được mọi ảnh đã
-          đồng bộ từ thiết bị khác.
-        </Notice>
+          {t('this_device_cannot_receive_photos_directly_from')}</Notice>
       </View>
     );
   }
@@ -559,9 +556,7 @@ function TetherPanel({ tether }: { tether: Tether }) {
       {tether.error ? <Notice tone="danger">{tether.error}</Notice> : null}
       {tether.previewNeedsFullDownload ? (
         <Notice>
-          Máy ảnh này phải tải cả file RAW mới xem trước được, nên ô ảnh để trống. App không tự tải
-          để tránh đầy bộ nhớ.
-        </Notice>
+          {t('this_camera_must_download_the_raw_file_before_it')}</Notice>
       ) : null}
 
       {/* Đang tự nối lại vẫn cho chọn máy khác: thân máy chính có thể đã hết pin. */}
@@ -575,7 +570,7 @@ function TetherPanel({ tether }: { tether: Tether }) {
                 <Text style={typography.caption}>{c.transport === 'wifi' ? 'Wi-Fi' : 'USB-C'}</Text>
               </View>
               <Button
-                label="Kết nối"
+                label={t('connect')}
                 loading={tether.connectingId === c.id}
                 disabled={tether.connectingId !== null}
                 onPress={() => void tether.connect(c.id)}
@@ -585,18 +580,17 @@ function TetherPanel({ tether }: { tether: Tether }) {
         : null}
       {picking && tether.discovering && tether.cameras.length === 0 ? (
         <Text style={typography.caption}>
-          Đang tìm máy ảnh… Bật máy và cắm cáp USB-C, hoặc nối vào Wi-Fi của máy ảnh.
-        </Text>
+          {t('searching_for_a_camera_turn_it_on_and_plug_in_a')}</Text>
       ) : null}
       {/* Cả khi đang tự nối lại: máy ảnh có thể đã nhận địa chỉ IP khác. */}
       {!tether.camera ? <ManualAddress tether={tether} /> : null}
 
       {canRetry || tether.camera ? (
         <View style={s.actions}>
-          {canRetry ? <Button label="Thử lại" variant="secondary" onPress={tether.retry} /> : null}
+          {canRetry ? <Button label={t('try_again')} variant="secondary" onPress={tether.retry} /> : null}
           {tether.camera ? (
             <Button
-              label="Ngắt kết nối"
+              label={t('disconnect')}
               variant="ghost"
               onPress={() => void tether.disconnect()}
             />

@@ -1,3 +1,4 @@
+import { localeTag, t } from '../i18n';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, Field, Input, Notice, Pill, SectionLabel } from '../ui/components';
@@ -42,9 +43,9 @@ export interface StudioActions {
 }
 
 const ROLE_LABEL: Record<StudioRole, string> = {
-  owner: 'Chủ studio',
-  editor: 'Chỉnh ảnh',
-  viewer: 'Chỉ xem',
+  get owner() { return t('studio_owner'); },
+  get editor() { return t('editor'); },
+  get viewer() { return t('viewer'); },
 };
 
 function memberLabel(m: StudioMember): string {
@@ -58,7 +59,7 @@ function formatDay(iso?: string): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('vi-VN');
+  return d.toLocaleDateString(localeTag());
 }
 
 /**
@@ -86,11 +87,9 @@ export function StudioSection({
 
   return (
     <Card style={s.card}>
-      <SectionLabel>STUDIO / NHÓM</SectionLabel>
+      <SectionLabel>{t('studio_team_section')}</SectionLabel>
       <Text style={s.body}>
-        Mời đồng nghiệp bằng link. Chủ studio quản lý thành viên; người chỉnh ảnh sửa được buổi chụp,
-        ảnh, preset, album và xuất ảnh; người chỉ xem chỉ đọc.
-      </Text>
+        {t('invite_colleagues_by_link_the_studio_owner_manag')}</Text>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {notice ? <Notice tone="info">{notice}</Notice> : null}
 
@@ -98,18 +97,18 @@ export function StudioSection({
       {studio.error ? (
         <>
           <Notice tone="danger">{studio.error}</Notice>
-          <Button label="Thử lại" variant="secondary" onPress={studio.onRetry} />
+          <Button label={t('try_again')} variant="secondary" onPress={studio.onRetry} />
         </>
       ) : null}
 
       {studio.loaded ? (
         <>
           <View style={s.roleRow}>
-            <Text style={s.sub}>Vai trò của bạn</Text>
+            <Text style={s.sub}>{t('your_role')}</Text>
             {studio.role ? <Pill label={ROLE_LABEL[studio.role]} tone={studio.role === 'viewer' ? 'accent' : 'success'} /> : null}
           </View>
 
-          <SectionLabel>THÀNH VIÊN</SectionLabel>
+          <SectionLabel>{t('members_section')}</SectionLabel>
           {studio.members.map(m => {
             const isSelf = m.userId === me;
             const isAnchor = m.userId === studio.ownerId;
@@ -119,7 +118,7 @@ export function StudioSection({
                   <Text style={s.name}>{memberLabel(m)}</Text>
                   <Pill label={ROLE_LABEL[m.role]} tone={m.role === 'owner' ? 'success' : m.role === 'editor' ? 'accent' : 'warning'} />
                 </View>
-                {m.joinedAt ? <Text style={s.meta}>Tham gia {formatDay(m.joinedAt)}</Text> : null}
+                {m.joinedAt ? <Text style={s.meta}>{t('joined_p0', { p0: formatDay(m.joinedAt) })}</Text> : null}
                 {manage && !isSelf ? (
                   <View style={s.actions}>
                     {(['editor', 'viewer', 'owner'] as const)
@@ -131,7 +130,7 @@ export function StudioSection({
                           onPress={() => void run(() => studio.changeRole(m.userId, r))}
                           style={s.chip}
                         >
-                          <Text style={s.chipText}>Đặt {ROLE_LABEL[r].toLowerCase()}</Text>
+                          <Text style={s.chipText}>{t('set_p0', { p0: ROLE_LABEL[r].toLowerCase() })}</Text>
                         </Pressable>
                       ))}
                     {!isAnchor && m.role !== 'owner' ? (
@@ -140,7 +139,7 @@ export function StudioSection({
                         onPress={() => void run(() => studio.transferOwnership(m.userId))}
                         style={s.chip}
                       >
-                        <Text style={s.chipText}>Chuyển quyền chủ</Text>
+                        <Text style={s.chipText}>{t('transfer_ownership')}</Text>
                       </Pressable>
                     ) : null}
                     {!isAnchor ? (
@@ -149,7 +148,7 @@ export function StudioSection({
                         onPress={() => void run(() => studio.removeMember(m.userId))}
                         style={[s.chip, s.chipDanger]}
                       >
-                        <Text style={[s.chipText, s.dangerText]}>Xoá</Text>
+                        <Text style={[s.chipText, s.dangerText]}>{t('delete')}</Text>
                       </Pressable>
                     ) : null}
                   </View>
@@ -160,7 +159,7 @@ export function StudioSection({
 
           {manage ? (
             <>
-              <SectionLabel>LỜI MỜI</SectionLabel>
+              <SectionLabel>{t('invites_section')}</SectionLabel>
               <View style={s.actions}>
                 {(['editor', 'viewer'] as const).map(r => (
                   <Pressable
@@ -174,7 +173,7 @@ export function StudioSection({
                 ))}
               </View>
               <Button
-                label="Tạo link mời"
+                label={t('create_invite_link')}
                 variant="secondary"
                 loading={busy}
                 onPress={() =>
@@ -187,11 +186,11 @@ export function StudioSection({
                 }
               />
               {created ? (
-                <Field label="Link mời (chỉ hiện một lần)" hint="Hạn 7 ngày, dùng 1 lần. Gửi link này cho đồng nghiệp.">
+                <Field label={t('invite_link_shown_only_once')} hint={t('valid_for_7_days_single_use_send_this_link_to_a')}>
                   <Text selectable style={s.link}>{created.url}</Text>
                   {copyText ? (
                     <Button
-                      label={copied ? 'Đã chép' : 'Chép link'}
+                      label={copied ? t('copied') : t('copy_link')}
                       variant="ghost"
                       onPress={() =>
                         void copyText(created.url).then(() => {
@@ -203,16 +202,16 @@ export function StudioSection({
                 </Field>
               ) : null}
               {studio.invites.length === 0 ? (
-                <Text style={s.meta}>Chưa có lời mời nào.</Text>
+                <Text style={s.meta}>{t('no_invites_yet')}</Text>
               ) : (
                 studio.invites.map(inv => (
                   <View key={inv.id} style={s.row}>
                     <View style={s.rowHead}>
                       <Text style={s.name}>{ROLE_LABEL[inv.role]}</Text>
-                      <Pill label={inv.active ? 'còn hiệu lực' : 'hết hiệu lực'} tone={inv.active ? 'success' : 'warning'} />
+                      <Pill label={inv.active ? t('active_2') : t('expired_2')} tone={inv.active ? 'success' : 'warning'} />
                     </View>
                     <Text style={s.meta}>
-                      Hết hạn {formatDay(inv.expiresAt)} · dùng {inv.uses}/{inv.maxUses}
+                      {t('expires_p0_used_p1_p2', { p0: formatDay(inv.expiresAt), p1: inv.uses, p2: inv.maxUses })}
                     </Text>
                     {inv.active ? (
                       <Pressable
@@ -220,7 +219,7 @@ export function StudioSection({
                         onPress={() => void run(() => studio.revokeInvite(inv.id))}
                         style={[s.chip, s.chipDanger]}
                       >
-                        <Text style={[s.chipText, s.dangerText]}>Thu hồi</Text>
+                        <Text style={[s.chipText, s.dangerText]}>{t('revoke')}</Text>
                       </Pressable>
                     ) : null}
                   </View>
@@ -229,8 +228,8 @@ export function StudioSection({
             </>
           ) : null}
 
-          <SectionLabel>NHẬN LỜI MỜI</SectionLabel>
-          <Field label="Link hoặc mã mời" hint="Dán link mời bạn nhận được để vào studio của nhóm.">
+          <SectionLabel>{t('accept_invite_section')}</SectionLabel>
+          <Field label={t('invite_link_or_code')} hint={t('paste_an_invite_link_you_received_to_join_the_te')}>
             <Input
               value={acceptInput}
               onChangeText={setAcceptInput}
@@ -239,7 +238,7 @@ export function StudioSection({
               placeholder="https://…/studio/invite/…"
             />
             <Button
-              label="Nhận lời mời"
+              label={t('accept_invite')}
               variant="secondary"
               disabled={busy || !acceptInput.trim()}
               loading={busy}
@@ -248,7 +247,7 @@ export function StudioSection({
                   setNotice(null);
                   await studio.acceptInvite(acceptInput.trim());
                   setAcceptInput('');
-                  setNotice('Đã tham gia studio.');
+                  setNotice(t('joined_the_studio'));
                 })
               }
             />

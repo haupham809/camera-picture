@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import {
   toApiError,
   type AlbumBranding,
@@ -22,7 +23,7 @@ export function validateAccent(input: string): string | null {
 }
 
 export function accentProblem(input: string): string | null {
-  return validateAccent(input) === null ? 'Màu nhấn phải có dạng #rrggbb (ví dụ #4c8dff).' : null;
+  return validateAccent(input) === null ? t('brand_accent_problem') : null;
 }
 
 function parseHex(hex: string): [number, number, number] | null {
@@ -183,7 +184,7 @@ export class AlbumBrandingStore extends Observable<AlbumBrandingState> {
   /** Lưu tên/màu/lời chào; NÉM lỗi để form giữ nội dung người dùng vừa nhập. */
   async save(input: AlbumBrandingInput): Promise<AlbumBranding> {
     const accent = validateAccent(input.accent);
-    if (accent === null) throw new Error('Màu nhấn phải có dạng #rrggbb (ví dụ #4c8dff).');
+    if (accent === null) throw new Error(t('brand_accent_problem'));
     const mine = ++this.generation;
     this.set({ saving: true, error: null });
     try {

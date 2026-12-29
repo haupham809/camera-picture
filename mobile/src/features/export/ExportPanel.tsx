@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
@@ -15,38 +16,40 @@ import { ExportRecipesCard, type ExportRecipesActions } from './ExportRecipesCar
 import { summarize, type PollOutcome, type TrackedJob } from './jobs';
 
 /** 0 đứng thay cho "giữ nguyên", vì ChipGroup cần một giá trị thật. */
-const SIZES = [
-  { value: 2048, label: 'Mạng xã hội', a11y: 'Mạng xã hội, cạnh dài 2048 pixel' },
-  { value: 4096, label: 'Lớn', a11y: 'Lớn, cạnh dài 4096 pixel' },
-  { value: 0, label: 'Giữ nguyên', a11y: 'Giữ nguyên kích thước nguồn' },
+const sizeOptions = () => [
+  { value: 2048, label: t('social_media'), a11y: t('social_media_long_edge_2048_pixels') },
+  { value: 4096, label: t('large'), a11y: t('large_long_edge_4096_pixels') },
+  { value: 0, label: t('original_size'), a11y: t('keep_original_source_size') },
 ] as const;
 
-const QUALITY = [
-  { value: 80, label: 'Nhẹ 80' },
-  { value: 90, label: 'Tốt 90' },
-  { value: 95, label: 'Cao 95' },
+const qualityOptions = () => [
+  { value: 80, label: t('light_80') },
+  { value: 90, label: t('good_90') },
+  { value: 95, label: t('high_95') },
 ] as const;
 
-const RATINGS = [
-  { value: 0, label: 'Mọi ảnh' },
-  { value: 3, label: '3★+', a11y: 'Từ 3 sao' },
-  { value: 4, label: '4★+', a11y: 'Từ 4 sao' },
-  { value: 5, label: '5★', a11y: '5 sao' },
+const ratingOptions = () => [
+  { value: 0, label: t('all_photos') },
+  { value: 3, label: '3★+', a11y: t('from_3_stars') },
+  { value: 4, label: '4★+', a11y: t('from_4_stars') },
+  { value: 5, label: '5★', a11y: t('five_stars_a11y') },
 ] as const;
 
-const COLUMNS = [
-  { value: 2, label: '2 cột' },
-  { value: 4, label: '4 cột' },
-  { value: 6, label: '6 cột' },
-  { value: 8, label: '8 cột' },
+const columnOptions = () => [
+  { value: 2, label: t('n_2_columns') },
+  { value: 4, label: t('n_4_columns') },
+  { value: 6, label: t('n_6_columns') },
+  { value: 8, label: t('n_8_columns') },
 ] as const;
 
-const STATUS: Record<TrackedJob['status'], { label: string; tone: 'neutral' | 'accent' | 'success' | 'danger' | 'warning' }> = {
-  queued: { label: 'Đang chờ', tone: 'neutral' },
-  running: { label: 'Đang xuất', tone: 'accent' },
-  done: { label: 'Xong', tone: 'success' },
-  failed: { label: 'Lỗi', tone: 'danger' },
-  lost: { label: 'Không rõ', tone: 'warning' },
+const statusInfo = (status: TrackedJob['status']): { label: string; tone: 'neutral' | 'accent' | 'success' | 'danger' | 'warning' } => {
+  switch (status) {
+    case 'queued': return { label: t('waiting'), tone: 'neutral' };
+    case 'running': return { label: t('exporting'), tone: 'accent' };
+    case 'done': return { label: t('done'), tone: 'success' };
+    case 'failed': return { label: t('error'), tone: 'danger' };
+    case 'lost': return { label: t('unknown'), tone: 'warning' };
+  }
 };
 
 export interface DeviceActions {
@@ -144,35 +147,33 @@ export function ExportPanel({
   return (
     <ScrollView style={s.wrap} contentContainerStyle={s.content}>
       <PanelHeader
-        title="Xuất ảnh"
-        subtitle={serverOff ? undefined : 'Máy chủ áp chỉnh màu và preset, rồi lưu thành JPEG.'}
+        title={t('export_photos')}
+        subtitle={serverOff ? undefined : t('the_server_applies_color_adjustments_and_the_pre')}
       />
 
       {serverOff ? null : (
         <Card style={s.card}>
           {scope === 'session' ? (
-            <Field label="Ảnh cần xuất" hint="Ảnh đã loại sẽ không được xuất.">
-              <ChipGroup label="Ảnh cần xuất" options={RATINGS} value={minRating} onChange={setMinRating} />
-              <ToggleRow label="Chỉ ảnh có cờ" value={flaggedOnly} onChange={setFlaggedOnly} />
+            <Field label={t('photos_to_export')} hint={t('rejected_photos_will_not_be_exported')}>
+              <ChipGroup label={t('photos_to_export')} options={ratingOptions()} value={minRating} onChange={setMinRating} />
+              <ToggleRow label={t('flagged_only')} value={flaggedOnly} onChange={setFlaggedOnly} />
             </Field>
           ) : null}
           {scope === 'selection' ? (
-            <Text style={s.more}>Chỉ xuất các ảnh bạn đã chọn, trừ ảnh đã loại.</Text>
+            <Text style={s.more}>{t('export_only_the_photos_you_selected_except_rejec')}</Text>
           ) : null}
-          <Field label="Kích thước" hint={longEdge ? `Cạnh dài tối đa ${longEdge} pixel` : 'Bằng kích thước file nguồn'}>
-            <ChipGroup label="Kích thước" options={SIZES} value={longEdge} onChange={setLongEdge} />
+          <Field label={t('size')} hint={longEdge ? t('long_edge_at_most_p0_pixels', { p0: longEdge }) : t('same_as_source_file_size')}>
+            <ChipGroup label={t('size')} options={sizeOptions()} value={longEdge} onChange={setLongEdge} />
           </Field>
-          <Field label="Chất lượng JPEG">
-            <ChipGroup label="Chất lượng JPEG" options={QUALITY} value={quality} onChange={setQuality} />
+          <Field label={t('jpeg_quality')}>
+            <ChipGroup label={t('jpeg_quality')} options={qualityOptions()} value={quality} onChange={setQuality} />
           </Field>
           <WatermarkField value={watermark} onChange={setWatermark} />
           <Notice tone="info">
-            Ảnh được xuất từ bản JPEG lớn nhất trên máy chủ. Nếu file RAW đã được tải lên, đó có thể là ảnh
-            JPEG máy ảnh lưu sẵn bên trong. Máy chủ không tráng file RAW.
-          </Notice>
+            {t('photos_are_exported_from_the_largest_jpeg_on_the')}</Notice>
           {start.error ? <ErrorText>{start.error}</ErrorText> : null}
           <Button
-            label={count === undefined ? 'Xuất ảnh' : count === 0 ? 'Không có ảnh nào khớp' : `Xuất ${count} ảnh`}
+            label={count === undefined ? t('export_photos') : count === 0 ? t('no_matching_photos') : t('export_p0_photos', { p0: count })}
             loading={start.busy}
             disabled={tracking || count === 0}
             onPress={() => void start.run(submit)}
@@ -200,7 +201,7 @@ export function ExportPanel({
       {scope === 'session' && sidecars ? <SidecarCard {...sidecars} /> : null}
 
       {skipped > 0 ? (
-        <Notice>{`${skipped} ảnh không được xuất vì máy chủ chưa có file nào dùng được.`}</Notice>
+        <Notice>{t('p0_photos_cannot_be_exported_because_the_server', { p0: skipped })}</Notice>
       ) : null}
 
       {jobs && jobs.length > 0 ? (
@@ -231,13 +232,12 @@ function DeviceCard({ save, upload }: DeviceActions) {
   };
   return (
     <Card style={s.card}>
-      <Text style={s.headline}>Xuất ngay trên máy</Text>
+      <Text style={s.headline}>{t('export_on_device')}</Text>
       <Text style={s.more}>
-        Dùng ảnh xem trước nên đủ để gửi khách xem, chưa đủ để in. Không kèm chữ đóng dấu.
-      </Text>
+        {t('uses_preview_images_good_enough_to_send_to_clien')}</Text>
       <View style={s.job}>
         <Button
-          label="Lưu vào máy"
+          label={t('save_to_device')}
           variant="secondary"
           loading={running === 'save'}
           disabled={action.busy}
@@ -245,7 +245,7 @@ function DeviceCard({ save, upload }: DeviceActions) {
           style={s.grow}
         />
         <Button
-          label="Lên kho lưu trữ"
+          label={t('upload_to_storage')}
           variant="secondary"
           loading={running === 'upload'}
           disabled={action.busy}
@@ -254,7 +254,7 @@ function DeviceCard({ save, upload }: DeviceActions) {
         />
       </View>
       {action.error ? <ErrorText>{action.error}</ErrorText> : null}
-      {uploaded ? <Notice tone="info">Đã tải ảnh lên nơi lưu trữ của bạn.</Notice> : null}
+      {uploaded ? <Notice tone="info">{t('photos_uploaded_to_your_storage')}</Notice> : null}
     </Card>
   );
 }
@@ -270,15 +270,13 @@ function ContactSheetCard({ save, total }: ContactSheetActions) {
 
   return (
     <Card style={s.card}>
-      <Text style={s.headline}>Bảng ghép ảnh</Text>
+      <Text style={s.headline}>{t('contact_sheet')}</Text>
       <Text style={s.more}>
-        Máy chủ ghép ảnh xem trước thành lưới kèm tên file, số sao, cờ và dấu loại, rồi tải về để lưu hoặc gửi khách.
-        Ảnh chưa có bản xem trước trên máy chủ sẽ hiện ô giữ chỗ.
-      </Text>
-      <Field label="Số cột">
+        {t('the_server_arranges_previews_in_a_grid_with_file')}</Text>
+      <Field label={t('columns')}>
         <ChipGroup
-          label="Số cột"
-          options={COLUMNS}
+          label={t('columns')}
+          options={columnOptions()}
           value={shownCols}
           onChange={v => {
             setCols(v);
@@ -287,18 +285,18 @@ function ContactSheetCard({ save, total }: ContactSheetActions) {
         />
       </Field>
       {pages > 1 ? (
-        <Field label="Trang" hint={`Mỗi trang tối đa ${shownCols * CONTACT_SHEET.rowsPerPage} ảnh`}>
+        <Field label={t('page')} hint={t('up_to_p0_photos_per_page', { p0: shownCols * CONTACT_SHEET.rowsPerPage })}>
           <View style={s.job}>
             <Button
-              label="Trang trước"
+              label={t('previous_page')}
               variant="secondary"
               disabled={safePage <= 1 || action.busy}
               onPress={() => setPage(Math.max(1, safePage - 1))}
               style={s.grow}
             />
-            <Text style={s.pageText}>{`Trang ${safePage}/${pages}`}</Text>
+            <Text style={s.pageText}>{t('page_p0_p1', { p0: safePage, p1: pages })}</Text>
             <Button
-              label="Trang sau"
+              label={t('next_page')}
               variant="secondary"
               disabled={safePage >= pages || action.busy}
               onPress={() => setPage(Math.min(pages, safePage + 1))}
@@ -307,10 +305,10 @@ function ContactSheetCard({ save, total }: ContactSheetActions) {
           </View>
         </Field>
       ) : null}
-      {total === 0 ? <Notice>Buổi chụp chưa có ảnh nào để ghép.</Notice> : null}
+      {total === 0 ? <Notice>{t('this_session_has_no_photos_to_arrange')}</Notice> : null}
       {action.error ? <ErrorText>{action.error}</ErrorText> : null}
       <Button
-        label={pages > 1 ? `Tải bảng ghép ảnh (trang ${safePage})` : 'Tải bảng ghép ảnh'}
+        label={pages > 1 ? t('download_contact_sheet_page_p0', { p0: safePage }) : t('download_contact_sheet')}
         variant="secondary"
         loading={action.busy}
         disabled={!hasImages}
@@ -325,20 +323,18 @@ function SidecarCard({ count, save }: SidecarActions) {
   const [adjustments, setAdjustments] = useState(false);
   return (
     <Card style={s.card}>
-      <Text style={s.headline}>Làm tiếp trên máy tính</Text>
+      <Text style={s.headline}>{t('continue_on_desktop')}</Text>
       <Text style={s.more}>
-        Gói ZIP gồm file XMP cho Lightroom, Capture One và một bảng CSV. Chép các file XMP vào cạnh file RAW trước
-        khi nhập ảnh, và đừng ghi đè file XMP đã có.
-      </Text>
+        {t('the_zip_contains_xmp_files_for_lightroom_and_cap')}</Text>
       <ToggleRow
-        label="Kèm chỉnh màu"
-        hint="Chỉ gần đúng: Lightroom tính màu theo cách khác. Không kèm preset, cũng không kèm nhiệt độ và sắc của ảnh RAW."
+        label={t('include_color_adjustments')}
+        hint={t('approximate_only_lightroom_calculates_color_diff')}
         value={adjustments}
         onChange={setAdjustments}
       />
       {action.error ? <ErrorText>{action.error}</ErrorText> : null}
       <Button
-        label={count === 0 ? 'Chưa có ảnh nào được chấm hay chỉnh' : `Lấy XMP của ${count} ảnh`}
+        label={count === 0 ? t('no_photos_have_been_rated_or_edited_yet') : t('get_xmp_for_p0_photos', { p0: count })}
         variant="secondary"
         loading={action.busy}
         disabled={count === 0}
@@ -370,9 +366,9 @@ function Progress({
   const percent = Math.round(sum.progress * 100);
   const headline = sum.finished
     ? sum.failed + sum.lost === 0
-      ? `Đã xuất xong ${sum.done} ảnh`
-      : `Xong ${sum.done}/${sum.total} ảnh`
-    : `Đang xuất ${sum.done}/${sum.total} ảnh`;
+      ? t('exported_p0_photos', { p0: sum.done })
+      : t('done_p0_p1_photos', { p0: sum.done, p1: sum.total })
+    : t('exporting_p0_p1_photos', { p0: sum.done, p1: sum.total });
 
   return (
     <Card style={s.card}>
@@ -382,7 +378,7 @@ function Progress({
       <View
         style={s.bar}
         role="progressbar"
-        aria-label="Tiến độ xuất ảnh"
+        aria-label={t('photo_export_progress')}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
@@ -391,16 +387,16 @@ function Progress({
       </View>
 
       {outcome === 'timeout' ? (
-        <Notice>Lâu rồi chưa có tiến triển. Máy chủ có thể đang bận; bạn theo dõi lại sau cũng được.</Notice>
+        <Notice>{t('no_progress_for_a_while_the_server_may_be_busy_y')}</Notice>
       ) : null}
       {outcome === 'cancelled' && !sum.finished ? (
-        <Notice tone="info">Đã dừng theo dõi. Máy chủ vẫn xuất tiếp các ảnh còn lại.</Notice>
+        <Notice tone="info">{t('stopped_watching_the_server_continues_exporting')}</Notice>
       ) : null}
 
       {!outcome && !sum.finished ? (
-        <Button label="Dừng theo dõi" variant="secondary" onPress={onStopTracking} />
+        <Button label={t('stop_watching')} variant="secondary" onPress={onStopTracking} />
       ) : outcome !== null && !sum.finished && onResume ? (
-        <Button label="Theo dõi lại" variant="secondary" onPress={onResume} />
+        <Button label={t('watch_again')} variant="secondary" onPress={onResume} />
       ) : null}
 
       {saving.error ? <ErrorText>{saving.error}</ErrorText> : null}
@@ -409,29 +405,29 @@ function Progress({
           <View key={j.id} style={s.job}>
             <View style={s.grow}>
               <Text style={s.jobName} numberOfLines={1}>
-                {(j.imageId && nameOf(j.imageId)) || 'Ảnh đang chờ'}
+                {(j.imageId && nameOf(j.imageId)) || t('waiting_photos')}
               </Text>
               {j.error ? <Text style={s.jobError}>{j.error}</Text> : null}
             </View>
             {/* Bọc lại vì Pill tự căn lên đầu hàng, lệch với tên file và nút. */}
             <View>
-              <Pill label={STATUS[j.status].label} tone={STATUS[j.status].tone} />
+              <Pill label={statusInfo(j.status).label} tone={statusInfo(j.status).tone} />
             </View>
             {j.status === 'done' && onSaveResult ? (
               <Button
-                label="Lưu vào máy"
+                label={t('save_to_device')}
                 variant="ghost"
                 disabled={saving.busy}
                 onPress={() => void saving.run(() => onSaveResult(j))}
               />
             ) : null}
             {j.status === 'done' && onOpenResult ? (
-              <Button label="Mở" variant="ghost" onPress={() => onOpenResult(j)} />
+              <Button label={t('open')} variant="ghost" onPress={() => onOpenResult(j)} />
             ) : null}
           </View>
         ))}
         {jobs.length > MAX_ROWS ? (
-          <Text style={s.more}>{`và ${jobs.length - MAX_ROWS} ảnh khác`}</Text>
+          <Text style={s.more}>{t('and_p0_more_photos', { p0: jobs.length - MAX_ROWS })}</Text>
         ) : null}
       </View>
     </Card>

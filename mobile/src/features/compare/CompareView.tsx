@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, HIT_SIZE, radius, spacing, typography } from '../../ui/theme';
@@ -63,8 +64,8 @@ export function CompareView({
         <View style={{ width, height }}>{before}</View>
       </View>
 
-      {shown > 0.15 ? <Tag side="left" label="Gốc" /> : null}
-      {shown < 0.85 ? <Tag side="right" label="Đã chỉnh" /> : null}
+      {shown > 0.15 ? <Tag side="left" label={t('original')} /> : null}
+      {shown < 0.85 ? <Tag side="right" label={t('edited')} /> : null}
 
       {mode === 'split' ? (
         <View
@@ -72,11 +73,11 @@ export function CompareView({
           accessible
           role="slider"
           tabIndex={0}
-          aria-label="Vạch so sánh trước và sau"
+          aria-label={t('before_and_after_compare_divider')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
-          aria-valuetext={`Ảnh gốc chiếm ${percent}%`}
+          aria-valuetext={t('original_photo_shows_p0', { p0: percent })}
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
           onAccessibilityAction={e => nudge(e.nativeEvent.actionName === 'increment' ? 1 : -1)}
           {...arrowKeys(nudge)}
@@ -92,8 +93,8 @@ export function CompareView({
           style={[s.hold, held && s.holdOn]}
           role="button"
           aria-pressed={held}
-          aria-label={held ? 'Đang xem ảnh gốc' : 'Xem ảnh gốc'}
-          accessibilityHint="Nhấn giữ để xem ảnh gốc, thả ra để về ảnh đã chỉnh"
+          aria-label={held ? t('viewing_the_original') : t('view_original')}
+          accessibilityHint={t('hold_to_view_the_original_release_to_return_to_t')}
           onPressIn={() => setHeld(true)}
           onPressOut={() => setHeld(false)}
           // Trình đọc màn hình chỉ gửi được "kích hoạt", không giữ được: khi đó
@@ -101,7 +102,7 @@ export function CompareView({
           accessibilityActions={[{ name: 'activate' }]}
           onAccessibilityAction={() => setHeld(h => !h)}
         >
-          <Text style={s.holdText}>{held ? 'Đang xem ảnh gốc' : 'Giữ để xem ảnh gốc'}</Text>
+          <Text style={s.holdText}>{held ? t('viewing_the_original') : t('hold_to_view_original')}</Text>
         </Pressable>
       )}
     </View>

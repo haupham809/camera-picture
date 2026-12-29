@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Công thức xuất nhiều bản: quy tắc kiểm giống backend/internal/recipe, kho công
  * thức và bộ theo dõi một lượt xuất theo công thức.
@@ -39,13 +40,15 @@ export const EXPORT_RECIPE = {
   defaultLogoPosition: 'bottom-left' as RecipeLogoPosition,
   defaultLogoScale: 0.22,
   defaultLogoOpacity: 0.85,
-  logoPositions: [
-    { value: 'top-left' as RecipeLogoPosition, label: 'Trên trái' },
-    { value: 'top-right' as RecipeLogoPosition, label: 'Trên phải' },
-    { value: 'bottom-left' as RecipeLogoPosition, label: 'Dưới trái' },
-    { value: 'bottom-right' as RecipeLogoPosition, label: 'Dưới phải' },
-    { value: 'center' as RecipeLogoPosition, label: 'Giữa' },
-  ],
+  get logoPositions(): readonly { value: RecipeLogoPosition; label: string }[] {
+    return [
+      { value: 'top-left', label: t('top_left') },
+      { value: 'top-right', label: t('top_right') },
+      { value: 'bottom-left', label: t('bottom_left') },
+      { value: 'bottom-right', label: t('bottom_right') },
+      { value: 'center', label: t('center') },
+    ];
+  },
 } as const;
 
 export interface ExportRecipeDraft {
@@ -114,46 +117,46 @@ function isForbiddenNameChar(ch: string): boolean {
 /** Kiểm form trước khi gửi. Trả `null` khi hợp lệ, hoặc câu giải thích. */
 export function recipeProblem(d: ExportRecipeDraft): string | null {
   const name = d.name.trim();
-  if (!name) return 'Hãy đặt tên cho công thức.';
+  if (!name) return t('please_name_the_recipe');
   if (Array.from(name).length > EXPORT_RECIPE.maxNameRunes) {
-    return `Tên dài quá ${EXPORT_RECIPE.maxNameRunes} ký tự.`;
+    return t('name_is_longer_than_p0_characters', { p0: EXPORT_RECIPE.maxNameRunes });
   }
-  if (Array.from(name).some(isControl)) return 'Tên không được chứa ký tự điều khiển hay xuống dòng.';
+  if (Array.from(name).some(isControl)) return t('name_must_not_contain_control_characters_or_line');
 
   if (!Number.isInteger(d.longEdge) || (d.longEdge !== 0 && (d.longEdge < EXPORT_RECIPE.minLongEdge || d.longEdge > EXPORT_RECIPE.maxLongEdge))) {
-    return `Cạnh dài phải từ ${EXPORT_RECIPE.minLongEdge} tới ${EXPORT_RECIPE.maxLongEdge} pixel, hoặc để trống để giữ nguyên.`;
+    return t('long_edge_must_be_from_p0_to_p1_pixels_or_empty', { p0: EXPORT_RECIPE.minLongEdge, p1: EXPORT_RECIPE.maxLongEdge });
   }
   if (!Number.isInteger(d.quality) || d.quality < 1 || d.quality > 100) {
-    return 'Chất lượng JPEG phải từ 1 tới 100.';
+    return t('jpeg_quality_must_be_from_1_to_100');
   }
   const mark = d.watermark.trim();
   if (Array.from(mark).length > EXPORT_RECIPE.maxWatermarkRunes) {
-    return `Chữ đóng dấu tối đa ${EXPORT_RECIPE.maxWatermarkRunes} ký tự.`;
+    return t('watermark_text_is_at_most_p0_characters', { p0: EXPORT_RECIPE.maxWatermarkRunes });
   }
   if (Array.from(mark).some(c => isControl(c) || c === '\n' || c === '\r')) {
-    return 'Chữ đóng dấu không được chứa ký tự điều khiển hay xuống dòng.';
+    return t('watermark_text_must_not_contain_control_characte');
   }
   if (d.useLogo) {
     if (!Number.isFinite(d.logoScale) || d.logoScale < EXPORT_RECIPE.minLogoScale || d.logoScale > EXPORT_RECIPE.maxLogoScale) {
-      return `Tỉ lệ logo phải trong khoảng ${EXPORT_RECIPE.minLogoScale}..${EXPORT_RECIPE.maxLogoScale}.`;
+      return t('logo_scale_must_be_within_p0_p1', { p0: EXPORT_RECIPE.minLogoScale, p1: EXPORT_RECIPE.maxLogoScale });
     }
     if (!Number.isFinite(d.logoOpacity) || d.logoOpacity < EXPORT_RECIPE.minLogoOpacity || d.logoOpacity > EXPORT_RECIPE.maxLogoOpacity) {
-      return `Độ rõ logo phải trong khoảng ${EXPORT_RECIPE.minLogoOpacity}..${EXPORT_RECIPE.maxLogoOpacity}.`;
+      return t('logo_opacity_must_be_within_p0_p1', { p0: EXPORT_RECIPE.minLogoOpacity, p1: EXPORT_RECIPE.maxLogoOpacity });
     }
     if (!EXPORT_RECIPE.logoPositions.some(p => p.value === d.logoPosition)) {
-      return 'Vị trí logo không hợp lệ.';
+      return t('invalid_logo_position');
     }
   }
   const pattern = d.filenamePattern.trim() || EXPORT_RECIPE.defaultPattern;
   for (const ch of pattern) {
     if (isControl(ch) || isForbiddenNameChar(ch)) {
-      return `Mẫu tên file chứa ký tự không được phép: ${JSON.stringify(ch)}`;
+      return t('file_name_pattern_contains_disallowed_characters', { p0: JSON.stringify(ch) });
     }
   }
   const evaled = evaluatePattern(pattern, 'buoi', [
     { id: 'x', filename: 'anh.jpg', capturedAt: '1970-01-01T00:00:00Z' },
   ]);
-  if (!evaled.ok) return `Mẫu tên file: ${evaled.error}`;
+  if (!evaled.ok) return t('file_name_pattern_p0', { p0: evaled.error });
   return null;
 }
 
@@ -209,11 +212,11 @@ export function recipeFolderName(name: string): string {
 /** Mô tả ngắn một công thức cho danh sách. */
 export function describeRecipe(r: ExportRecipeRecord): string {
   const parts = [
-    r.longEdge ? `cạnh dài ${r.longEdge}px` : 'giữ nguyên cỡ',
-    `chất lượng ${r.quality}`,
+    r.longEdge ? t('long_edge_p0_px', { p0: r.longEdge }) : t('keep_size'),
+    t('quality_p0', { p0: r.quality }),
     r.filenamePattern || EXPORT_RECIPE.defaultPattern,
   ];
-  if (r.watermark) parts.push('chữ đóng dấu');
+  if (r.watermark) parts.push(t('watermark_text'));
   if (r.watermarkLogo) parts.push('logo studio');
   return parts.join(' · ');
 }
@@ -401,5 +404,5 @@ export function recipeRunZipReady(state: RecipeRunState): boolean {
 export function recipeZipFileName(sessionName: string): string {
   const clean = sessionName.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim();
   const base = Array.from(clean).slice(0, 60).join('').trim() || 'hfoto';
-  return `${base} công thức xuất.zip`;
+  return t('p0_export_recipes_zip', { p0: base });
 }

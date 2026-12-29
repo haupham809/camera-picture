@@ -1,4 +1,5 @@
 import { toApiError } from '../api/client';
+import { t } from '../i18n';
 import {
   normalizeProvenanceResult,
   type ProvenanceVerifyResult,
@@ -47,7 +48,7 @@ export class ProvenanceController extends Observable<ProvenanceState> {
     } catch (e) {
       this.set({
         busy: false,
-        error: e instanceof Error && e.message ? e.message : 'Không chọn được ảnh.',
+        error: e instanceof Error && e.message ? e.message : t('provenance_pick_failed'),
       });
       return;
     }
@@ -56,7 +57,7 @@ export class ProvenanceController extends Observable<ProvenanceState> {
       return;
     }
     if (!picked.imageBase64) {
-      this.set({ busy: false, error: 'Không đọc được ảnh đã chọn.' });
+      this.set({ busy: false, error: t('provenance_read_failed') });
       return;
     }
     try {

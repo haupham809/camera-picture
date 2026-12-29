@@ -1,4 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { t } from '../../i18n';
 import {
   formatProvenanceTime,
   provenanceReasonLabel,
@@ -19,35 +20,35 @@ export interface ProvenanceActions {
 function ManifestView({ manifest }: { manifest: ProvenanceManifest }) {
   return (
     <View style={s.result}>
-      <Text style={s.resultTitle}>Ảnh có chữ ký hợp lệ</Text>
+      <Text style={s.resultTitle}>{t('provenance_valid_title')}</Text>
       {manifest.studio ? (
         <Text style={s.row}>
-          <Text style={s.key}>Studio: </Text>
+          <Text style={s.key}>{t('provenance_studio')}</Text>
           {manifest.studio}
         </Text>
       ) : null}
       <Text style={s.row}>
-        <Text style={s.key}>Thời điểm xuất: </Text>
+        <Text style={s.key}>{t('provenance_exported_at')}</Text>
         {formatProvenanceTime(manifest.exportedAt)}
       </Text>
       {manifest.session ? (
         <Text style={s.row} selectable>
-          <Text style={s.key}>Mã buổi: </Text>
+          <Text style={s.key}>{t('provenance_session')}</Text>
           {manifest.session}
         </Text>
       ) : null}
       {manifest.image ? (
         <Text style={s.row} selectable>
-          <Text style={s.key}>Mã ảnh: </Text>
+          <Text style={s.key}>{t('provenance_image')}</Text>
           {manifest.image}
         </Text>
       ) : null}
       <Text style={s.row} selectable>
-        <Text style={s.key}>Khoá ký: </Text>
+        <Text style={s.key}>{t('provenance_key')}</Text>
         {manifest.keyId}
       </Text>
       <Text style={s.row} selectable>
-        <Text style={s.key}>Digest SHA-256: </Text>
+        <Text style={s.key}>{t('provenance_digest')}</Text>
         {manifest.digest}
       </Text>
     </View>
@@ -59,7 +60,7 @@ function ResultView({ result }: { result: ProvenanceVerifyResult }) {
   return (
     <View style={s.result}>
       <Text style={[s.resultTitle, s.invalid]}>
-        {`Không hợp lệ: ${provenanceReasonLabel(result.reason)}`}
+        {t('provenance_invalid_title', { p0: provenanceReasonLabel(result.reason) })}
       </Text>
       {result.message ? <Text style={s.row}>{result.message}</Text> : null}
     </View>
@@ -75,24 +76,19 @@ export function ProvenanceSection({ provenance }: { provenance?: ProvenanceActio
   const { busy, result, error } = provenance.state;
   return (
     <Card style={s.card}>
-      <SectionLabel>KIỂM TRA NGUỒN GỐC ẢNH</SectionLabel>
-      <Text style={s.body}>
-        Chọn một ảnh JPEG đã xuất để kiểm tra chữ ký nguồn gốc và xem ảnh có bị sửa pixel sau khi xuất
-        không. Ảnh chỉ được gửi đi kiểm tra, không được máy chủ lưu lại.
-      </Text>
+      <SectionLabel>{t('provenance_section')}</SectionLabel>
+      <Text style={s.body}>{t('provenance_intro')}</Text>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {result ? <ResultView result={result} /> : null}
       {provenance.canPick ? (
         <Button
-          label={busy ? 'Đang kiểm tra…' : result ? 'Kiểm tra ảnh khác' : 'Chọn ảnh để kiểm tra'}
+          label={busy ? t('provenance_checking') : result ? t('provenance_check_another') : t('provenance_choose_photo')}
           variant="secondary"
           loading={busy}
           onPress={provenance.onRun}
         />
       ) : (
-        <Text style={s.caption}>
-          Bản này chưa chọn được ảnh từ thư viện. Trên iOS, ảnh chọn qua module ảnh của ứng dụng.
-        </Text>
+        <Text style={s.caption}>{t('provenance_no_picker')}</Text>
       )}
     </Card>
   );

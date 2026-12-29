@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -83,6 +84,16 @@ import {
   type ShotView,
 } from './screens/types';
 import { Button, EmptyState, Notice } from './ui/components';
+import {
+  getLocale,
+  loadStoredLocale,
+  resolveLocale,
+  setLocale,
+  storeLocale,
+  subscribeLocale,
+  type Locale,
+} from './i18n';
+import { deviceLocaleTag } from './platform/deviceLocale';
 import { colors, spacing } from './ui/theme';
 
 type AppTokenStore = TokenStore & { hydrate?: () => Promise<void> };
@@ -184,6 +195,32 @@ function Shell({
   const [signInNotice, setSignInNotice] = useState(initialNotice);
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootTick, setBootTick] = useState(0);
+  const [locale, setLocaleState] = useState<Locale>(getLocale());
+
+  useEffect(() => subscribeLocale(() => setLocaleState(getLocale())), []);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const stored = await loadStoredLocale(queueStorage);
+      const next = resolveLocale(stored, deviceLocaleTag());
+      if (!alive) return;
+      setLocale(next);
+      setLocaleState(next);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [queueStorage]);
+
+  const changeLocale = useCallback(
+    (next: Locale) => {
+      // Áp dụng ngay trong phiên; lưu cục bộ, không gửi server hay hàng đợi đồng bộ.
+      setLocale(next);
+      setLocaleState(next);
+      void storeLocale(queueStorage, next);
+    },
+    [queueStorage],
+  );
 
   // Nằm ở đây chứ không trong màn hình lưới: mở một tấm rồi quay ra vẫn phải còn bộ
   // lọc, và nút "ảnh kế" đi theo đúng thứ tự đang thấy trên lưới.
@@ -214,7 +251,7 @@ function Shell({
         // để họ bấm tiếp và nhận lỗi ở từng thao tác.
         onUnauthorized: () => {
           setUser(null);
-          setSignInNotice('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
+          setSignInNotice(t('your_session_has_expired_please_sign_in_again'));
           setRoute({ name: 'signin' });
         },
       }),
@@ -434,7 +471,7 @@ function Shell({
       sync.images.map(img =>
         toShotView(img, sync.edits.get(img.id), previewUriFor(img, tether.localPreviews)),
       ),
-    [sync.images, sync.edits, tether.localPreviews],
+    [sync.images, sync.edits, tether.localPreviews, locale],
   );
 
   const camera: CameraView | null = tether.camera
@@ -452,15 +489,15 @@ function Shell({
         // nào đang tether.
         toSessionView(s, false),
       ),
-    [sessions.sessions],
+    [sessions.sessions, locale],
   );
   const clientViews: ClientView[] = useMemo(
     () => clientsBook.clients.map(toClientView),
-    [clientsBook.clients],
+    [clientsBook.clients, locale],
   );
   const detailSessionViews: SessionView[] = useMemo(
     () => clientDetail.sessions.map(s => toSessionView(s, false)),
-    [clientDetail.sessions],
+    [clientDetail.sessions, locale],
   );
   const detailClient = route.name === 'clientDetail'
     ? clientViews.find(c => c.id === route.clientId) ?? null
@@ -469,7 +506,7 @@ function Shell({
   const openSession = (id: string) => {
     const found = sessionViews.find(s => s.id === id);
     resetSessionView();
-    setRoute({ name: 'tether', sessionId: id, title: found?.name ?? 'Buổi chụp' });
+    setRoute({ name: 'tether', sessionId: id, title: found?.name ?? t('shooting_session') });
   };
 
   const createSession = async (name: string, clientName: string, clientId?: string) => {
@@ -489,7 +526,7 @@ function Shell({
   const finishDrive = useCallback(
     async (code: string, state: string) => {
       await client.linkDrive(code, state);
-      setDriveStatus({ tone: 'info', text: 'Đã liên kết Google Drive.' });
+      setDriveStatus({ tone: 'info', text: t('google_drive_connected') });
       reloadStorage();
     },
     [client, reloadStorage],
@@ -506,7 +543,7 @@ function Shell({
       if (!cb) return;
       setRoute({ name: 'storage' });
       if (cb.kind === 'denied') {
-        setDriveStatus({ tone: 'danger', text: 'Bạn chưa cho phép truy cập Google Drive.' });
+        setDriveStatus({ tone: 'danger', text: t('you_did_not_grant_access_to_google_drive') });
         return;
       }
       // Không tự kiểm `state` ở đây: chỉ máy chủ biết nó được ký cho ai. App có
@@ -610,7 +647,7 @@ function Shell({
     void tools.batch?.apply(planCull(ids, sync.edits, action), cullLabel(action));
 
   const editError = sync.editError
-    ? `Chưa lưu được ${shots.find(x => x.id === sync.editErrorImageId)?.filename ?? 'chỉnh sửa'}. ${errorText(sync.editError)}`
+    ? t('could_not_save_p0_p1', { p0: shots.find(x => x.id === sync.editErrorImageId)?.filename ?? t('edit'), p1: errorText(sync.editError) })
     : null;
   const dismissEditError = () => sync.session?.dismissEditError();
 
@@ -740,9 +777,9 @@ function Shell({
             {bootError ? (
               <>
                 <Notice tone="danger">{bootError}</Notice>
-                <Button label="Thử lại" onPress={() => setBootTick(t => t + 1)} />
+                <Button label={t('try_again')} onPress={() => setBootTick(t => t + 1)} />
                 <Button
-                  label="Đăng nhập bằng tài khoản khác"
+                  label={t('sign_in_with_another_account')}
                   variant="ghost"
                   onPress={() => {
                     client.tokens.set(null);
@@ -858,7 +895,7 @@ function Shell({
             onOpenSession={id => {
               const found = detailSessionViews.find(s => s.id === id);
               resetSessionView();
-              setRoute({ name: 'tether', sessionId: id, title: found?.name ?? 'Buổi chụp' });
+              setRoute({ name: 'tether', sessionId: id, title: found?.name ?? t('shooting_session') });
             }}
             onBack={back}
           />
@@ -871,9 +908,9 @@ function Shell({
             ) : (
               <EmptyState
                 icon="☺"
-                title="Không tìm thấy khách"
-                body="Khách có thể đã bị xoá từ một thiết bị khác."
-                action={<Button label="Về sổ khách" onPress={() => setRoute({ name: 'clients' })} />}
+                title={t('client_not_found')}
+                body={t('the_client_may_have_been_deleted_from_another_de')}
+                action={<Button label={t('back_to_clients')} onPress={() => setRoute({ name: 'clients' })} />}
               />
             )}
           </View>
@@ -887,13 +924,13 @@ function Shell({
             </Notice>
             <View style={s.bannerActions}>
               <Button
-                label="Xem danh sách"
+                label={t('view_list')}
                 variant="secondary"
                 onPress={() => {
                   if ('sessionId' in route) setRoute({ name: 'share', sessionId: route.sessionId, title: route.title });
                 }}
               />
-              <Button label="Để sau" variant="ghost" onPress={() => tools.inbox?.dismiss()} />
+              <Button label={t('later')} variant="ghost" onPress={() => tools.inbox?.dismiss()} />
             </View>
           </View>
         )}
@@ -908,7 +945,7 @@ function Shell({
             {editError ? (
               <View style={s.banner}>
                 <Notice tone="danger">{editError}</Notice>
-                <Button label="Đã hiểu" variant="ghost" onPress={dismissEditError} />
+                <Button label={t('got_it')} variant="ghost" onPress={dismissEditError} />
               </View>
             ) : null}
             {sync.storageError || tether.storageError ? (
@@ -935,7 +972,7 @@ function Shell({
                 batch,
                 onAction: cullMany,
                 onPasteLook: copied
-                  ? ids => void tools.batch?.apply(planPaste(copied, ids, sync.edits), 'Đã dán look cho')
+                  ? ids => void tools.batch?.apply(planPaste(copied, ids, sync.edits), t('look_pasted_to'))
                   : undefined,
                 onUndo: () => void tools.batch?.undo(),
                 onRetry: () => void tools.batch?.retry(),
@@ -973,11 +1010,11 @@ function Shell({
           <View style={s.center}>
             <EmptyState
               icon="◌"
-              title="Ảnh không còn trong buổi chụp"
-              body="Có thể ảnh vừa bị xoá từ một thiết bị khác."
+              title={t('photo_is_no_longer_in_this_session')}
+              body={t('the_photo_may_have_just_been_deleted_from_anothe')}
               action={
                 <Button
-                  label="Về lưới ảnh"
+                  label={t('back_to_grid')}
                   onPress={() =>
                     setRoute({ name: 'tether', sessionId: route.sessionId, title: route.title })
                   }
@@ -1089,12 +1126,12 @@ function Shell({
         )}
 
         {route.name === 'stats' && statsWatcher && (
-          <StatsScreen title="Thống kê buổi chụp" onBack={back} watcher={statsWatcher} />
+          <StatsScreen title={t('session_statistics')} onBack={back} watcher={statsWatcher} />
         )}
 
         {route.name === 'rename' && sync.session && (
           <RenameScreen
-            title="Đổi tên hàng loạt"
+            title={t('batch_rename')}
             sessionName={route.title}
             shots={shots}
             onBack={back}
@@ -1118,14 +1155,14 @@ function Shell({
               if (!job.imageId) return;
               client
                 .downloadUrl(job.imageId, 'export')
-                .then(t => {
+                .then(ticket => {
                   // Trình duyệt không gửi kèm header được, mở ra chỉ thấy lỗi của Google.
-                  if (t.headers && Object.keys(t.headers).length > 0) {
+                  if (ticket.headers && Object.keys(ticket.headers).length > 0) {
                     throw new UserError(
-                      'Bản xuất đã nằm trong nơi lưu trữ của bạn, ở thư mục "da-chinh" của buổi chụp.',
+                      t('the_export_is_in_your_storage_in_the_session_s_d'),
                     );
                   }
-                  return openUrl(t.url);
+                  return openUrl(ticket.url);
                 })
                 .catch(e => setOpenError(errorText(e)));
             }}
@@ -1199,6 +1236,8 @@ function Shell({
 
         {route.name === 'storage' && (
           <StorageScreen
+            locale={locale}
+            onChangeLocale={changeLocale}
             options={storage.options}
             selected={storage.selected}
             usage={storage.usage}
@@ -1294,11 +1333,11 @@ function Shell({
 function cullLabel(action: CullAction): string {
   switch (action.type) {
     case 'rate':
-      return action.rating > 0 ? `Đã chấm ${action.rating} sao cho` : 'Đã xoá sao của';
+      return action.rating > 0 ? t('rated_p0_stars_on', { p0: action.rating }) : t('cleared_rating_of');
     case 'flag':
-      return action.value ? 'Đã gắn cờ' : 'Đã bỏ cờ';
+      return action.value ? t('flagged') : t('unflagged');
     case 'reject':
-      return action.value ? 'Đã loại' : 'Đã bỏ loại';
+      return action.value ? t('rejected') : t('unrejected');
   }
 }
 

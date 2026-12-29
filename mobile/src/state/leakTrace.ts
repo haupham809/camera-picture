@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { toApiError } from '../api/client';
 import type { LeakTraceResult, LeakTraceShare } from '../features/api';
 import { errorText } from './messages';
@@ -5,9 +6,9 @@ import { Observable } from './observable';
 
 /** Trạng thái đọc được của link: cùng nghĩa với backend/internal/gallery/trace.go. */
 export const LEAK_TRACE_STATUS: Record<string, string> = {
-  active: 'Đang hoạt động',
-  revoked: 'Đã thu hồi',
-  expired: 'Đã hết hạn',
+  get active() { return t('active_3'); },
+  get revoked() { return t('revoked'); },
+  get expired() { return t('expired'); },
 };
 
 export function leakTraceStatusLabel(status: string): string {
@@ -57,7 +58,7 @@ export class LeakTraceController extends Observable<LeakTraceState> {
     } catch (e) {
       this.set({
         busy: false,
-        error: e instanceof Error && e.message ? e.message : 'Không chọn được ảnh.',
+        error: e instanceof Error && e.message ? e.message : t('could_not_choose_a_photo'),
       });
       return;
     }
@@ -66,7 +67,7 @@ export class LeakTraceController extends Observable<LeakTraceState> {
       return;
     }
     if (!picked.imageBase64) {
-      this.set({ busy: false, error: 'Không đọc được ảnh đã chọn.' });
+      this.set({ busy: false, error: t('could_not_read_the_chosen_photo') });
       return;
     }
     try {

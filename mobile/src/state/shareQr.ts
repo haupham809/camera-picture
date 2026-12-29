@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { buildPrintSheet, type PrintSheetInput } from '../features/share/qrSheet';
 import { Observable } from './observable';
 
@@ -53,7 +54,7 @@ export class ShareQrController extends Observable<ShareQrState> {
     } catch (e) {
       this.set({
         previewId: null,
-        error: { id: target.id, message: messageOf(e, 'Không dựng được phiếu in.') },
+        error: { id: target.id, message: messageOf(e, t('could_not_build_the_print_sheet')) },
       });
     }
   }
@@ -63,11 +64,11 @@ export class ShareQrController extends Observable<ShareQrState> {
   }
 
   async openSheet(target: ShareQrTarget): Promise<void> {
-    await this.run(target, 'open', 'Không mở được phiếu in.');
+    await this.run(target, 'open', t('could_not_open_the_print_sheet'));
   }
 
   async downloadSheet(target: ShareQrTarget): Promise<void> {
-    await this.run(target, 'download', 'Không tải được phiếu in.');
+    await this.run(target, 'download', t('could_not_download_the_print_sheet'));
   }
 
   private async run(target: ShareQrTarget, kind: 'open' | 'download', fallback: string): Promise<void> {
@@ -75,7 +76,7 @@ export class ShareQrController extends Observable<ShareQrState> {
     if (this.getSnapshot().busyId !== null) return;
     if (!this.actions) {
       this.set({
-        error: { id: target.id, message: 'Bản này chưa mở được phiếu in trong trình duyệt.' },
+        error: { id: target.id, message: t('this_build_cannot_open_the_print_sheet_in_a_brow') },
       });
       return;
     }

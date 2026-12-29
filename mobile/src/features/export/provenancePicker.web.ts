@@ -1,3 +1,5 @@
+import { t } from '../../i18n';
+
 export interface PickedProvenanceImage {
   imageBase64: string;
 }
@@ -19,17 +21,17 @@ export const provenancePicker: (() => Promise<PickedProvenanceImage | null>) | n
       const file = input.files?.[0];
       if (!file) return resolve(null);
       if (file.type !== 'image/jpeg') {
-        return reject(new Error('Ảnh cần kiểm tra phải là JPEG đúng định dạng đã xuất.'));
+        return reject(new Error(t('provenance_pick_jpeg_only')));
       }
       if (file.size > MAX_PROVENANCE_BYTES) {
-        return reject(new Error('Ảnh lớn hơn 32 MB. Hãy chọn ảnh nhỏ hơn.'));
+        return reject(new Error(t('provenance_pick_too_large')));
       }
       const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Không đọc được file ảnh.'));
+      reader.onerror = () => reject(new Error(t('provenance_pick_read_error')));
       reader.onload = () => {
         const url = String(reader.result ?? '');
         const comma = url.indexOf(',');
-        if (!url.startsWith('data:') || comma < 0) return reject(new Error('Không đọc được file ảnh.'));
+        if (!url.startsWith('data:') || comma < 0) return reject(new Error(t('provenance_pick_read_error')));
         resolve({ imageBase64: url.slice(comma + 1) });
       };
       reader.readAsDataURL(file);

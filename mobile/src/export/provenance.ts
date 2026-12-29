@@ -3,6 +3,8 @@
  * Tên trường khớp backend/internal/provenance (PublicManifest, VerifyResult).
  */
 
+import { t, type MessageKey } from '../i18n';
+
 export interface ProvenanceManifest {
   version: number;
   algorithm: string;
@@ -25,17 +27,18 @@ export interface ProvenanceVerifyResult {
   manifest?: ProvenanceManifest | null;
 }
 
-export const PROVENANCE_REASON_LABEL: Record<string, string> = {
-  ok: 'Hợp lệ',
-  no_signature: 'Không có chữ ký',
-  bad_signature: 'Chữ ký sai',
-  bad_manifest: 'Manifest hỏng',
-  modified: 'Ảnh bị sửa sau khi xuất',
-  corrupt: 'Không đọc được ảnh',
+const REASON_KEYS: Record<string, MessageKey> = {
+  ok: 'provenance_reason_ok',
+  no_signature: 'provenance_reason_no_signature',
+  bad_signature: 'provenance_reason_bad_signature',
+  bad_manifest: 'provenance_reason_bad_manifest',
+  modified: 'provenance_reason_modified',
+  corrupt: 'provenance_reason_corrupt',
 };
 
 export function provenanceReasonLabel(reason: string): string {
-  return PROVENANCE_REASON_LABEL[reason] ?? reason;
+  const key = REASON_KEYS[reason];
+  return key ? t(key) : reason;
 }
 
 function str(v: unknown): string {

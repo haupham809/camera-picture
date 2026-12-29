@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { PeriodUnit, PurchaseAdapter, PurchaseReceipt, StoreOffer } from '../account/types';
 import { UserError } from '../state/messages';
 
@@ -77,13 +78,13 @@ async function shown<T>(work: () => Promise<T>): Promise<T> {
     const { code, message } = e as { code?: string; message?: string };
     switch (code) {
       case 'store':
-        throw new UserError(message || 'App Store báo lỗi.');
+        throw new UserError(message || t('app_store_reported_an_error'));
       case 'store_network':
-        throw new UserError('Không kết nối được App Store. Kiểm tra mạng rồi thử lại.');
+        throw new UserError(t('could_not_connect_to_the_app_store_check_your_ne'));
       case 'store_not_allowed':
-        throw new UserError('Thiết bị này đang chặn mua trong ứng dụng. Kiểm tra mục Thời gian sử dụng trong Cài đặt.');
+        throw new UserError(t('in_app_purchases_are_blocked_on_this_device_chec'));
       default:
-        throw new UserError('App Store chưa thực hiện được. Hãy thử lại sau ít phút.');
+        throw new UserError(t('the_app_store_could_not_complete_the_request_try'));
     }
   }
 }

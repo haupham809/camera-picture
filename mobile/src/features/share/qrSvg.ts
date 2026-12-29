@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { QR_QUIET_ZONE, type QrCode } from './qr';
 
 export { QR_QUIET_ZONE };
@@ -57,7 +58,7 @@ export interface QrSvgOptions {
 export function qrSvg(code: QrCode, opts: QrSvgOptions = {}): string {
   const quiet = opts.quiet ?? QR_QUIET_ZONE;
   const box = qrViewBoxSize(code, quiet);
-  const label = escapeXml(opts.label ?? 'Mã QR của link album');
+  const label = escapeXml(opts.label ?? t('album_link_qr_code'));
   const dims =
     opts.width && opts.height ? ` width="${escapeXml(opts.width)}" height="${escapeXml(opts.height)}"` : '';
   return (

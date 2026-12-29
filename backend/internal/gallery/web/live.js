@@ -79,6 +79,6 @@ const live = {
   },
 
   freshLabel(count) {
-    return `Có ${count} ảnh mới`;
+    return galleryI18n.t('live.fresh', { p0: count });
   },
 };

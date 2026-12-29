@@ -1,3 +1,4 @@
+import { localeTag, t } from '../i18n';
 import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ClientInput } from '../api/client';
@@ -62,16 +63,16 @@ export function SessionsScreen({
     <View style={s.wrap}>
       <View style={s.header}>
         <View>
-          <Text style={s.title}>Buổi chụp</Text>
-          <Text style={s.sub}>{loading ? 'đang tải…' : `${sessions.length}${hasMore ? '+' : ''} buổi`}</Text>
+          <Text style={s.title}>{t('shooting_session')}</Text>
+          <Text style={s.sub}>{loading ? t('loading') : t('p0_p1_sessions', { p0: sessions.length, p1: hasMore ? '+' : '' })}</Text>
         </View>
         <View style={s.headerActions}>
           {onOpenClients ? (
-            <Pressable onPress={onOpenClients} style={s.clientsBtn} accessibilityRole="button" accessibilityLabel="Sổ khách hàng">
-              <Text style={s.clientsBtnText}>Khách</Text>
+            <Pressable onPress={onOpenClients} style={s.clientsBtn} accessibilityRole="button" accessibilityLabel={t('client_book')}>
+              <Text style={s.clientsBtnText}>{t('client')}</Text>
             </Pressable>
           ) : null}
-          <Pressable onPress={onOpenSettings} style={s.iconBtn} accessibilityLabel="Cài đặt">
+          <Pressable onPress={onOpenSettings} style={s.iconBtn} accessibilityLabel={t('settings')}>
             <Text style={s.icon}>⚙</Text>
           </Pressable>
         </View>
@@ -80,7 +81,7 @@ export function SessionsScreen({
       {error ? (
         <View style={s.banner}>
           <Notice tone="danger">{error}</Notice>
-          {onRetry ? <Button label="Thử lại" variant="secondary" onPress={onRetry} /> : null}
+          {onRetry ? <Button label={t('try_again')} variant="secondary" onPress={onRetry} /> : null}
         </View>
       ) : null}
 
@@ -96,7 +97,7 @@ export function SessionsScreen({
           />
         ) : (
           <Button
-            label="Buổi chụp mới"
+            label={t('new_session')}
             icon="+"
             variant="secondary"
             onPress={() => setCreating(true)}
@@ -107,8 +108,8 @@ export function SessionsScreen({
           <Input
             value={query}
             onChangeText={onSearch}
-            placeholder="Tìm theo tên buổi chụp hoặc khách"
-            aria-label="Tìm buổi chụp"
+            placeholder={t('search_by_session_or_client_name')}
+            aria-label={t('search_sessions')}
             autoCorrect={false}
             autoCapitalize="none"
             maxLength={60}
@@ -149,10 +150,10 @@ export function SessionsScreen({
                     <Text style={s.rowTitle} numberOfLines={1}>
                       {item.name}
                     </Text>
-                    {item.live ? <Pill label="ĐANG TETHER" tone="success" dot /> : null}
+                    {item.live ? <Pill label={t('tethering')} tone="success" dot /> : null}
                   </View>
                   <Text style={s.rowMeta}>
-                    {[item.client, item.date, `${item.shots.toLocaleString('vi-VN')} ảnh`]
+                    {[item.client, item.date, t('p0_photos', { p0: item.shots.toLocaleString(localeTag()) })]
                       .filter(Boolean)
                       .join(' · ')}
                   </Text>
@@ -163,7 +164,7 @@ export function SessionsScreen({
                 <Pressable
                   onPress={() => setManaging(item.id)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Sửa hoặc xoá ${item.name}`}
+                  accessibilityLabel={t('edit_or_delete_p0', { p0: item.name })}
                   style={s.more}
                 >
                   <Text style={s.icon}>⋯</Text>
@@ -177,22 +178,22 @@ export function SessionsScreen({
           loading || error ? null : query.trim() ? (
             <EmptyState
               icon="⌕"
-              title="Không tìm thấy buổi chụp nào"
-              body={`Không có buổi chụp hay khách nào khớp với "${query.trim()}".`}
-              action={<Button label="Xoá từ khoá" variant="secondary" onPress={() => onSearch?.('')} />}
+              title={t('no_sessions_found')}
+              body={t('no_sessions_or_clients_match_p0', { p0: query.trim() })}
+              action={<Button label={t('clear_search')} variant="secondary" onPress={() => onSearch?.('')} />}
             />
           ) : (
             <EmptyState
               icon="◐"
-              title="Chưa có buổi chụp nào"
-              body="Tạo buổi chụp rồi kết nối máy ảnh để ảnh bắt đầu chảy về."
+              title={t('no_sessions_yet')}
+              body={t('create_a_session_then_connect_a_camera_for_photo')}
             />
           )
         }
         ListFooterComponent={
           hasMore ? (
             <Button
-              label="Tải thêm"
+              label={t('load_more')}
               variant="ghost"
               loading={loadingMore}
               onPress={onLoadMore}
@@ -235,7 +236,7 @@ function ManageSession({
 
   const submit = () => {
     if (!name.trim()) {
-      save.setError('Hãy đặt tên cho buổi chụp.');
+      save.setError(t('please_name_the_session'));
       return;
     }
     void save.run(async () => {
@@ -247,14 +248,14 @@ function ManageSession({
   if (confirming) {
     return (
       <Card style={{ gap: spacing.md }}>
-        <Text style={s.rowTitle}>{`Xoá "${session.name}"?`}</Text>
+        <Text style={s.rowTitle}>{t('delete_p0', { p0: session.name })}</Text>
         <Notice tone="danger">
-          {`${session.shots.toLocaleString('vi-VN')} ảnh trên máy chủ, mọi chỉnh sửa và link đã gửi khách sẽ mất hẳn, không khôi phục được. Ảnh gốc trên thẻ nhớ không bị ảnh hưởng.`}
+          {t('p0_photos_on_the_server_all_edits_and_links_sent', { p0: session.shots.toLocaleString(localeTag()) })}
         </Notice>
         {remove.error ? <Notice tone="danger">{remove.error}</Notice> : null}
-        <Button label="Giữ lại" variant="secondary" disabled={remove.busy} onPress={() => setConfirming(false)} />
+        <Button label={t('keep_it')} variant="secondary" disabled={remove.busy} onPress={() => setConfirming(false)} />
         <Button
-          label="Xoá vĩnh viễn"
+          label={t('delete_permanently')}
           variant="danger"
           loading={remove.busy}
           onPress={() => void remove.run(() => onDelete(session.id))}
@@ -265,8 +266,8 @@ function ManageSession({
 
   return (
     <Card style={{ gap: spacing.md }}>
-      <Field label="Tên buổi chụp">
-        <Input value={name} onChangeText={setName} aria-label="Tên buổi chụp" />
+      <Field label={t('session_name')}>
+        <Input value={name} onChangeText={setName} aria-label={t('session_name')} />
       </Field>
       <ClientChooser
         clients={clients}
@@ -278,9 +279,9 @@ function ManageSession({
         disabled={save.busy}
       />
       {save.error ? <Notice tone="danger">{save.error}</Notice> : null}
-      <Button label="Lưu" loading={save.busy} onPress={submit} />
-      <Button label="Đóng" variant="ghost" disabled={save.busy} onPress={onClose} />
-      <Button label="Xoá buổi chụp" variant="danger" disabled={save.busy} onPress={() => setConfirming(true)} />
+      <Button label={t('save')} loading={save.busy} onPress={submit} />
+      <Button label={t('close')} variant="ghost" disabled={save.busy} onPress={onClose} />
+      <Button label={t('delete_session')} variant="danger" disabled={save.busy} onPress={() => setConfirming(true)} />
     </Card>
   );
 }
@@ -303,7 +304,7 @@ function NewSessionForm({
 
   const submit = () => {
     if (!name.trim()) {
-      setError('Hãy đặt tên cho buổi chụp.');
+      setError(t('please_name_the_session'));
       return;
     }
     void run(() => onSubmit(name.trim(), clientId ? '' : client.trim(), clientId ?? undefined));
@@ -311,8 +312,8 @@ function NewSessionForm({
 
   return (
     <Card style={{ gap: spacing.md }}>
-      <Field label="Tên buổi chụp">
-        <Input value={name} onChangeText={setName} placeholder="Tiệc cưới Minh & Lan" autoFocus />
+      <Field label={t('session_name')}>
+        <Input value={name} onChangeText={setName} placeholder={t('minh_lan_wedding')} autoFocus />
       </Field>
       <ClientChooser
         clients={clients}
@@ -324,8 +325,8 @@ function NewSessionForm({
         disabled={busy}
       />
       {error ? <Notice tone="danger">{error}</Notice> : null}
-      <Button label="Tạo và mở" loading={busy} onPress={submit} />
-      <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onCancel} />
+      <Button label={t('create_and_open')} loading={busy} onPress={submit} />
+      <Button label={t('cancel')} variant="ghost" disabled={busy} onPress={onCancel} />
     </Card>
   );
 }

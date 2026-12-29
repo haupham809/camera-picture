@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ExportRecipeRecord } from '../../api/client';
@@ -139,23 +140,21 @@ export function ExportRecipesCard({ actions }: { actions: ExportRecipesActions }
 
   return (
     <Card style={s.card}>
-      <Text style={s.headline}>Công thức xuất</Text>
+      <Text style={s.headline}>{t('export_recipes')}</Text>
       <Text style={s.more}>
-        Lưu bộ cạnh dài, chất lượng JPEG, đóng dấu và mẫu tên file cho từng đích (bản in, Facebook, gửi khách).
-        Chọn nhiều công thức để chạy một lượt rồi tải về thành một ZIP: mỗi công thức một thư mục riêng.
-      </Text>
+        {t('save_sets_of_long_edge_jpeg_quality_watermark_an')}</Text>
 
       {deleteError ? <Notice tone="danger">{deleteError}</Notice> : null}
       {actions.error ? (
         <>
           <Notice tone="danger">{actions.error}</Notice>
-          <Button label="Thử lại" variant="secondary" onPress={actions.onRetry} />
+          <Button label={t('try_again')} variant="secondary" onPress={actions.onRetry} />
         </>
       ) : null}
 
-      {!actions.loaded && actions.loading ? <Text style={s.more}>đang tải…</Text> : null}
+      {!actions.loaded && actions.loading ? <Text style={s.more}>{t('loading')}</Text> : null}
       {actions.loaded && recipes.length === 0 && !actions.error ? (
-        <Text style={s.more}>Chưa có công thức nào. Tạo một công thức để xuất riêng bản in, bản Facebook hay bản gửi khách.</Text>
+        <Text style={s.more}>{t('no_recipes_yet_create_a_recipe_to_export_separat')}</Text>
       ) : null}
 
       {recipes.map(r => (
@@ -163,7 +162,7 @@ export function ExportRecipesCard({ actions }: { actions: ExportRecipesActions }
           <Pressable
             role="checkbox"
             aria-checked={selected.has(r.id)}
-            aria-label={`Chọn công thức ${r.name}`}
+            aria-label={t('select_recipe_p0', { p0: r.name })}
             onPress={() => toggle(r.id)}
             style={[s.check, selected.has(r.id) && s.checkOn]}
           >
@@ -172,29 +171,29 @@ export function ExportRecipesCard({ actions }: { actions: ExportRecipesActions }
           <View style={s.grow}>
             <Text style={s.name}>{r.name}</Text>
             <Text style={s.more}>{describeRecipe(r)}</Text>
-            <Text style={s.folder}>{`Thư mục trong ZIP: ${recipeFolderName(r.name)}`}</Text>
+            <Text style={s.folder}>{t('folder_in_zip_p0', { p0: recipeFolderName(r.name) })}</Text>
           </View>
           <View style={s.rowActions}>
-            <Button label="Sửa" variant="ghost" disabled={saving || deleting === r.id} onPress={() => openEdit(r)} />
+            <Button label={t('edit_2')} variant="ghost" disabled={saving || deleting === r.id} onPress={() => openEdit(r)} />
             {deleting === r.id ? (
               <Button
-                label="Xác nhận xoá"
+                label={t('confirm_delete')}
                 variant="danger"
                 loading={deleting === r.id}
                 onPress={() => void remove(r.id)}
               />
             ) : (
-              <Button label="Xoá" variant="danger" disabled={saving} onPress={() => setDeleting(r.id)} />
+              <Button label={t('delete')} variant="danger" disabled={saving} onPress={() => setDeleting(r.id)} />
             )}
           </View>
         </View>
       ))}
 
       {editor === null ? (
-        <Button label="Thêm công thức" variant="secondary" onPress={openNew} />
+        <Button label={t('add_recipe')} variant="secondary" onPress={openNew} />
       ) : (
         <RecipeForm
-          title={editor === 'new' ? 'Công thức mới' : 'Sửa công thức'}
+          title={editor === 'new' ? t('new_recipe') : t('edit_recipe')}
           draft={draft}
           onChange={setDraft}
           error={formError}
@@ -207,7 +206,7 @@ export function ExportRecipesCard({ actions }: { actions: ExportRecipesActions }
       {picked.length > 0 ? (
         <View style={s.summary}>
           <Text style={s.more}>
-            {`Đã chọn ${picked.length} công thức. Thư mục trong ZIP: ${folders.join(', ')}`}
+            {t('p0_recipes_selected_folder_in_zip_p1', { p0: picked.length, p1: folders.join(', ') })}
           </Text>
         </View>
       ) : null}
@@ -215,8 +214,8 @@ export function ExportRecipesCard({ actions }: { actions: ExportRecipesActions }
       <Button
         label={
           picked.length === 0
-            ? 'Chọn công thức để xuất'
-            : `Xuất theo ${picked.length} công thức`
+            ? t('select_recipes_to_export')
+            : t('export_with_p0_recipes', { p0: picked.length })
         }
         loading={start.busy}
         disabled={picked.length === 0 || (!!sum && !sum.finished)}
@@ -224,35 +223,35 @@ export function ExportRecipesCard({ actions }: { actions: ExportRecipesActions }
       />
 
       {run.skipped > 0 ? (
-        <Notice>{`${run.skipped} ảnh không được xuất vì máy chủ chưa có file nào dùng được.`}</Notice>
+        <Notice>{t('p0_photos_cannot_be_exported_because_the_server', { p0: run.skipped })}</Notice>
       ) : null}
 
       {run.jobs && run.jobs.length > 0 && sum ? (
         <View style={s.progress}>
-          <SectionLabel>TIẾN ĐỘ</SectionLabel>
+          <SectionLabel>{t('progress')}</SectionLabel>
           <Text style={s.progressText} aria-live="polite">
             {sum.finished
               ? sum.failed + sum.lost === 0
-                ? `Đã xuất xong ${sum.done} bản`
-                : `Xong ${sum.done}/${sum.total} bản`
-              : `Đang xuất ${sum.done}/${sum.total} bản`}
+                ? t('exported_p0_copies', { p0: sum.done })
+                : t('done_p0_p1_copies', { p0: sum.done, p1: sum.total })
+              : t('exporting_p0_p1_copies', { p0: sum.done, p1: sum.total })}
           </Text>
           {run.outcome === 'timeout' ? (
-            <Notice>Lâu rồi chưa có tiến triển. Máy chủ có thể đang bận; bạn theo dõi lại sau cũng được.</Notice>
+            <Notice>{t('no_progress_for_a_while_the_server_may_be_busy_y')}</Notice>
           ) : null}
           {run.outcome === 'cancelled' && !sum.finished ? (
-            <Notice tone="info">Đã dừng theo dõi. Máy chủ vẫn xuất tiếp các bản còn lại.</Notice>
+            <Notice tone="info">{t('stopped_watching_the_server_continues_exporting_2')}</Notice>
           ) : null}
           {run.outcome === null && !sum.finished ? (
-            <Button label="Dừng theo dõi" variant="secondary" onPress={actions.onStopTracking} />
+            <Button label={t('stop_watching')} variant="secondary" onPress={actions.onStopTracking} />
           ) : null}
           {run.outcome !== null && !sum.finished ? (
-            <Button label="Theo dõi lại" variant="secondary" onPress={actions.onResume} />
+            <Button label={t('watch_again')} variant="secondary" onPress={actions.onResume} />
           ) : null}
           {zip.error ? <ErrorText>{zip.error}</ErrorText> : null}
           {actions.onSaveZip ? (
             <Button
-              label={zipReady ? 'Tải ZIP về máy' : 'Đang chờ xuất xong để tải ZIP'}
+              label={zipReady ? t('download_zip_to_device') : t('waiting_for_export_to_finish_to_download_zip')}
               variant="secondary"
               loading={zip.busy}
               disabled={!zipReady}
@@ -261,12 +260,12 @@ export function ExportRecipesCard({ actions }: { actions: ExportRecipesActions }
           ) : null}
           {sum.failed > 0 && sum.finished ? (
             <Notice tone="warning">
-              {`${sum.failed} bản lỗi. ZIP vẫn tải được và ghi danh sách thiếu vào THIEU.txt.`}
+              {t('p0_copies_failed_the_zip_is_still_downloadable_a', { p0: sum.failed })}
             </Notice>
           ) : null}
         </View>
       ) : run.runId === null && run.jobs !== null && run.jobs.length === 0 ? (
-        <Notice>Không có ảnh nào khớp để xuất theo công thức.</Notice>
+        <Notice>{t('no_matching_photos_to_export_with_the_recipe')}</Notice>
       ) : null}
     </Card>
   );
@@ -301,80 +300,80 @@ function RecipeForm({
   return (
     <View style={s.form}>
       <SectionLabel>{title.toUpperCase()}</SectionLabel>
-      <Field label="Tên công thức">
+      <Field label={t('recipe_name')}>
         <Input
           value={draft.name}
           onChangeText={name => set({ name })}
-          placeholder="Bản in"
-          accessibilityLabel="Tên công thức xuất"
+          placeholder={t('print')}
+          accessibilityLabel={t('export_recipe_name')}
         />
       </Field>
-      <Field label="Cạnh dài (pixel)" hint={`Từ ${EXPORT_RECIPE.minLongEdge} tới ${EXPORT_RECIPE.maxLongEdge}; để trống/0 là giữ nguyên cỡ nguồn.`}>
+      <Field label={t('long_edge_pixels')} hint={t('from_p0_to_p1_leave_empty_0_to_keep_source_size', { p0: EXPORT_RECIPE.minLongEdge, p1: EXPORT_RECIPE.maxLongEdge })}>
         <Input
           value={draft.longEdge ? String(draft.longEdge) : ''}
           onChangeText={t => set({ longEdge: num(t) })}
           keyboardType="number-pad"
           placeholder="2048"
-          accessibilityLabel="Cạnh dài"
+          accessibilityLabel={t('long_edge')}
         />
       </Field>
-      <Field label="Chất lượng JPEG (1..100)">
+      <Field label={t('jpeg_quality_1_100')}>
         <Input
           value={String(draft.quality)}
           onChangeText={t => set({ quality: num(t) })}
           keyboardType="number-pad"
-          accessibilityLabel="Chất lượng JPEG"
+          accessibilityLabel={t('jpeg_quality')}
         />
       </Field>
-      <Field label="Mẫu tên file" hint="{goc} tên gốc · {ten} tên buổi chụp · {ngay} ngày chụp · {so} số thứ tự. Đuôi luôn là .jpg.">
+      <Field label={t('file_name_pattern')} hint={t('goc_original_name_ten_session_name_ngay_shooting')}>
         <Input
           value={draft.filenamePattern}
           onChangeText={filenamePattern => set({ filenamePattern })}
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="{goc}"
-          accessibilityLabel="Mẫu tên file"
+          accessibilityLabel={t('file_name_pattern')}
         />
       </Field>
       <WatermarkField value={draft.watermark} onChange={watermark => set({ watermark })} />
       <ToggleRow
-        label="Đóng logo studio"
-        hint="Dùng logo bạn đã tải lên trong Cài đặt / logo album."
+        label={t('overlay_studio_logo')}
+        hint={t('uses_the_logo_you_uploaded_in_settings_album_log')}
         value={draft.useLogo}
         onChange={useLogo => set({ useLogo })}
       />
       {draft.useLogo ? (
         <>
-          <Field label="Vị trí logo">
+          <Field label={t('logo_position')}>
             <ChipGroup
-              label="Vị trí logo"
+              label={t('logo_position')}
               options={EXPORT_RECIPE.logoPositions}
               value={draft.logoPosition}
               onChange={logoPosition => set({ logoPosition })}
             />
           </Field>
-          <Field label="Tỉ lệ logo" hint={`${EXPORT_RECIPE.minLogoScale}..${EXPORT_RECIPE.maxLogoScale} theo cạnh ngắn`}>
+          <Field label={t('logo_scale')} hint={t('p0_p1_of_short_edge', { p0: EXPORT_RECIPE.minLogoScale, p1: EXPORT_RECIPE.maxLogoScale })}>
             <Input
               value={Number.isFinite(draft.logoScale) ? String(draft.logoScale) : ''}
               onChangeText={t => set({ logoScale: dec(t) })}
               keyboardType="decimal-pad"
-              accessibilityLabel="Tỉ lệ logo"
+              accessibilityLabel={t('logo_scale')}
             />
           </Field>
-          <Field label="Độ rõ logo" hint={`${EXPORT_RECIPE.minLogoOpacity}..${EXPORT_RECIPE.maxLogoOpacity}`}>
+          <Field label={t('logo_opacity')} hint={`${EXPORT_RECIPE.minLogoOpacity}..${EXPORT_RECIPE.maxLogoOpacity}`}>
             <Input
               value={Number.isFinite(draft.logoOpacity) ? String(draft.logoOpacity) : ''}
               onChangeText={t => set({ logoOpacity: dec(t) })}
               keyboardType="decimal-pad"
-              accessibilityLabel="Độ rõ logo"
+              accessibilityLabel={t('logo_opacity')}
             />
           </Field>
         </>
       ) : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       <View style={s.formActions}>
-        <Button label="Lưu công thức" loading={saving} onPress={onSave} style={s.grow} />
-        <Button label="Huỷ" variant="ghost" disabled={saving} onPress={onCancel} />
+        <Button label={t('save_recipe')} loading={saving} onPress={onSave} style={s.grow} />
+        <Button label={t('cancel')} variant="ghost" disabled={saving} onPress={onCancel} />
       </View>
     </View>
   );
@@ -382,7 +381,7 @@ function RecipeForm({
 
 function errorMessage(e: unknown): string {
   if (e && typeof e === 'object' && 'message' in e) return String((e as { message: unknown }).message);
-  return 'Không lưu được công thức.';
+  return t('could_not_save_the_recipe');
 }
 
 const s = StyleSheet.create({

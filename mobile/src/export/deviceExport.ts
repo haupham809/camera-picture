@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { ApiClient } from '../api/client';
 import { contactSheetFileName, type ContactSheetOptions } from '../api/contactSheet';
 import { recipeZipFileName } from '../state/exportRecipes';
@@ -90,7 +91,7 @@ export class DeviceExporter {
   async upload(shot: DeviceRender): Promise<void> {
     const { client, files } = this.deps;
     if ((await client.storageOptions()).selected === 'device') {
-      throw new UserError('Bạn đang chọn chỉ lưu trên máy. Đổi nơi lưu trữ trong Cài đặt trước.');
+      throw new UserError(t('you_have_chosen_device_only_storage_change_the_s'));
     }
     const image = await this.render(shot);
     const { byteSize, width, height } = image;
@@ -103,7 +104,7 @@ export class DeviceExporter {
           ...target.headers,
         });
         if (res.status < 200 || res.status >= 300) {
-          throw new UserError(`Nơi lưu trữ từ chối file (HTTP ${res.status}).`);
+          throw new UserError(t('storage_rejected_the_file_http_p0', { p0: res.status }));
         }
         await client.confirmAsset(shot.imageId, {
           tier: 'export',
@@ -134,7 +135,7 @@ export class DeviceExporter {
     await this.withFile(
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
-      'Không tải được gói XMP',
+      t('could_not_download_the_xmp_package'),
     );
   }
 
@@ -149,7 +150,7 @@ export class DeviceExporter {
     await this.withFile(
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
-      'Không tải được bảng ghép ảnh',
+      t('could_not_download_the_contact_sheet'),
     );
   }
 
@@ -160,7 +161,7 @@ export class DeviceExporter {
     await this.withFile(
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
-      'Không tải được ZIP công thức xuất',
+      t('could_not_download_the_export_recipe_zip'),
     );
   }
 
@@ -171,7 +172,7 @@ export class DeviceExporter {
     await this.withFile(
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
-      'Không tải được dữ liệu',
+      t('could_not_download_data'),
     );
   }
 
@@ -179,11 +180,11 @@ export class DeviceExporter {
     const lutUri = shot.preset?.lutUri ?? null;
     // Thiếu LUT mà vẫn dựng thì ra file màu gốc, và không gì trên file nói điều đó.
     if (shot.presetId && !lutUri && !shot.preset?.basic) {
-      throw new UserError('Chưa có màu của preset này trên máy. Chờ preset tải xong hoặc chọn preset khác.');
+      throw new UserError(t('this_preset_s_color_is_not_on_the_device_yet_wai'));
     }
     const uri = await this.deps.resolveUri(shot.uri);
-    if (!uri) throw new UserError('Chưa có bản xem trước của ảnh này trên máy.');
-    const rendered = await asUserError('Không dựng được ảnh', () =>
+    if (!uri) throw new UserError(t('there_is_no_preview_of_this_photo_on_the_device'));
+    const rendered = await asUserError(t('could_not_render_the_photo'), () =>
       this.deps.render(uri, lutUri, shot.amount, shot.adjustments, shot.crop ?? null, shot.imageId),
     );
     const profile = this.deps.deliveryProfile?.() ?? null;
@@ -194,7 +195,7 @@ export class DeviceExporter {
       base64 = embedJpegMeta(rendered.base64, profile);
     } catch (e) {
       throw new UserError(
-        `Không nhúng được thông tin giao ảnh vào ảnh xuất: ${e instanceof Error ? e.message : String(e)}`,
+        t('could_not_embed_delivery_info_in_the_exported_ph', { p0: e instanceof Error ? e.message : String(e) }),
       );
     }
     // Kích thước khai cho server phải là của file SAU khi chèn metadata.
@@ -205,11 +206,11 @@ export class DeviceExporter {
   private async withFile(
     make: () => Promise<string>,
     use: (uri: string) => Promise<unknown>,
-    failed = 'Không tạo được file ảnh',
+    failed = t('could_not_create_the_photo_file'),
   ): Promise<void> {
     const uri = await asUserError(failed, make);
     try {
-      await asUserError('Không xong', () => use(uri));
+      await asUserError(t('failed'), () => use(uri));
     } finally {
       await this.deps.files.remove(uri).catch(() => {});
     }

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { toApiError, type ApiError } from '../api/client';
 import { Observable } from './observable';
 
@@ -173,7 +174,7 @@ export class StudioController extends Observable<StudioState> {
   /** Nhận lời mời từ link hay token trần; chuỗi không hợp lệ bị từ chối trước khi gọi mạng. */
   async acceptInvite(input: string): Promise<string> {
     const token = parseStudioInviteToken(input);
-    if (!token) throw new Error('Link hoặc mã mời không hợp lệ.');
+    if (!token) throw new Error(t('invalid_invite_link_or_code'));
     await this.client.acceptStudioInvite(token);
     await this.reload();
     return token;

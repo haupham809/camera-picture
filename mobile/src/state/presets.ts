@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { toApiError, type ApiClient, type ApiError, type PresetBasic, type PresetRecord } from '../api/client';
 import { ADJUST_KEYS, sanitize, type Adjustments } from '../color/adjust';
 import type { PresetVisual } from '../color/GradedImageProps';
@@ -12,7 +13,7 @@ import {
 import { ORIGINAL_PRESET_ID } from './look';
 import { Observable } from './observable';
 
-export const ORIGINAL_PRESET: PresetVisual = { id: ORIGINAL_PRESET_ID, name: 'Gốc' };
+export const ORIGINAL_PRESET: PresetVisual = { id: ORIGINAL_PRESET_ID, get name() { return t('original'); } };
 
 export interface PresetsState {
   /** Luôn bắt đầu bằng "Gốc". */
@@ -182,10 +183,10 @@ export function matchesBasic(
 
 /** Bắt lỗi rõ ràng trước khi gửi vài MB lên mạng. Server vẫn là bên phán quyết. */
 export function cubeProblem(text: string): string | null {
-  if (!text.trim()) return 'Dán nội dung file .cube vào ô bên trên.';
-  if (/^\s*LUT_1D_SIZE/m.test(text)) return 'Đây là LUT 1D. Cần file .cube 3D.';
+  if (!text.trim()) return t('paste_the_cube_file_contents_into_the_field_abov');
+  if (/^\s*LUT_1D_SIZE/m.test(text)) return t('this_is_a_1d_lut_a_3d_cube_file_is_required');
   if (!/^\s*LUT_3D_SIZE\s+\d+/m.test(text)) {
-    return 'Nội dung không giống file .cube: thiếu dòng LUT_3D_SIZE.';
+    return t('content_does_not_look_like_a_cube_file_missing_l');
   }
   return null;
 }

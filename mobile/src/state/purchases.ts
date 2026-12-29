@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { toApiError, type ApiClient } from '../api/client';
 import type {
   CurrentPlan,
@@ -41,14 +42,13 @@ export interface RestoreOutcome {
   active: number;
 }
 
-const OTHER_ACCOUNT =
-  'Gói trên Apple ID này thuộc về một tài khoản hfoto khác. Hãy đăng nhập đúng tài khoản đã mua.';
-const OTHER_STORE_ACCOUNT =
-  'Tài khoản hfoto này đang có gói mua bằng một Apple ID khác. Hãy đổi gói trên thiết bị dùng ' +
-  'Apple ID đó, nếu không bạn sẽ trả tiền hai lần. Nếu đúng là Apple ID này, bấm Khôi phục trước.';
-const REJECTED =
-  'Máy chủ không xác minh được một giao dịch. Bạn không cần mua lại; hãy liên hệ hỗ trợ nếu ' +
-  'thông báo này còn hiện vào ngày mai.';
+const otherAccount = () => t('the_plan_on_this_apple_id_belongs_to_another_hfo');
+const otherStoreAccount = () =>
+  t('this_hfoto_account_has_a_plan_bought_with_anothe') +
+  t('that_apple_id_or_you_will_be_charged_twice_if_th');
+const rejected = () =>
+  t('the_server_could_not_verify_a_transaction_you_do') +
+  t('this_message_is_still_shown_tomorrow');
 
 const RETRY_MS = 30_000;
 
@@ -123,12 +123,12 @@ export class Purchases extends Observable<PurchasesState> {
       granted = await this.redeem(bought);
     } catch (e) {
       const code = toApiError(e).code;
-      if (code === 'conflict') throw new UserError(OTHER_ACCOUNT);
-      if (code === 'invalid_input') throw new UserError(`Đã thanh toán. ${REJECTED}`);
+      if (code === 'conflict') throw new UserError(otherAccount());
+      if (code === 'invalid_input') throw new UserError(t('payment_complete_p0', { p0: rejected() }));
       this.scheduleRetry();
       throw new UserError(
-        `Đã thanh toán nhưng chưa cộng được dung lượng. ${errorText(e)} Đừng mua lại: ` +
-          'ứng dụng sẽ tự thử lại, và lần mở sau cũng vậy.',
+        t('payment_complete_but_storage_has_not_been_added', { p0: errorText(e) }) +
+          t('the_app_will_retry_automatically_and_on_next_lau'),
       );
     }
     this.changed();
@@ -142,19 +142,19 @@ export class Purchases extends Observable<PurchasesState> {
    */
   private async assertCanBuy(): Promise<void> {
     await this.reload();
-    if (!this.getSnapshot().enabled) throw new UserError('Máy chủ này chưa bật bán gói.');
+    if (!this.getSnapshot().enabled) throw new UserError(t('this_server_has_not_enabled_plan_sales'));
 
     const owned = await this.adapter.entitlements();
     for (const r of owned) {
       try {
         await this.redeem(r);
       } catch (e) {
-        if (toApiError(e).code === 'conflict') throw new UserError(OTHER_ACCOUNT);
+        if (toApiError(e).code === 'conflict') throw new UserError(otherAccount());
         throw e;
       }
     }
     if (owned.length === 0 && this.getSnapshot().current.some(p => p.platform === 'apple')) {
-      throw new UserError(OTHER_STORE_ACCOUNT);
+      throw new UserError(otherStoreAccount());
     }
   }
 
@@ -179,8 +179,8 @@ export class Purchases extends Observable<PurchasesState> {
     this.changed();
     if (failure && active === 0) {
       const code = toApiError(failure).code;
-      if (code === 'conflict') throw new UserError(OTHER_ACCOUNT);
-      if (code === 'invalid_input') throw new UserError(REJECTED);
+      if (code === 'conflict') throw new UserError(otherAccount());
+      if (code === 'invalid_input') throw new UserError(rejected());
       throw failure;
     }
     this.set({ problem: null });
@@ -230,12 +230,12 @@ export class Purchases extends Observable<PurchasesState> {
           const code = toApiError(e).code;
           if (code === 'conflict' || code === 'invalid_input') {
             // Một giao dịch bị từ chối không được chặn các giao dịch sau nó.
-            problem = code === 'conflict' ? OTHER_ACCOUNT : REJECTED;
+            problem = code === 'conflict' ? otherAccount() : rejected();
             this.refused.set(r.receipt, problem);
             continue;
           }
           if (code !== 'unauthorized' && code !== 'not_configured') this.scheduleRetry();
-          problem = `Có giao dịch đã trả tiền đang chờ máy chủ xác nhận. ${errorText(e)}`;
+          problem = t('a_paid_transaction_is_waiting_for_server_confirm', { p0: errorText(e) });
           break;
         }
       }
@@ -250,7 +250,7 @@ export class Purchases extends Observable<PurchasesState> {
 
   private async redeem(r: PurchaseReceipt): Promise<Entitlement> {
     // Đã đổi tài khoản: token đang dùng là của người khác, gửi đi là cấp nhầm người.
-    if (this.stopped) throw new UserError('Bạn đã đăng xuất. Hãy đăng nhập lại để nhận gói.');
+    if (this.stopped) throw new UserError(t('you_have_signed_out_sign_in_again_to_receive_the'));
     const granted = await this.client.redeemPurchase(r.platform, r.receipt);
     // Dung lượng đã được cấp. `finish` hỏng thì cửa hàng giao lại lần sau và server
     // nhận trùng; báo lỗi ở đây chỉ khiến người dùng tưởng mua không thành.
@@ -272,7 +272,12 @@ export class Purchases extends Observable<PurchasesState> {
   }
 }
 
-const PERIOD: Record<PeriodUnit, string> = { day: 'ngày', week: 'tuần', month: 'tháng', year: 'năm' };
+const PERIOD: Record<PeriodUnit, string> = {
+  get day() { return t('day'); },
+  get week() { return t('week'); },
+  get month() { return t('month'); },
+  get year() { return t('year'); },
+};
 
 /** "tháng", "3 tháng" — ghép sau "mỗi" hoặc sau dấu gạch chéo của giá. */
 export function periodLabel(p: PurchaseOffer['period']): string {

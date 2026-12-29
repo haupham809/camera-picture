@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, EmptyState, Notice, Pill, SectionLabel } from '../../ui/components';
@@ -45,11 +46,11 @@ export function SuggestionPanel({
   return (
     <ScrollView style={s.wrap} contentContainerStyle={s.content}>
       <PanelHeader
-        title="Gợi ý chọn ảnh"
-        subtitle={st ? statusText(st) : 'So các ảnh chụp liên tiếp và tìm ảnh có thể mờ, sai sáng.'}
+        title={t('culling_suggestions')}
+        subtitle={st ? statusText(st) : t('compare_consecutive_photos_and_find_ones_that_ma')}
       >
         <Button
-          label={busy ? 'Đang phân tích' : report ? 'Phân tích lại' : 'Phân tích'}
+          label={busy ? t('analyzing') : report ? t('analyze_again') : t('analyze')}
           variant={report ? 'secondary' : 'primary'}
           disabled={busy}
           onPress={onAnalyze}
@@ -57,22 +58,20 @@ export function SuggestionPanel({
       </PanelHeader>
 
       <Notice tone="info">
-        Đây chỉ là gợi ý, dựa trên độ nét và độ sáng đo được. Ứng dụng không nhận ra khuôn mặt hay ai
-        đang nhắm mắt, và không tự thay đổi ảnh nào khi bạn chưa bấm.
-      </Notice>
+        {t('these_are_only_suggestions_based_on_measured_sha')}</Notice>
       {error ? <ErrorText>{error}</ErrorText> : null}
 
       {report && !busy && groups.length === 0 && flagged.length === 0 ? (
         <EmptyState
           icon="✓"
-          title="Không có gợi ý nào"
-          body="Không tìm thấy loạt ảnh giống nhau hay ảnh có dấu hiệu mờ, sai sáng."
+          title={t('no_suggestions')}
+          body={t('no_similar_bursts_or_blurry_badly_exposed_photos')}
         />
       ) : null}
 
       {groups.length > 0 ? (
         <View style={s.section}>
-          <SectionLabel>{`Loạt ảnh giống nhau (${groups.length})`}</SectionLabel>
+          <SectionLabel>{t('similar_burst_p0', { p0: groups.length })}</SectionLabel>
           {groups.map(g => (
             <GroupCard key={g.id} group={g} shotOf={shotOf} onAction={onAction} />
           ))}
@@ -81,7 +80,7 @@ export function SuggestionPanel({
 
       {flagged.length > 0 ? (
         <View style={s.section}>
-          <SectionLabel>{`Nên xem lại (${flagged.length})`}</SectionLabel>
+          <SectionLabel>{t('worth_reviewing_p0', { p0: flagged.length })}</SectionLabel>
           {flagged.map(i => {
             const shot = shotOf(i.imageId)!;
             return (
@@ -96,7 +95,7 @@ export function SuggestionPanel({
                   </View>
                 </View>
                 <Button
-                  label={shot.rejected ? 'Bỏ loại' : 'Loại'}
+                  label={shot.rejected ? t('unreject') : t('reject')}
                   variant={shot.rejected ? 'secondary' : 'danger'}
                   onPress={() => onAction([i.imageId], { type: 'reject', value: !shot.rejected })}
                 />
@@ -131,7 +130,7 @@ function GroupCard({
 
   return (
     <Card style={s.card}>
-      <View role="radiogroup" aria-label="Chọn tấm giữ lại" style={s.clip}>
+      <View role="radiogroup" aria-label={t('choose_the_one_to_keep')} style={s.clip}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.frames}>
           {group.imageIds.map(id => {
             const shot = shotOf(id);
@@ -143,7 +142,7 @@ function GroupCard({
                 key={id}
                 role="radio"
                 aria-checked={active}
-                aria-label={`${shot.filename}${best ? ', gợi ý giữ' : ''}${shot.rejected ? ', đã loại' : ''}${shot.flagged ? ', có cờ' : ''}`}
+                aria-label={`${shot.filename}${best ? t('suggested_keep') : ''}${shot.rejected ? t('rejected_2') : ''}${shot.flagged ? t('flagged_3') : ''}`}
                 onPress={() => setPicked(id)}
                 style={s.frame}
               >
@@ -151,7 +150,7 @@ function GroupCard({
                   <Thumb uri={shot.uri} size={84} />
                 </View>
                 <Text style={[s.frameLabel, best && s.frameBest]} numberOfLines={1}>
-                  {shot.rejected ? 'Đã loại' : best ? 'Gợi ý giữ' : shot.flagged ? 'Có cờ' : ' '}
+                  {shot.rejected ? t('rejected') : best ? t('suggested_keep_2') : shot.flagged ? t('flagged_2') : ' '}
                 </Text>
               </Pressable>
             );
@@ -160,22 +159,22 @@ function GroupCard({
       </View>
 
       {group.reasons.length > 0 ? (
-        <Text style={s.reasons}>{`Vì sao gợi ý: ${group.reasons.join(' · ')}`}</Text>
+        <Text style={s.reasons}>{t('why_suggested_p0', { p0: group.reasons.join(' · ') })}</Text>
       ) : null}
       {spared > 0 ? (
-        <Text style={s.reasons}>{`${spared} tấm bạn đã gắn cờ hoặc chấm sao sẽ được giữ nguyên.`}</Text>
+        <Text style={s.reasons}>{t('p0_photos_you_flagged_or_rated_will_be_kept_as_i', { p0: spared })}</Text>
       ) : null}
 
       <View style={s.actions}>
         <Button
-          label={keep?.flagged ? 'Đã gắn cờ' : 'Gắn cờ tấm này'}
+          label={keep?.flagged ? t('flagged') : t('flag_this_photo')}
           variant="secondary"
           disabled={!keep || keep.flagged}
           onPress={() => onAction([keepId], { type: 'flag', value: true })}
           style={s.grow}
         />
         <Button
-          label={others.length > 0 ? `Loại ${others.length} tấm kia` : 'Không còn tấm nào'}
+          label={others.length > 0 ? t('reject_the_other_p0', { p0: others.length }) : t('no_photos_left')}
           variant="danger"
           disabled={others.length === 0}
           onPress={() => onAction(others, { type: 'reject', value: true })}
@@ -187,10 +186,10 @@ function GroupCard({
 }
 
 function statusText(st: CullingReport['status']): string {
-  const parts = [`${st.done} ảnh đã phân tích`];
-  if (st.pending > 0) parts.push(`còn ${st.pending}`);
-  if (st.skipped > 0) parts.push(`${st.skipped} ảnh chưa có bản JPEG để đo`);
-  if (st.failed > 0) parts.push(`${st.failed} ảnh lỗi`);
+  const parts = [t('p0_photos_analyzed', { p0: st.done })];
+  if (st.pending > 0) parts.push(t('p0_left', { p0: st.pending }));
+  if (st.skipped > 0) parts.push(t('p0_photos_have_no_jpeg_to_measure', { p0: st.skipped }));
+  if (st.failed > 0) parts.push(t('p0_photos_failed', { p0: st.failed }));
   return parts.join(' · ');
 }
 

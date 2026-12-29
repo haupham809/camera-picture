@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 export interface PickedLogo {
   pngBase64: string;
 }
@@ -19,17 +20,17 @@ export const logoPicker: (() => Promise<PickedLogo | null>) | null = () =>
       const file = input.files?.[0];
       if (!file) return resolve(null);
       if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
-        return reject(new Error('Logo phải là ảnh PNG hoặc JPEG.'));
+        return reject(new Error(t('logo_must_be_a_png_or_jpeg_image')));
       }
       if (file.size > MAX_LOGO_BYTES) {
-        return reject(new Error('Ảnh logo lớn hơn 2 MB. Hãy chọn ảnh nhỏ hơn.'));
+        return reject(new Error(t('logo_image_is_larger_than_2_mb_choose_a_smaller')));
       }
       const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Không đọc được file logo.'));
+      reader.onerror = () => reject(new Error(t('could_not_read_the_logo_file')));
       reader.onload = () => {
         const url = String(reader.result ?? '');
         const comma = url.indexOf(',');
-        if (!url.startsWith('data:') || comma < 0) return reject(new Error('Không đọc được file logo.'));
+        if (!url.startsWith('data:') || comma < 0) return reject(new Error(t('could_not_read_the_logo_file')));
         resolve({ pngBase64: url.slice(comma + 1) });
       };
       reader.readAsDataURL(file);

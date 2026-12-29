@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 /** Diễn giải kết quả phân tích từ máy chủ thành thứ hiển thị được. */
 
 import type { BurstGroup, ImageAnalysis } from '../api';
@@ -5,9 +6,9 @@ import type { BurstGroup, ImageAnalysis } from '../api';
 export type FlagTone = 'warning' | 'neutral';
 
 const FLAG_TEXT: Record<string, string> = {
-  blurry: 'Có thể mờ',
-  overexposed: 'Có thể cháy sáng',
-  underexposed: 'Có thể thiếu sáng',
+  get blurry() { return t('may_be_blurry'); },
+  get overexposed() { return t('may_be_blown_out'); },
+  get underexposed() { return t('may_be_underexposed'); },
 };
 
 /** Luôn là "có thể": ngưỡng của máy chủ là kinh nghiệm, chưa hiệu chỉnh trên buổi

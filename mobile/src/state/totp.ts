@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { MfaFactor } from '../account/types';
 
 /**
@@ -13,7 +14,7 @@ export function normalizeTotpCode(input: string): string {
 }
 
 export function totpCodeProblem(input: string): string | null {
-  if (!/^\d{6}$/.test(normalizeTotpCode(input))) return 'Mã xác thực gồm 6 chữ số.';
+  if (!/^\d{6}$/.test(normalizeTotpCode(input))) return t('authentication_code_has_6_digits');
   return null;
 }
 
@@ -24,9 +25,9 @@ export function normalizeBackupCode(input: string): string {
 
 export function backupCodeProblem(input: string): string | null {
   const c = normalizeBackupCode(input);
-  if (c.length === 0) return 'Hãy nhập mã dự phòng.';
-  if (c.length !== 16) return 'Mã dự phòng gồm 16 ký tự (có thể có dấu gạch ngang).';
-  if (!/^[A-Z2-7]+$/.test(c)) return 'Mã dự phòng chỉ gồm chữ A–Z và số 2–7.';
+  if (c.length === 0) return t('please_enter_a_backup_code');
+  if (c.length !== 16) return t('backup_code_has_16_characters_dashes_optional');
+  if (!/^[A-Z2-7]+$/.test(c)) return t('backup_code_only_contains_letters_a_z_and_digits');
   return null;
 }
 

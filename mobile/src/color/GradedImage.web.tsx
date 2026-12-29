@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import type { GradedImageProps } from './GradedImageProps';
@@ -91,8 +92,8 @@ export function GradedImage({
   // áp, kẻo người xem tưởng preset của họ không có tác dụng.
   const badge =
     preset?.lutUri && !preset.webFilter
-      ? 'bản xem trước không áp LUT'
-      : 'màu xấp xỉ · bản xem trước';
+      ? t('preview_without_lut_applied')
+      : t('approximate_color_preview');
 
   const cropActive = !!crop && !isNeutralCrop(crop) && !!nat && width > 0 && height > 0;
 
