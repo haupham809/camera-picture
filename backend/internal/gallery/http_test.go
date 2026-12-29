@@ -63,6 +63,16 @@ type env struct {
 // thực là của internal/api, ở đây chỉ cần biết route nào đi qua RequireAuth.
 func newEnv(t *testing.T, f fixture) *env {
 	t.Helper()
+	return newEnvWithKey(t, f, testReceiptKey)
+}
+
+func newEnvWithKey(t *testing.T, f fixture, receiptKey []byte) *env {
+	t.Helper()
+	return newEnvWithKeys(t, f, receiptKey, nil)
+}
+
+func newEnvWithKeys(t *testing.T, f fixture, receiptKey []byte, oldKeys [][]byte) *env {
+	t.Helper()
 	e := &env{fixture: f, t: t, clock: &clock{t: t0}, logs: &bytes.Buffer{}, ip: "203.0.113.1"}
 	e.owner = f.user(t)
 	e.sess = f.session(t, e.owner)
@@ -105,10 +115,12 @@ func newEnv(t *testing.T, f fixture) *env {
 			}
 			return e.render(req)
 		},
-		PublicBaseURL: e.srv.URL,
-		ImageOrigins:  []string{storageOrigin},
-		ClientIP:      func(*http.Request) string { e.mu.Lock(); defer e.mu.Unlock(); return e.ip },
-		Now:           e.clock.now,
+		PublicBaseURL:  e.srv.URL,
+		ImageOrigins:   []string{storageOrigin},
+		ReceiptKey:     receiptKey,
+		ReceiptOldKeys: oldKeys,
+		ClientIP:       func(*http.Request) string { e.mu.Lock(); defer e.mu.Unlock(); return e.ip },
+		Now:            e.clock.now,
 		RequireAuth: func(next http.HandlerFunc) http.HandlerFunc {
 			return func(w http.ResponseWriter, r *http.Request) {
 				uid := r.Header.Get("X-User")
@@ -345,6 +357,8 @@ func TestUniform404(t *testing.T) {
 			{"POST", "/photos/" + img + "/comments", `{"text":"x"}`, "*/*"}, {"GET", "/khong-co", "", "*/*"},
 			{"POST", "/insights", `{"events":[{"imageId":"` + img + `","dwellMs":100}]}`, "*/*"},
 			{"POST", "/presence", `{"viewer":"khach-mot","imageId":""}`, "*/*"},
+			{"POST", "/receipt", `{"name":"Lan","note":"","signaturePngBase64":"x"}`, "*/*"},
+			{"GET", "/receipt/pdf", "", "*/*"},
 		} {
 			var first string
 			for _, tok := range []string{wrong, revoked.Token, expired.Token, "ngan", strings.Repeat("!", 43)} {

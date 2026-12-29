@@ -99,8 +99,8 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		`INSERT INTO image_edit_history (id, image_id, revision, preset_id) VALUES (:row, :image, 2, :preset)`,
 		`INSERT INTO ai_results (id, image_id, kind) VALUES (:row, :image, 'culling')`,
 		`INSERT INTO jobs (id, kind, status, session_id, image_id) VALUES (:row, 'export', 'running', :session, :image)`,
-		`INSERT INTO gallery_shares (id, session_id, owner_id, title, token_hash, password_hash, expires_at, created_at)
-		 VALUES (:share, :session, :user, 'Album NAME', 'BIMAT-link-NAME', 'BIMAT-album', now() + interval '1 day', now())`,
+		`INSERT INTO gallery_shares (id, session_id, owner_id, title, token_hash, password_hash, receipt_enabled, expires_at, created_at)
+		 VALUES (:share, :session, :user, 'Album NAME', 'BIMAT-link-NAME', 'BIMAT-album', true, now() + interval '1 day', now())`,
 		`INSERT INTO share_watermarks (share_id, png, sha256, position, scale, opacity)
 		 VALUES (:share, 'png', sha256('png'), 'center', 0.2, 0.5)`,
 		`INSERT INTO gallery_viewer_sessions (token_hash, share_id, expires_at) VALUES ('BIMAT-xem-NAME', :share, now())`,
@@ -114,6 +114,12 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		 VALUES (:submission, :image, 1, 'NAME.NEF')`,
 		`INSERT INTO gallery_insights (share_id, image_id, opens, reopen, dwell_ms, updated_at)
 		 VALUES (:share, :image, 3, 1, 4200, now())`,
+		`INSERT INTO gallery_receipts (id, share_id, name, note, photos, photo_count,
+		     signature_png, signature_mac, key_id, code_hash, confirmed_at)
+		 VALUES (:row, :share, 'Khách NAME', 'Đã nhận NAME',
+		     jsonb_build_array(jsonb_build_object('imageId', :image, 'filename', 'NAME.NEF')), 1,
+		     'BIMAT-chuky-NAME'::bytea, sha256('BIMAT-mac-NAME'::bytea), 'key-NAME',
+		     sha256('BIMAT-code-NAME'::bytea), now())`,
 		`INSERT INTO audit_events (id, user_id, action, target_kind, target_id, metadata, created_at)
 		 VALUES (:row, :user, 'auth.signin', 'user', :user, '{}'::jsonb, now())`,
 		`INSERT INTO studio_members (studio_owner_id, user_id, role) VALUES (:user, :user, 'owner')`,
@@ -309,7 +315,8 @@ func TestExportIsOwnCompleteAndHasNoSecrets(t *testing.T) {
 			t.Errorf("file tải về chứa %q", leak)
 		}
 	}
-	for _, want := range []string{"an@example.test", "an.NEF", "Đẹp quá", "drive-an", "tx-an", `"rating":5`, "Studio an", "Chào an"} {
+	for _, want := range []string{"an@example.test", "an.NEF", "Đẹp quá", "drive-an", "tx-an", `"rating":5`, "Studio an", "Chào an",
+		`"receiptEnabled":true`, "Khách an", "Đã nhận an", "signaturePngBase64", "keyId"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("file tải về thiếu %q", want)
 		}

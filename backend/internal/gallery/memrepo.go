@@ -31,6 +31,7 @@ type memShare struct {
 	viewers  map[string]time.Time
 	hits     map[string]*memHits
 	subs     []Submission // cũ nhất trước
+	receipts []Receipt    // cũ nhất trước
 	insights map[string]*memInsight
 }
 
@@ -44,6 +45,14 @@ func (s *memShare) openSub() *Submission {
 	// Chỉ bản cuối có thể còn hiệu lực: chốt lại đòi bản trước đã được mở lại.
 	if n := len(s.subs); n > 0 && s.subs[n-1].ReopenedAt == nil {
 		return &s.subs[n-1]
+	}
+	return nil
+}
+
+// currentReceipt trả biên nhận còn hiệu lực. Gọi khi đang giữ khoá.
+func (s *memShare) currentReceipt() *Receipt {
+	if n := len(s.receipts); n > 0 && s.receipts[n-1].ReopenedAt == nil {
+		return &s.receipts[n-1]
 	}
 	return nil
 }
@@ -181,6 +190,9 @@ func (m *MemRepo) SharesOfSession(ctx context.Context, ownerID, sessionID string
 			cp := *sub
 			cp.Photos = nil
 			sum.Submission = &cp
+		}
+		if rc := s.currentReceipt(); rc != nil {
+			sum.ReceiptSummary = receiptSummaryOf(*rc)
 		}
 		out = append(out, sum)
 	}

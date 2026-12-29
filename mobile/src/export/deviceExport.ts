@@ -48,6 +48,7 @@ export interface DeviceExportDeps {
     | 'contactSheetSource'
     | 'exportRunZipSource'
     | 'accountExportSource'
+    | 'receiptPdfSource'
   >;
   /** Đổi `asset://` thành URL tải được. */
   resolveUri(uri: string): Promise<string | null>;
@@ -162,6 +163,16 @@ export class DeviceExporter {
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
       t('could_not_download_the_export_recipe_zip'),
+    );
+  }
+
+  /** Lấy PDF biên nhận giao ảnh của một link rồi mở bảng chia sẻ. */
+  async saveReceiptPdf(shareId: string, filename: string): Promise<void> {
+    const { url, headers } = this.deps.client.receiptPdfSource(shareId);
+    await this.withFile(
+      () => this.deps.files.download(url, headers, filename),
+      uri => this.deps.share(uri, filename),
+      t('could_not_download_receipt_pdf'),
     );
   }
 

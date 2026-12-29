@@ -1101,4 +1101,13 @@ export const vi = {
   brand_saved: 'Đã lưu thương hiệu. Album khách dùng ngay bản này.',
   brand_save: 'Lưu thương hiệu',
   brand_accent_problem: 'Màu nhấn phải có dạng #rrggbb (ví dụ #4c8dff).',
+  receipt_invalid: 'Biên nhận không còn nguyên vẹn, không dùng được.',
+  receipt_already_exists: 'Album này đã có biên nhận. Hãy cho khách xác nhận lại nếu cần.',
+  photo_delivery_receipt: 'Biên nhận giao ảnh',
+  photo_delivery_receipt_hint: 'Khách ký tên xác nhận đã nhận đúng danh sách ảnh; chủ album tải được biên nhận PDF.',
+  receipt_not_confirmed: 'Chưa có biên nhận. Khi khách mở link sẽ thấy mục ký xác nhận.',
+  p0_confirmed_receipt_of_p1_photos_at_p2: '{p0} đã xác nhận nhận {p1} ảnh lúc {p2}.',
+  download_receipt_pdf: 'Tải biên nhận PDF',
+  reopen_receipt: 'Cho khách xác nhận lại',
+  could_not_download_receipt_pdf: 'Chưa tải được biên nhận PDF, hãy thử lại.',
 } as const;

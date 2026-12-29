@@ -1281,6 +1281,134 @@ async function brandingTests() {
     cleared.logo === null && cleared.cover === null && cleared.studioName === 'Studio Mới');
 }
 
+const RECEIPT_SIGNATURE_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAHgAAAAoCAYAAAA16j4lAAAAhUlEQVR42u3YgQ2AMAgAQVZg/2F1hDaxiUDvExfoEZXGo9GFIwAswAIswAIswAIMWIAFWIAFWID1HTgztx7VOr/jwAah1vn9BnzbIJQHNgg9X+UxZaJ9Gpr+RRsEa5JBsAffOwguOoavhYCbXmAAFmDAAizAAizAAizAgAVYgAVYgAVYi17TIXRyXgxKzwAAAABJRU5ErkJggg==';
+
+function pdfLooksValid(buf: Buffer): boolean {
+  return buf.length > 1000 && buf.subarray(0, 8).toString('latin1') === '%PDF-1.4' &&
+    buf.subarray(-6).toString('latin1') === '%%EOF\n' &&
+    buf.includes(Buffer.from('/MediaBox [0 0 595.28 841.89]')) &&
+    buf.includes(Buffer.from('/Filter /DCTDecode')) &&
+    buf.includes(Buffer.from('/Type /Page '));
+}
+
+/** Biên nhận giao ảnh: tạo link bật cờ, khách ký, chủ đọc/tải PDF, thu hồi 404. */
+async function receiptTests() {
+  console.log('\nBiên nhận giao ảnh');
+  const owner = newClient();
+  const other = newClient();
+  await owner.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  await other.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const api = createFeaturesApi((m, p, b) => owner.request(m, p, b));
+  const otherApi = createFeaturesApi((m, p, b) => other.request(m, p, b));
+
+  await owner.selectStorage('managed');
+  const session = await owner.createSession('Album biên nhận');
+  const made = await owner.batchImages(session.ID, shots(17, 1));
+  const imageId = made.ids['S17_00000']!;
+  const jpeg = readFileSync(new URL('./public/shot-00.jpg', import.meta.url).pathname);
+  const ticket = await owner.requestUpload(imageId, { tier: 'preview', byteSize: jpeg.length });
+  const put = await fetch(ticket.url, { method: ticket.method, headers: ticket.headers, body: new Uint8Array(jpeg) });
+  if (!put.ok) throw new Error(`tải preview lên hỏng: HTTP ${put.status}`);
+  await owner.confirmAsset(imageId, { tier: 'preview', storageKey: ticket.storageKey, byteSize: jpeg.length });
+
+  let share;
+  try {
+    share = await api.createShare(session.ID, { title: 'Biên nhận thử', receipt: true });
+  } catch (e) {
+    if (toApiError(e).code === 'invalid_input') {
+      skip('biên nhận: máy chủ chưa cấu hình RECEIPT_KEY');
+      return;
+    }
+    throw e;
+  }
+  const listed = (await api.listShares(session.ID)).find(x => x.id === share.id);
+  check('danh sách link có cờ biên nhận, chưa có biên nhận',
+    listed?.receipt === true && !listed.receiptSummary, JSON.stringify(listed));
+  const base = `${BASE}/g/${share.token}`;
+  const info = await (await fetch(`${base}/info`)).json();
+  check('trang khách báo link bật biên nhận', info.receipt === true && !info.receiptConfirmed, JSON.stringify(info));
+
+  const pageRes = await fetch(base, { headers: { 'Accept-Language': 'en-US,en;q=0.9' } });
+  const html = await pageRes.text();
+  const csp = pageRes.headers.get('content-security-policy') ?? '';
+  check('trang khách có mục ký biên nhận, CSP hash và Trusted Types',
+    pageRes.status === 200 && html.includes('id="receipt-signature"') && html.includes('Confirm receipt') &&
+      html.includes('id="receipt-form"') && !/\sstyle=/.test(html) && !html.includes('innerHTML =') &&
+      /script-src 'sha256-/.test(csp) && /style-src 'sha256-/.test(csp) &&
+      csp.includes("require-trusted-types-for 'script'") && !csp.includes('unsafe'),
+    csp);
+
+  const postReceipt = (body: unknown) =>
+    fetch(`${base}/receipt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const bad = await postReceipt({ name: '', note: '', signaturePngBase64: RECEIPT_SIGNATURE_PNG });
+  check('thiếu họ tên bị từ chối', bad.status === 400 && (await bad.json()).code === 'invalid_input');
+  const confirm = await postReceipt({ name: 'Cô dâu Lan', note: 'Đã nhận đủ ảnh', signaturePngBase64: RECEIPT_SIGNATURE_PNG });
+  const confirmed = await confirm.json();
+  check('khách xác nhận được', confirm.status === 201 && confirmed.name === 'Cô dâu Lan' && confirmed.count === 1 &&
+    /^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(confirmed.code ?? ''), JSON.stringify(confirmed));
+  const dup = await postReceipt({ name: 'Người khác', note: '', signaturePngBase64: RECEIPT_SIGNATURE_PNG });
+  check('xác nhận trùng bị chặn', dup.status === 409 && (await dup.json()).code === 'receipt_exists');
+
+  const info2 = await (await fetch(`${base}/info`)).json();
+  check('trang khách thấy biên nhận đã ký', info2.receiptConfirmed?.name === 'Cô dâu Lan' &&
+    info2.receiptConfirmed?.count === 1 && info2.receiptConfirmed?.code === confirmed.code, JSON.stringify(info2.receiptConfirmed));
+
+  // Ảnh bị loại sau khi xác nhận không đổi bản chụp trong biên nhận.
+  const sync = new SessionSync(owner, session.ID);
+  await sync.sync();
+  await sync.putEdit(imageId, { rejected: true });
+  const receipts = await api.listReceipts(share.id);
+  const rc = receipts[0];
+  check('chủ album đọc được biên nhận đã ký, snapshot giữ nguyên ảnh đã loại',
+    receipts.length === 1 && rc?.id === confirmed.id && rc.verified === true && rc.count === 1 &&
+      rc.photos[0]?.imageId === imageId && rc.photos[0]?.filename === 'DSC_4000.NEF' &&
+      Buffer.from(rc.signaturePngBase64, 'base64').subarray(1, 4).toString('latin1') === 'PNG' &&
+      Buffer.from(rc.signaturePngBase64, 'base64').length > 100,
+    JSON.stringify(rc));
+  const listed2 = (await api.listShares(session.ID)).find(x => x.id === share.id);
+  check('danh sách link hiện tên khách và thời gian biên nhận',
+    listed2?.receiptSummary?.id === confirmed.id && listed2?.receiptSummary?.name === 'Cô dâu Lan' &&
+      listed2?.receiptSummary?.count === 1 && !!listed2?.receiptSummary?.confirmedAt, JSON.stringify(listed2?.receiptSummary));
+
+  const guestPdf = await fetch(`${base}/receipt/pdf`);
+  const guestPdfBuf = Buffer.from(await guestPdf.arrayBuffer());
+  check('khách tải được biên nhận PDF hợp lệ',
+    guestPdf.status === 200 && guestPdf.headers.get('content-type') === 'application/pdf' && pdfLooksValid(guestPdfBuf),
+    `HTTP ${guestPdf.status} ${guestPdfBuf.length} byte`);
+  const src = owner.receiptPdfSource(share.id);
+  const ownerPdf = await fetch(src.url, { headers: src.headers });
+  const ownerPdfBuf = Buffer.from(await ownerPdf.arrayBuffer());
+  check('chủ album tải được biên nhận PDF hợp lệ',
+    ownerPdf.status === 200 && ownerPdf.headers.get('content-type') === 'application/pdf' && pdfLooksValid(ownerPdfBuf),
+    `HTTP ${ownerPdf.status} ${ownerPdfBuf.length} byte`);
+  const ownerEn = await fetch(src.url, { headers: { ...src.headers, 'Accept-Language': 'en-US' } });
+  const ownerEnBuf = Buffer.from(await ownerEn.arrayBuffer());
+  check('PDF theo Accept-Language en khác bản vi và vẫn hợp lệ', ownerEn.status === 200 && pdfLooksValid(ownerEnBuf) && !ownerEnBuf.equals(ownerPdfBuf));
+
+  await expectError('người khác không đọc được biên nhận', () => otherApi.listReceipts(share.id), 'not_found');
+  await expectError('người khác không tải được PDF', () => other.request('GET', `/v1/shares/${share.id}/receipt/pdf`), 'not_found');
+
+  await api.reopenReceipt(share.id, confirmed.id);
+  const info3 = await (await fetch(`${base}/info`)).json();
+  check('mở lại thì khách không còn biên nhận hiện hành', !info3.receiptConfirmed);
+  const confirm2 = await postReceipt({ name: 'Khách lần hai', note: '', signaturePngBase64: RECEIPT_SIGNATURE_PNG });
+  const second = await confirm2.json();
+  const history = await api.listReceipts(share.id);
+  check('khách xác nhận lại được, lịch sử còn bản cũ',
+    confirm2.status === 201 && second.id !== confirmed.id && history.length === 2 &&
+      !history[0]?.reopenedAt && history[1]?.id === confirmed.id && !!history[1]?.reopenedAt,
+    JSON.stringify(history.map(x => [x.id, x.reopenedAt])));
+
+  await api.revokeShare(share.id);
+  const deadConfirm = await postReceipt({ name: 'Sau thu hồi', note: '', signaturePngBase64: RECEIPT_SIGNATURE_PNG });
+  const deadPdf = await fetch(`${base}/receipt/pdf`);
+  check('link thu hồi: khách không xác nhận/tải PDF được nữa', deadConfirm.status === 404 && deadPdf.status === 404,
+    `HTTP ${deadConfirm.status}, ${deadPdf.status}`);
+  check('link thu hồi: chủ vẫn đọc/tải được biên nhận đã có',
+    (await api.listReceipts(share.id)).length === 2 && (await fetch(src.url, { headers: src.headers })).status === 200);
+}
+
 async function main() {
   console.log(`Kiểm thử tích hợp ApiClient với ${BASE}\n`);
 
@@ -1952,6 +2080,9 @@ async function main() {
 
   // --- thương hiệu album ---
   await brandingTests();
+
+  // --- biên nhận giao ảnh ---
+  await receiptTests();
 
   // --- xoá tài khoản ---
   await deletionTests();

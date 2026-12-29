@@ -66,6 +66,30 @@
 <button id="present-open" class="btn" type="button"><svg aria-hidden="true"><use href="#i-next"/></svg>{{present.open}}</button>
 </div>
 </header>
+<section id="receipt" class="receipt" aria-labelledby="receipt-title" hidden>
+<h2 id="receipt-title">{{rcpt.title}}</h2>
+<p id="receipt-intro">{{rcpt.intro}}</p>
+<div id="receipt-done" hidden>
+<p id="receipt-done-text" role="status"></p>
+<p id="receipt-code" class="receipt-code"></p>
+<button id="receipt-download" class="btn primary" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>{{rcpt.download}}</button>
+</div>
+<form id="receipt-form" novalidate>
+<label for="receipt-name">{{rcpt.name}}</label>
+<input id="receipt-name" type="text" maxlength="60" autocomplete="name" placeholder="{{rcpt.nameph}}">
+<label for="receipt-note">{{rcpt.note}}</label>
+<textarea id="receipt-note" rows="2" maxlength="1000"></textarea>
+<label for="receipt-signature">{{rcpt.sign}}</label>
+<p id="receipt-sign-hint" class="hint">{{rcpt.signhint}}</p>
+<canvas id="receipt-signature" width="800" height="240" aria-describedby="receipt-sign-hint receipt-disclaimer receipt-error"></canvas>
+<div class="receipt-actions">
+<button id="receipt-clear" class="btn" type="button">{{rcpt.clear}}</button>
+<button id="receipt-submit" class="btn primary" type="submit">{{rcpt.submit}}</button>
+</div>
+<p id="receipt-disclaimer" class="hint">{{rcpt.warn}}</p>
+<p id="receipt-error" class="error" role="alert"></p>
+</form>
+</section>
 <button id="live-new" class="live-new" type="button" role="status" aria-live="polite" hidden></button>
 <main>
 <ul id="grid" aria-label="{{grid.label}}"></ul>

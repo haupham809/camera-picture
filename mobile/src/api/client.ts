@@ -475,7 +475,9 @@ export type ApiErrorCode =
   | 'not_linked'
   | 'empty_session'
   | 'forbidden'
-  | 'network';
+  | 'network'
+  | 'receipt_invalid'
+  | 'receipt_exists';
 
 /**
  * Lỗi từ API.
@@ -1264,6 +1266,15 @@ export class ApiClient {
     const token = this.tokens.get();
     return {
       url: `${this.baseUrl}/v1/export-runs/${encodeURIComponent(runId)}/zip`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
+  /** PDF biên nhận giao ảnh của một link, để phía native tự tải thành file. */
+  receiptPdfSource(shareId: string): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}/v1/shares/${encodeURIComponent(shareId)}/receipt/pdf`,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     };
   }

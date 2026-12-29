@@ -112,7 +112,8 @@ var exportSections = []exportSection{
 	{"shares", false, exportRow(`
 		SELECT g.id, g.session_id AS "sessionId", g.title, g.password_hash IS NOT NULL AS "hasPassword",
 		       g.min_rating AS "minRating", g.flagged_only AS "flaggedOnly", g.show_filenames AS "showFilenames",
-		       g.graded, g.watermark, g.allow_download AS "allowDownload", w.position AS "logoPosition",
+		       g.graded, g.watermark, g.allow_download AS "allowDownload", g.receipt_enabled AS "receiptEnabled",
+		       w.position AS "logoPosition",
 		       g.created_at AS "createdAt", g.expires_at AS "expiresAt", g.revoked_at AS "revokedAt"
 		FROM gallery_shares g LEFT JOIN share_watermarks w ON w.share_id = g.id
 		WHERE g.owner_id = $1 ORDER BY g.created_at, g.id`)},
@@ -137,6 +138,12 @@ var exportSections = []exportSection{
 		SELECT gi.share_id AS "shareId", gi.image_id AS "imageId", gi.opens, gi.reopen,
 		       gi.dwell_ms AS "dwellMs", gi.updated_at AS "updatedAt"
 		FROM gallery_insights gi JOIN gallery_shares g ON g.id = gi.share_id WHERE g.owner_id = $1`)},
+	{"clientReceipts", false, exportRow(`
+		SELECT r.id, r.share_id AS "shareId", r.name, r.note, r.confirmed_at AS "confirmedAt",
+		       r.reopened_at AS "reopenedAt", r.photo_count AS "photoCount", r.photos,
+		       encode(r.signature_png, 'base64') AS "signaturePngBase64", r.key_id AS "keyId"
+		FROM gallery_receipts r JOIN gallery_shares g ON g.id = r.share_id
+		WHERE g.owner_id = $1 ORDER BY r.confirmed_at, r.id`)},
 	{"auditEvents", false, exportRow(`
 		SELECT created_at AS "createdAt", action, target_kind AS "targetKind",
 		       target_id AS "targetId", metadata

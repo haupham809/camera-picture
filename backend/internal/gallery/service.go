@@ -76,6 +76,9 @@ type service struct {
 	canRender bool
 	// canDownload: có Deps.Open.
 	canDownload bool
+	// receiptKey rỗng là tắt biên nhận giao ảnh: không bịa chữ ký.
+	receiptKey     []byte
+	receiptOldKeys [][]byte
 }
 
 type createInput struct {
@@ -91,6 +94,7 @@ type createInput struct {
 	WatermarkLogo *watermarkLogoRequest
 	Selection     *selectionRequest
 	Live          bool
+	Receipt       bool
 }
 
 // watermarkLogoRequest là tuỳ chọn đóng logo khi tạo link. Trường con để con trỏ
@@ -161,6 +165,9 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 	if err != nil {
 		return Share{}, "", err
 	}
+	if in.Receipt && !s.hasReceiptKey() {
+		return Share{}, "", fmt.Errorf("%w: máy chủ chưa cấu hình khoá biên nhận giao ảnh", ErrInvalid)
+	}
 
 	var pwHash []byte
 	if in.Password != "" {
@@ -185,7 +192,7 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		TokenHash: hashToken(token), PasswordHash: pwHash,
 		MinRating: in.MinRating, FlaggedOnly: in.FlaggedOnly, ShowFilenames: in.ShowFilenames,
 		Graded: in.Graded, Watermark: mark, Logo: logo, AllowDownload: in.AllowDownload,
-		Selection: selection, SelectionLimit: selectionLimit, Live: in.Live,
+		Selection: selection, SelectionLimit: selectionLimit, Live: in.Live, Receipt: in.Receipt,
 		CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour),
 	}
 	if err := s.repo.CreateShare(ctx, sh, maxActiveShares); err != nil {

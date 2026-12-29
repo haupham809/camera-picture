@@ -127,6 +127,8 @@ export interface CreateShareOptions {
   selection?: { limit?: number };
   /** Album trực tiếp: trang khách tự nhận ảnh mới và có chế độ trình chiếu. Mặc định tắt. */
   live?: boolean;
+  /** Khách ký xác nhận đã nhận ảnh và tải biên nhận PDF. Mặc định tắt. */
+  receipt?: boolean;
 }
 
 export interface CreatedShare {
@@ -159,6 +161,37 @@ export interface ShareSummary {
   live?: boolean;
   /** Bản khách đã chốt và còn hiệu lực. Vắng là chưa chốt, hoặc đã được mở lại. */
   submission?: SubmissionSummary;
+  /** Link bật biên nhận giao ảnh. */
+  receipt?: boolean;
+  /** Biên nhận hiện hành; vắng khi chưa ai xác nhận hoặc đã mở lại. */
+  receiptSummary?: ReceiptSummary;
+}
+
+export interface ReceiptSummary {
+  id: string;
+  name: string;
+  confirmedAt: string;
+  count: number;
+}
+
+export interface ReceiptPhoto {
+  imageId: string;
+  filename: string;
+}
+
+/** Một biên nhận khách đã ký: bản chụp danh sách ảnh, không đổi sau đó. */
+export interface Receipt {
+  id: string;
+  shareId: string;
+  name: string;
+  note?: string;
+  confirmedAt: string;
+  reopenedAt?: string;
+  count: number;
+  photos: ReceiptPhoto[];
+  signaturePngBase64: string;
+  code: string;
+  verified: boolean;
 }
 
 export interface SubmissionSummary {
@@ -350,6 +383,18 @@ export function createFeaturesApi(request: FeatureRequest) {
     /** Cho khách chọn lại. Gửi id của bản đang xem để không mở nhầm bản khách vừa chốt sau đó. */
     reopenSubmission: (shareId: string, submissionId: string) =>
       request<void>('POST', `/v1/shares/${seg(shareId)}/submissions/${seg(submissionId)}/reopen`),
+
+    /** Mọi lần khách xác nhận biên nhận của một link, mới nhất trước. */
+    listReceipts: async (shareId: string): Promise<Receipt[]> => {
+      const res = await request<{
+        receipts?: (Omit<Receipt, 'photos'> & { photos?: Receipt['photos'] | null })[] | null;
+      }>('GET', `/v1/shares/${seg(shareId)}/receipts`);
+      return (res.receipts ?? []).map(x => ({ ...x, photos: x.photos ?? [] }));
+    },
+
+    /** Mở lại biên nhận hiện hành để khách xác nhận lần nữa; bản cũ thành lịch sử. */
+    reopenReceipt: (shareId: string, receiptId: string) =>
+      request<void>('POST', `/v1/shares/${seg(shareId)}/receipts/${seg(receiptId)}/reopen`),
 
     /** Logo studio hiện tại của tài khoản, `null` khi chưa tải lên. */
     getWatermarkLogo: async (): Promise<WatermarkLogoInfo | null> => {

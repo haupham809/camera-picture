@@ -9,7 +9,7 @@ import { createCaptureSource, demoMode as nativeDemoMode, type CaptureSource, ty
 import { PreviewUrlsContext } from './color/previewSource';
 import { planPaste, type Look as CopiedLook } from './features/adjust/clipboard';
 import { createDeviceExporter, wipeLocalFiles, type DeviceRender } from './export';
-import type { CreateShareOptions, SessionExportOptions } from './features/api';
+import type { CreateShareOptions, SessionExportOptions, ShareSummary } from './features/api';
 import { BatchNotice } from './features/cull/BatchNotice';
 import { applyFilter, DEFAULT_FILTER } from './features/cull/filter';
 import { afterCull, nextId, position, previousId } from './features/cull/navigation';
@@ -20,6 +20,7 @@ import { IDLE_BATCH } from './state/batchEditor';
 import { submissionHeadline } from './features/share/status';
 import { settleEdits } from './state/exportTracker';
 import { IDLE_INBOX } from './state/shareInbox';
+import { receiptFileName } from './state/shareReceipt';
 import { SignInScreen } from './screens/SignInScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { ClientDetailScreen, ClientsScreen } from './screens/ClientsScreen';
@@ -684,6 +685,11 @@ function Shell({
     await deviceExporter.saveRecipeZip(runId, route.title);
   };
 
+  const saveReceiptPdf = async (share: ShareSummary) => {
+    if (!deviceExporter) throw new UserError(t('could_not_download_receipt_pdf'));
+    await deviceExporter.saveReceiptPdf(share.id, receiptFileName(share));
+  };
+
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
   const renderOf = (x: ShotView): DeviceRender => {
     const { presetId, amount, crop, ...rest } = lookOf(x);
@@ -1107,6 +1113,7 @@ function Shell({
               back();
             }}
             onExport={tools.off.export ? undefined : ids => setRoute({ ...route, name: 'export', ids })}
+            onDownloadReceiptPdf={deviceExporter ? saveReceiptPdf : undefined}
             footer={batchNotice}
             onBack={back}
           />

@@ -1,4 +1,4 @@
-import { t } from '../../i18n';
+import { localeTag, t } from '../../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, EmptyState, Field, Input, Notice, Pill, SectionLabel } from '../../ui/components';
@@ -9,6 +9,7 @@ import { UserError } from '../../state/messages';
 import type {
   CreatedShare, CreateShareOptions, ShareFeedback, ShareInsights, ShareSummary, WatermarkLogoInfo, WatermarkLogoOptions,
 } from '../api';
+import { IDLE_SHARE_RECEIPT, receiptHeadline, ShareReceiptController, type ReceiptActions } from '../../state/shareReceipt';
 import { useObservable } from '../../state/store';
 import { ChipGroup, ErrorText, PanelHeader, Thumb, ToggleRow, WatermarkField } from '../widgets';
 import { LeakTraceSection, type LeakTraceActions } from './LeakTraceSection';
@@ -57,6 +58,7 @@ export function SharePanel({
   shotOf,
   onFlagPicks,
   submissions,
+  receipts,
   logo,
   logoLoading,
   logoError,
@@ -84,6 +86,8 @@ export function SharePanel({
   onFlagPicks?: (imageIds: string[]) => void;
   /** Đọc, mở lại và dùng danh sách khách đã chốt. */
   submissions?: SubmissionActions;
+  /** Tải PDF và mở lại biên nhận giao ảnh. */
+  receipts?: ReceiptActions;
   /** Logo studio đang lưu trên máy chủ; `null` là chưa tải lên. */
   logo?: WatermarkLogoInfo | null;
   logoLoading?: boolean;
@@ -110,6 +114,7 @@ export function SharePanel({
   const [liveOn, setLiveOn] = useState(false);
   const [selectionOn, setSelectionOn] = useState(false);
   const [selectionText, setSelectionText] = useState('');
+  const [receiptOn, setReceiptOn] = useState(false);
   const [created, setCreated] = useState<{
     url: string; id: string; locked: boolean; shareTitle?: string;
   } | null>(null);
@@ -135,6 +140,7 @@ export function SharePanel({
       allowDownload: allowDownload || undefined,
       selection: selectionOn ? { limit: selection.limit } : undefined,
       live: liveOn || undefined,
+      receipt: receiptOn || undefined,
     });
     setCreated({
       url: res.url, id: res.id, locked: password !== '', shareTitle: title.trim() || undefined,
@@ -208,6 +214,12 @@ export function SharePanel({
           hint={t('clients_pick_photos_and_finalize_the_list_locks')}
           value={selectionOn}
           onChange={setSelectionOn}
+        />
+        <ToggleRow
+          label={t('photo_delivery_receipt')}
+          hint={t('photo_delivery_receipt_hint')}
+          value={receiptOn}
+          onChange={setReceiptOn}
         />
         {selectionOn ? (
           <Field label={t('photo_limit')} hint={t('clients_cannot_finalize_more_than_this_fewer_is')}>
@@ -289,6 +301,7 @@ export function SharePanel({
             shotOf={shotOf}
             onFlagPicks={onFlagPicks}
             submissions={submissions}
+            receipts={receipts}
             insights={insights}
           />
         ))}
@@ -479,6 +492,7 @@ function ShareCard({
   shotOf,
   onFlagPicks,
   submissions,
+  receipts,
   insights,
 }: {
   share: ShareSummary;
@@ -490,9 +504,12 @@ function ShareCard({
   shotOf: (id: string) => { uri: string; filename: string; rejected?: boolean } | undefined;
   onFlagPicks?: (ids: string[]) => void;
   submissions?: SubmissionActions;
+  receipts?: ReceiptActions;
   insights?: { load: (shareId: string) => Promise<ShareInsights> };
 }) {
   const [confirming, setConfirming] = useState(false);
+  const receiptController = useMemo(() => new ShareReceiptController(receipts ?? null), [receipts]);
+  const receiptState = useObservable(receiptController, IDLE_SHARE_RECEIPT);
   const [feedback, setFeedback] = useState<ShareFeedback | null>(null);
   const [showInsights, setShowInsights] = useState(false);
   const load = useAction();
@@ -518,6 +535,49 @@ function ShareCard({
         </Text>
       ) : null}
       {traits ? <Text style={s.caption}>{traits}</Text> : null}
+
+      {share.receipt ? (
+        <View style={s.section}>
+          <Text style={s.label}>{t('photo_delivery_receipt')}</Text>
+          {share.receiptSummary ? (
+            <>
+              <Text style={s.caption}>
+                {receiptHeadline(
+                  share.receiptSummary,
+                  new Date(share.receiptSummary.confirmedAt).toLocaleString(localeTag(), {
+                    dateStyle: 'short', timeStyle: 'short',
+                  }),
+                )}
+              </Text>
+              <View style={s.actions}>
+                {receiptController.canDownload(share) ? (
+                  <Button
+                    label={t('download_receipt_pdf')}
+                    variant="secondary"
+                    loading={receiptState.busyId === share.id && receiptState.busyKind === 'download'}
+                    disabled={receiptState.busyId !== null}
+                    onPress={() => void receiptController.download(share)}
+                    style={s.grow}
+                  />
+                ) : null}
+                {receiptController.canReopen(share) ? (
+                  <Button
+                    label={t('reopen_receipt')}
+                    variant="ghost"
+                    loading={receiptState.busyId === share.id && receiptState.busyKind === 'reopen'}
+                    disabled={receiptState.busyId !== null}
+                    onPress={() => void receiptController.reopen(share)}
+                    style={s.grow}
+                  />
+                ) : null}
+              </View>
+            </>
+          ) : (
+            <Text style={s.caption}>{t('receipt_not_confirmed')}</Text>
+          )}
+          {receiptState.error?.id === share.id ? <ErrorText>{receiptState.error.message}</ErrorText> : null}
+        </View>
+      ) : null}
 
       {share.selection && submissions ? (
         <SubmissionBlock share={share} actions={submissions} shotOf={shotOf} onFlagPicks={onFlagPicks} />

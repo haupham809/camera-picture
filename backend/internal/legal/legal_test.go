@@ -109,6 +109,7 @@ var disclosed = map[string]string{
 	"gallery_comments":          "tên và nhận xét họ tự nhập",
 	"gallery_submissions":       "danh sách ảnh họ chốt",
 	"gallery_submission_photos": "tên file của các ảnh đã chọn",
+	"gallery_receipts":          "biên nhận giao ảnh",
 	"gallery_hits":              "mã băm của địa chỉ mạng",
 	"gallery_insights":          "tổng số lượt mở, lượt xem lại và tổng thời gian dừng",
 	"storage_gc":                "", // hàng đợi xoá file: chỉ có khoá file và id tài khoản

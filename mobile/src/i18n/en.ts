@@ -1103,4 +1103,13 @@ export const en = {
   brand_saved: 'Branding saved. Client albums use it right away.',
   brand_save: 'Save branding',
   brand_accent_problem: 'Accent color must be in #rrggbb format (for example #4c8dff).',
+  receipt_invalid: 'This receipt is no longer intact and cannot be used.',
+  receipt_already_exists: 'This album already has a receipt. Let the client confirm again if needed.',
+  photo_delivery_receipt: 'Photo delivery receipt',
+  photo_delivery_receipt_hint: 'The client signs to confirm they received the photo list; you can download a PDF receipt.',
+  receipt_not_confirmed: 'No receipt yet. The client sees a signing section when opening the link.',
+  p0_confirmed_receipt_of_p1_photos_at_p2: '{p0} confirmed receipt of {p1} photos at {p2}.',
+  download_receipt_pdf: 'Download receipt PDF',
+  reopen_receipt: 'Let the client confirm again',
+  could_not_download_receipt_pdf: 'Could not download the receipt PDF, please try again.',
 } satisfies Record<keyof typeof vi, string>;
