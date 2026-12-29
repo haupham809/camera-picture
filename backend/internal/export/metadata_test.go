@@ -19,21 +19,34 @@ import (
 type deliveryStub struct {
 	mu   sync.Mutex
 	meta *jpegmeta.Metadata
+	prov bool
 	err  error
 	gets int
 }
 
-func (d *deliveryStub) DeliveryProfile(context.Context, string) (*jpegmeta.Metadata, error) {
+func (d *deliveryStub) DeliveryProfile(context.Context, string) (*Delivery, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.gets++
-	return d.meta, d.err
+	if d.err != nil {
+		return nil, d.err
+	}
+	if d.meta == nil && !d.prov {
+		return nil, nil
+	}
+	return &Delivery{Meta: d.meta, Provenance: d.prov}, nil
 }
 
 func (d *deliveryStub) set(m *jpegmeta.Metadata, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.meta, d.err = m, err
+}
+
+func (d *deliveryStub) setProvenance(on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.prov = on
 }
 
 func sampleDelivery() *jpegmeta.Metadata {

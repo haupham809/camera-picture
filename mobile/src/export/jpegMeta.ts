@@ -19,7 +19,12 @@ export interface DeliveryProfile {
   usageTerms: string;
   licenseUrl: string;
   caption: string;
+  /** Ký nguồn gốc cho bản xuất phía máy chủ; mặc định tắt. */
+  provenance: boolean;
 }
+
+export type DeliveryTextField = Exclude<keyof DeliveryProfile, 'provenance'>;
+export type DeliveryTextProfile = Pick<DeliveryProfile, DeliveryTextField>;
 
 export const EMPTY_DELIVERY_PROFILE: DeliveryProfile = {
   creator: '',
@@ -30,10 +35,11 @@ export const EMPTY_DELIVERY_PROFILE: DeliveryProfile = {
   usageTerms: '',
   licenseUrl: '',
   caption: '',
+  provenance: false,
 };
 
-/** Các khoá của hồ sơ, dùng để lọc phản hồi server và dựng form. */
-export const DELIVERY_FIELDS: readonly (keyof DeliveryProfile)[] = [
+/** Các khoá CHỮ của hồ sơ, dùng để lọc phản hồi server và dựng form. */
+export const DELIVERY_FIELDS: readonly DeliveryTextField[] = [
   'creator',
   'copyright',
   'credit',
@@ -52,10 +58,11 @@ export function normalizeDeliveryProfile(raw: unknown): DeliveryProfile {
     const v = src[k];
     if (typeof v === 'string') out[k] = v;
   }
+  if (typeof src.provenance === 'boolean') out.provenance = src.provenance;
   return out;
 }
 
-export function profileIsEmpty(p: DeliveryProfile | null | undefined): boolean {
+export function profileIsEmpty(p: DeliveryTextProfile | null | undefined): boolean {
   if (!p) return true;
   return DELIVERY_FIELDS.every(k => !p[k]);
 }
@@ -116,7 +123,7 @@ function cleanText(s: string): string {
   return out;
 }
 
-function cleanProfile(p: DeliveryProfile): DeliveryProfile {
+function cleanProfile(p: DeliveryProfile): DeliveryTextProfile {
   return {
     creator: cleanText(p.creator ?? ''),
     copyright: cleanText(p.copyright ?? ''),
@@ -200,7 +207,7 @@ function utf8Bytes(s: string): Uint8Array {
 
 // --- XMP ---
 
-function buildXmpPacket(p: DeliveryProfile): Uint8Array {
+function buildXmpPacket(p: DeliveryTextProfile): Uint8Array {
   const lines: string[] = [];
   lines.push('<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>');
   lines.push('<x:xmpmeta xmlns:x="adobe:ns:meta/">');
@@ -261,7 +268,7 @@ function buildXmpPacket(p: DeliveryProfile): Uint8Array {
   return packet;
 }
 
-function buildXmpSegment(p: DeliveryProfile): Uint8Array {
+function buildXmpSegment(p: DeliveryTextProfile): Uint8Array {
   const ns = utf8Bytes(XMP_NAMESPACE);
   const packet = buildXmpPacket(p);
   const payload = concat([ns, packet]);
@@ -270,7 +277,7 @@ function buildXmpSegment(p: DeliveryProfile): Uint8Array {
 
 // --- IPTC-IIM trong APP13 Photoshop 3.0 ---
 
-function buildIptcSegment(p: DeliveryProfile): Uint8Array | null {
+function buildIptcSegment(p: DeliveryTextProfile): Uint8Array | null {
   const creator = truncateUtf8(p.creator, IPTC_MAX.creator);
   const credit = truncateUtf8(p.credit, IPTC_MAX.credit);
   const copyright = truncateUtf8(p.copyright, IPTC_MAX.copyright);

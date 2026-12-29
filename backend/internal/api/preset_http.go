@@ -23,6 +23,7 @@ func (s *Server) presetRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/presets/{presetID}", s.requireAuth(s.withPresets(authz.ActionPresetManage, s.renamePreset)))
 	mux.HandleFunc("DELETE /v1/presets/{presetID}", s.requireAuth(s.withPresets(authz.ActionPresetManage, s.deletePreset)))
 	mux.HandleFunc("GET /v1/presets/{presetID}/lut", s.requireAuth(s.withPresets(authz.ActionRead, s.presetLUT)))
+	mux.HandleFunc("POST /v1/presets/reference-look", s.requireAuth(s.withPresets(authz.ActionPresetManage, s.referenceLookPreset)))
 }
 
 type presetHandler func(w http.ResponseWriter, r *http.Request, svc *preset.Service, ownerID, actorID string)

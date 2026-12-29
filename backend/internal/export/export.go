@@ -88,6 +88,9 @@ type Payload struct {
 	// ImageID chỉ dùng để sinh seed hạt phim, không ghi vào payload của việc xuất:
 	// worker và album gán từ id ảnh đang dựng để hạt khớp bản xem trước trên máy.
 	ImageID string `json:"-"`
+	// SessionID chỉ dùng để rút mã buổi chụp công khai trong manifest nguồn gốc;
+	// gán lúc kết xuất như ImageID nên không lưu vào payload hàng đợi.
+	SessionID string `json:"-"`
 	// RunID khác rỗng nghĩa là bản của một công thức xuất trong lượt RunID: worker
 	// ghi khoá riêng và không ghi đè asset tier export của ảnh.
 	RunID    string `json:"runId,omitempty"`
@@ -210,13 +213,21 @@ type LUTs interface {
 	HaldPNG(ctx context.Context, userID, presetID string) ([]byte, error)
 }
 
+// Delivery là hồ sơ giao ảnh lúc kết xuất: metadata nhúng (có thể nil) và công
+// tắc ký nguồn gốc.
+type Delivery struct {
+	Meta *jpegmeta.Metadata
+	// Provenance bật chữ ký nguồn gốc; chỉ có hiệu lực khi khoá máy chủ được cấu hình.
+	Provenance bool
+}
+
 // DeliveryProfiles đọc hồ sơ giao ảnh của nhiếp ảnh gia để nhúng vào bản xuất.
 //
 // Đọc LÚC KẾT XUẤT chứ không chụp vào Payload lúc xếp hàng: người dùng sửa hồ sơ
 // rồi bấm xuất lại thì việc đã xếp hàng từ trước cũng phải nhận hồ sơ mới nhất.
 // nil kèm lỗi nil nghĩa là người dùng chưa đặt gì (hoặc đã xoá hết).
 type DeliveryProfiles interface {
-	DeliveryProfile(ctx context.Context, userID string) (*jpegmeta.Metadata, error)
+	DeliveryProfile(ctx context.Context, userID string) (*Delivery, error)
 }
 
 // Logos đọc logo studio hiện tại của tài khoản cho công thức xuất. ErrNotFound

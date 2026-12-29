@@ -43,6 +43,7 @@ import (
 	"github.com/hauph/camera/backend/internal/migrate"
 	"github.com/hauph/camera/backend/internal/observe"
 	"github.com/hauph/camera/backend/internal/preset"
+	"github.com/hauph/camera/backend/internal/provenance"
 	"github.com/hauph/camera/backend/internal/recipe"
 	"github.com/hauph/camera/backend/internal/secrets"
 	"github.com/hauph/camera/backend/internal/storage"
@@ -232,6 +233,27 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		} else {
 			traceKey = k
 		}
+	}
+
+	// Chữ ký nguồn gốc ảnh xuất dùng khoá riêng, không tái sử dụng khoá mã hoá:
+	// lộ nó chỉ ảnh hưởng chữ ký, và tắt nó không làm hỏng Drive/TOTP đã lưu.
+	var provenanceKeyring *provenance.Keyring
+	if raw := os.Getenv("PROVENANCE_KEY"); raw != "" {
+		cur, err := provenance.ParseKey(raw)
+		if err != nil {
+			return a, fmt.Errorf("PROVENANCE_KEY: %w", err)
+		}
+		prev, err := provenance.ParseKeyList(os.Getenv("PROVENANCE_KEY_PREVIOUS"))
+		if err != nil {
+			return a, fmt.Errorf("PROVENANCE_KEY_PREVIOUS: %w", err)
+		}
+		provenanceKeyring, err = provenance.NewKeyring(cur, prev...)
+		if err != nil {
+			return a, fmt.Errorf("PROVENANCE_KEY: %w", err)
+		}
+		log.Info("chữ ký nguồn gốc ảnh xuất sẵn sàng", "keyId", provenanceKeyring.KeyID())
+	} else {
+		log.Warn("thiếu PROVENANCE_KEY — chữ ký nguồn gốc ảnh xuất và endpoint xác minh bị tắt")
 	}
 
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
@@ -467,6 +489,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	srv.SetPresets(presetRepo)
 	srv.SetExportRecipes(recipeRepo)
 	srv.SetDeliveryProfiles(deliveryRepo)
+	srv.SetProvenance(provenanceKeyring)
 	srv.SetAccounts(accountRepo, accountData)
 	srv.SetAudit(audit.NewService(auditRepo, log))
 	srv.SetEvents(hub)

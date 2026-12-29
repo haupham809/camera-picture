@@ -61,6 +61,11 @@ export class PresetStore extends Observable<PresetsState> {
     return this.add(await this.client.createBasicPreset(name.trim(), toBasic(a), toToneCurveFields(a)));
   }
 
+  /** Đưa preset vừa được máy chủ tạo ở đường khác (khớp màu ảnh mẫu) vào danh sách ngay. */
+  adopt(rec: PresetRecord): PresetRecord {
+    return this.add(rec);
+  }
+
   private add(rec: PresetRecord): PresetRecord {
     this.records = [...this.records.filter(r => r.id !== rec.id), rec];
     // Tăng thế hệ: một lượt reload đang bay đã đọc danh sách TRƯỚC khi có preset

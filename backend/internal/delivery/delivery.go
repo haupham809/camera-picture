@@ -46,9 +46,13 @@ type Profile struct {
 	UsageTerms string `json:"usageTerms"`
 	LicenseURL string `json:"licenseUrl"`
 	Caption    string `json:"caption"`
+	// Provenance bật chữ ký nguồn gốc cho bản xuất phía máy chủ. Mặc định tắt
+	// để ảnh xuất giữ nguyên từng byte như trước và để không ký khi chưa chủ ý.
+	Provenance bool `json:"provenance"`
 }
 
-// IsEmpty báo mọi trường đều rỗng.
+// IsEmpty báo mọi trường CHỮ đều rỗng. Cờ Provenance không tính: hồ sơ chỉ bật
+// chữ ký vẫn chưa có gì để nhúng vào EXIF/XMP/IPTC.
 func (p Profile) IsEmpty() bool {
 	return p.Creator == "" && p.Copyright == "" && p.Credit == "" && p.Email == "" &&
 		p.Website == "" && p.UsageTerms == "" && p.LicenseURL == "" && p.Caption == ""
@@ -75,6 +79,7 @@ func Normalize(p Profile) (Profile, error) {
 		UsageTerms: strings.TrimSpace(p.UsageTerms),
 		LicenseURL: strings.TrimSpace(p.LicenseURL),
 		Caption:    strings.TrimSpace(p.Caption),
+		Provenance: p.Provenance,
 	}
 	for _, f := range []struct {
 		label string
