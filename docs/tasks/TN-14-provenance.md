@@ -50,7 +50,7 @@ chữ ký kiểm chứng gắn vào bản *xuất* (JPEG), xác minh được qu
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
-### 2026-12-28
+### 2026-12-28 / 2026-12-29
 
 **Quyết định**
 
@@ -77,7 +77,9 @@ chữ ký kiểm chứng gắn vào bản *xuất* (JPEG), xác minh được qu
   giải mã đồng thời; không lưu đĩa/DB, không log ảnh/chữ ký. Lý do ổn định: `ok`, `no_signature`,
   `bad_signature`, `bad_manifest`, `modified`, `corrupt`; 400/401/413/429/501.
 - Mobile: công tắc trong Cài đặt → Thông tin giao ảnh; mục "Kiểm tra nguồn gốc ảnh" trong Cài đặt
-  (`ProvenanceController` thuần TS, API `ApiClient.verifyProvenance`). Bộ chọn iOS dùng
+  (`ProvenanceController` thuần TS, API `ApiClient.verifyProvenance`). Mọi chuỗi UI mới đều đi qua
+  `t()` với khoá vi/en tương ứng (kể cả nhãn lý do, thông điệp bộ chọn ảnh) để hợp nhất với TM-08
+  tiếng Anh; `en.ts` thoả `Record<keyof typeof vi, string>`. Bộ chọn iOS dùng
   `ImageExport.pickImage` theo hợp đồng, nhưng bản này thu ảnh về PNG ≤ 1024 px nên bộ chọn báo rõ
   thay vì gửi ảnh đã bị đổi; bản preview web đọc nguyên byte JPEG gốc.
 
@@ -95,18 +97,26 @@ chữ ký kiểm chứng gắn vào bản *xuất* (JPEG), xác minh được qu
   khác giống hệt và không lộ email/chữ ký thô, xuất Drive → tải → xác minh, ảnh gốc → `no_signature`,
   công tắc mặc định tắt → không ký; route vào `TestEveryProtectedRouteRequiresAuth` và
   `TestDisabledFeaturesReturn501`.
-- `go test -p 2 -count=1 -race -timeout 20m -v ./...` với Postgres (cam_25) + MinIO (9110): **exit
-  0, 43 gói `ok`, 0 `--- SKIP`, 0 FAIL, 0 DATA RACE**.
+- Gộp `origin/develop` (TN-07 album branding, TM-09 store submission): xung đột ở
+  `preview/package.json` — giữ đủ chuỗi test cũ cùng `album-branding-test.ts`, đặt `provenance-test.ts`
+  cuối; các file dùng chung khác auto-merge.
+- Gộp tiếp `origin/develop` (PR #45 TM-08 giao diện tiếng Anh, PR #46 sửa trùng key màn hình ảnh):
+  xung đột ở `mobile/src/screens/DeliverySection.tsx` và `preview/package.json`. Giải giữ cả hai
+  phía: công tắc chữ ký + thông báo thiếu khoá dùng `t()` với 29 khoá vi/en mới (`provenance_*`,
+  `delivery_provenance_*`), phần i18n của develop giữ nguyên; `scripts.test` giữ đủ test cũ,
+  `album-branding-test.ts`, `english-test.ts` và `provenance-test.ts` ở cuối. Trên cây đã gộp:
+  `mobile npx tsc --noEmit` sạch; `preview npm run typecheck` sạch; `npm test` exit 0 (gồm
+  `provenance-test.ts` 43 đạt/0 hỏng và `english-test.ts` 55 đạt/0 hỏng — quét chữ Việt viết cứng
+  sạch); `npx vite build` OK rồi xoá `preview/dist`; `bash .claude/skills/camera-code-check/scripts/check.sh --full`:
+  **ĐẠT**.
+- `preview/itest.ts` với server thật dựng từ cây cuối cổng 8465 (Postgres cam_25, MinIO bucket
+  cam-25, `PROVENANCE_KEY` giả, `ITEST_STRICT=1`): **366 đạt, 0 hỏng, 0 bỏ qua**, gồm 15 mục chữ ký
+  nguồn gốc (xuất → tải → hợp lệ; ảnh không dấu; sửa manifest; sửa pixel; ảnh hỏng; sai định dạng;
+  chưa đăng nhập; người khác chỉ thấy thông tin công khai; tắt công tắc → không ký). Server đã kill
+  theo pid.
+- `go test -p 2 -count=1 -race -timeout 20m -v ./...` trên cây cuối với Postgres cam_25 + MinIO 9110:
+  **exit 0, 43 gói `ok`, 0 `--- SKIP`, 0 FAIL, 0 DATA RACE** (log `r3/t25/test-final.log`).
 - `gofmt -l` sạch, `go vet ./...` sạch, `go build ./cmd/api` OK.
-- `mobile`: `npx tsc --noEmit` sạch. `preview`: `npm test` đạt tất cả (gồm `provenance-test.ts` mới
-  43 đạt, 0 hỏng; đã nối cuối `scripts.test`), `npm run typecheck` sạch, `npx vite build` OK rồi xoá
-  `preview/dist`.
-- `check.sh --full`: ĐẠT.
-- `preview/itest.ts` với server thật cổng 8465 (Postgres cam_25, MinIO bucket cam-25,
-  `PROVENANCE_KEY` giả, `ITEST_STRICT=1`): **351 đạt, 0 hỏng, 0 bỏ qua**, gồm 15 mục chữ ký nguồn
-  gốc (xuất → tải → hợp lệ; ảnh không dấu; sửa manifest; sửa pixel; ảnh hỏng; sai định dạng; chưa
-  đăng nhập; người khác chỉ thấy thông tin công khai; tắt công tắc → không ký). Server đã kill theo
-  pid.
 
 **CHƯA kiểm chứng**
 
@@ -119,7 +129,8 @@ chữ ký kiểm chứng gắn vào bản *xuất* (JPEG), xác minh được qu
 - Xoay khoá mới test bằng bộ khoá trong Go và env, chưa thao tác trên server production thật.
 - Chưa đo chi phí giải mã lại ảnh 45–61MP trong worker export (thêm một lần giải mã để tính digest);
   test chỉ dùng ảnh nhỏ.
-- Giao diện Cài đặt mới chỉ typecheck/test state, chưa chụp hoặc bấm thử trong trình duyệt/thiết bị.
+- Giao diện Cài đặt mới chỉ typecheck/test state/SSR tiếng Anh, chưa chụp hoặc bấm thử trong
+  trình duyệt/thiết bị.
 
 **Việc còn lại**
 
