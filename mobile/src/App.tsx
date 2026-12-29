@@ -20,6 +20,7 @@ import { IDLE_BATCH } from './state/batchEditor';
 import { submissionHeadline } from './features/share/status';
 import { settleEdits } from './state/exportTracker';
 import { IDLE_INBOX } from './state/shareInbox';
+import { albumLayoutDownloadReady } from './state/albumLayout';
 import { SignInScreen } from './screens/SignInScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { ClientDetailScreen, ClientsScreen } from './screens/ClientsScreen';
@@ -61,6 +62,7 @@ import {
   useClientDetail,
   useDeliveryProfile,
   useEditHistory,
+  useAlbumLayout,
   useExportRecipes,
   useObservable,
   usePresets,
@@ -373,6 +375,7 @@ function Shell({
   const auditLog = useAuditLog(active, route.name === 'storage');
   const presets = usePresets(active);
   const exportRecipes = useExportRecipes(active, route.name === 'export');
+  const albumLayout = useAlbumLayout(active, sessionId, route.name === 'export');
   const delivery = useDeliveryProfile(active);
   const sync = useSessionSync(active, sessionId, user?.id ?? null, queueStorage);
   const tools = useSessionTools(active, sync.session, sync);
@@ -682,6 +685,13 @@ function Shell({
     const runId = tools.recipeRun.getSnapshot().runId;
     if (!runId) return;
     await deviceExporter.saveRecipeZip(runId, route.title);
+  };
+
+  const saveAlbumPdf = async () => {
+    if (!deviceExporter || !albumLayout.controller || route.name !== 'export') return;
+    const jobId = albumLayout.controller.getSnapshot().jobId;
+    if (!jobId) return;
+    await deviceExporter.saveAlbumPdf(jobId, route.title);
   };
 
   /** Đúng thứ đang hiện trên màn hình, để bản dựng trên máy không khác màu. */
@@ -1199,6 +1209,26 @@ function Shell({
             recipeRun={tools.recipeRun ?? undefined}
             onStartRecipes={startRecipes}
             onSaveRecipeZip={deviceExporter ? saveRecipeZip : undefined}
+            albumLayout={
+              albumLayout.controller
+                ? {
+                    draft: albumLayout.draft,
+                    preview: albumLayout.preview,
+                    previewing: albumLayout.previewing,
+                    previewError: albumLayout.previewError,
+                    enabled: albumLayout.enabled,
+                    status: albumLayout.status,
+                    error: albumLayout.error,
+                    result: albumLayout.result,
+                    jobId: albumLayout.jobId,
+                    downloadReady: albumLayoutDownloadReady(albumLayout),
+                    onDraft: patch => albumLayout.controller!.update(patch),
+                    onRetryPreview: () => void albumLayout.controller!.preview(),
+                    onCreate: () => albumLayout.controller!.start(),
+                    onSavePdf: deviceExporter ? saveAlbumPdf : undefined,
+                  }
+                : undefined
+            }
             openError={openError}
             onBack={() => {
               setOpenError(null);

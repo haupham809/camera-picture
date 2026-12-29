@@ -51,6 +51,123 @@ export interface Job {
   result?: Record<string, unknown>;
 }
 
+// --- dàn trang album in ---
+
+export type AlbumLayoutSize = '20x20' | '30x30' | '30x20' | '20x30';
+export type AlbumLayoutOrder = 'capture' | 'filename' | 'rating';
+
+/** Tham số dàn trang gửi server; bỏ trống lấy mặc định của máy chủ. */
+export interface AlbumLayoutSpec {
+  size?: AlbumLayoutSize;
+  spread?: boolean;
+  perPage?: number;
+  cover?: boolean;
+  coverImageId?: string;
+  marginMm?: number;
+  bleedMm?: number;
+  gutterMm?: number;
+  order?: AlbumLayoutOrder;
+  blankPages?: number;
+  minRating?: number;
+  flaggedOnly?: boolean;
+  imageIds?: string[];
+  dpi?: number;
+}
+
+export interface AlbumLayoutMissing {
+  imageId: string;
+  filename: string;
+  code: string;
+  reason: string;
+}
+
+export interface AlbumLayoutWarning {
+  imageId: string;
+  filename: string;
+  page: number;
+  cropPercent: number;
+}
+
+export interface AlbumLayoutPageSummary {
+  index: number;
+  kind: string;
+  photos: number;
+}
+
+/** Tóm tắt bố cục từ máy chủ: số trang, ảnh thiếu và ảnh bị cắt nhiều. */
+export interface AlbumLayoutSummary {
+  size: string;
+  widthMm: number;
+  heightMm: number;
+  spread: boolean;
+  perPage: number;
+  cover: boolean;
+  marginMm: number;
+  bleedMm: number;
+  gutterMm: number;
+  dpi: number;
+  photoCount: number;
+  excluded: number;
+  pageCount: number;
+  physicalPages: number;
+  missing: AlbumLayoutMissing[];
+  warnings: AlbumLayoutWarning[];
+  pages: AlbumLayoutPageSummary[];
+}
+
+export interface AlbumLayoutCreated extends AlbumLayoutSummary {
+  jobId: string;
+  status: JobStatus;
+}
+
+export interface AlbumLayoutResult {
+  storageKey?: string;
+  byteSize?: number;
+  pageCount?: number;
+  physicalPages?: number;
+  perPage?: number;
+  missing?: AlbumLayoutMissing[];
+  warnings?: AlbumLayoutWarning[];
+}
+
+export interface AlbumLayoutJob {
+  id: string;
+  kind: string;
+  status: JobStatus;
+  error?: string;
+  result?: AlbumLayoutResult;
+}
+
+function normalizeAlbumLayoutSummary(raw: Partial<AlbumLayoutSummary> | null | undefined): AlbumLayoutSummary {
+  const r = raw ?? {};
+  return {
+    size: r.size ?? '20x20',
+    widthMm: r.widthMm ?? 200,
+    heightMm: r.heightMm ?? 200,
+    spread: r.spread ?? false,
+    perPage: r.perPage ?? 0,
+    cover: r.cover ?? false,
+    marginMm: r.marginMm ?? 8,
+    bleedMm: r.bleedMm ?? 3,
+    gutterMm: r.gutterMm ?? 4,
+    dpi: r.dpi ?? 300,
+    photoCount: r.photoCount ?? 0,
+    excluded: r.excluded ?? 0,
+    pageCount: r.pageCount ?? 0,
+    physicalPages: r.physicalPages ?? 0,
+    missing: (r.missing ?? []).map(m => ({
+      imageId: m.imageId ?? '', filename: m.filename ?? '', code: m.code ?? '', reason: m.reason ?? '',
+    })),
+    warnings: (r.warnings ?? []).map(w => ({
+      imageId: w.imageId ?? '', filename: w.filename ?? '',
+      page: w.page ?? 0, cropPercent: w.cropPercent ?? 0,
+    })),
+    pages: (r.pages ?? []).map(p => ({
+      index: p.index ?? 0, kind: p.kind ?? 'content', photos: p.photos ?? 0,
+    })),
+  };
+}
+
 // --- gợi ý chọn ảnh ---
 
 export interface ExposureStats {
@@ -404,5 +521,30 @@ export function createFeaturesApi(request: FeatureRequest) {
     /** Gửi ảnh nghi rò rỉ (base64 thuần, JPEG hoặc PNG) để máy chủ đọc dấu chìm. Ảnh không được lưu. */
     verifyLeak: (imageBase64: string) =>
       request<LeakTraceResult>('POST', '/v1/leak-trace', { imageBase64 }),
+
+    /** Xem trước bố cục album (không kết xuất ảnh): số trang, cảnh báo crop, ảnh thiếu. */
+    previewAlbumLayout: async (sessionId: string, spec: AlbumLayoutSpec = {}) =>
+      normalizeAlbumLayoutSummary(
+        await request<Partial<AlbumLayoutSummary> | null>(
+          'POST',
+          `/v1/sessions/${seg(sessionId)}/album-layout/preview`,
+          compact(spec),
+        ),
+      ),
+
+    /** Xếp việc dàn trang + xuất PDF; theo dõi bằng `getAlbumLayoutJob`. */
+    createAlbumLayout: async (sessionId: string, spec: AlbumLayoutSpec = {}): Promise<AlbumLayoutCreated> => {
+      const res = await request<
+        (Partial<AlbumLayoutSummary> & { jobId?: string; status?: JobStatus }) | null
+      >('POST', `/v1/sessions/${seg(sessionId)}/album-layout`, compact(spec));
+      return {
+        ...normalizeAlbumLayoutSummary(res),
+        jobId: res?.jobId ?? '',
+        status: res?.status ?? 'queued',
+      };
+    },
+
+    getAlbumLayoutJob: (jobId: string) =>
+      request<AlbumLayoutJob>('GET', `/v1/album-layouts/${seg(jobId)}`),
   };
 }
