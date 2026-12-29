@@ -7,7 +7,7 @@
 | Đợt | 5 — thương mại hoá |
 | Migration được cấp | — (tính theo yêu cầu, không lưu DB) |
 | Vùng file chính | backend/internal/imaging (gói mới), backend/internal/export, api, mobile SessionTools/ExportPanel, preview tests |
-| Pull request | — |
+| Pull request | #50 |
 
 ## Vì sao
 
