@@ -93,6 +93,7 @@ docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration 
 docs/release.md         Cấu hình phát hành, trang pháp lý, nhãn riêng tư
 docs/store-submission.md Hồ sơ App Store, ảnh chụp màn hình, đẩy TestFlight
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
+docs/reference-look.md  Khớp màu theo ảnh mẫu: thuật toán tất định, LUT 33³, giới hạn
 docs/tags.md            Hợp đồng thẻ ảnh và luật chuẩn hoá
 docs/contact-sheet.md   Bảng ghép ảnh (contact sheet) do server dựng
 docs/audit-log.md       Nhật ký hoạt động tài khoản
@@ -147,6 +148,8 @@ nhau bằng chung một bộ số `testdata/golden.json`.
 
 Xoá preset là xoá mềm: ảnh đã chỉnh còn trỏ tới nó. Id do máy chủ cấp, và preset của
 người khác trả **404 chứ không 403** — 403 xác nhận rằng id đó có thật.
+
+Khớp màu theo ảnh mẫu (`POST /v1/presets/reference-look`) tạo preset LUT 33³ tất định từ ảnh nguồn + ảnh mẫu (sliced OT trong OKLab, không ML, không lưu ảnh): [docs/reference-look.md](docs/reference-look.md).
 
 ### Cắt và xoay thẳng
 

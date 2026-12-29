@@ -60,6 +60,10 @@ type Server struct {
 	publicBase string
 	// studioLimit giới hạn tốc độ nhận lời mời.
 	studioLimit studioLimiter
+	// Khớp màu theo ảnh mẫu: trần lượt theo chủ tài khoản và trần giải mã đồng
+	// thời, cùng kiểu với truy vết ảnh rò rỉ.
+	refLook      refLookLimiter
+	refLookSlots chan struct{}
 
 	// Tính năng tuỳ cấu hình; nil thì route trả 501. Xem features.go.
 	export  *export.Handler
@@ -93,7 +97,9 @@ func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Serv
 	if sd.Selection == nil {
 		sd.Selection = storage.NewMemSelection()
 	}
-	return &Server{store: s, auth: a, authz: authz.New(s), storage: sd, log: log, clientIP: remoteIP, provGate: newProvenanceGate()}
+	return &Server{store: s, auth: a, authz: authz.New(s), storage: sd, log: log, clientIP: remoteIP,
+		provGate: newProvenanceGate(),
+		refLook:  refLookLimiter{hits: map[string]refLookHit{}}, refLookSlots: make(chan struct{}, refLookConcurrency)}
 }
 
 // SetClientIP thay cách đọc địa chỉ người gọi. Đứng sau reverse proxy thì PHẢI gọi, nếu

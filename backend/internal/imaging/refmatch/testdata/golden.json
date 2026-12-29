@@ -1,0 +1,46 @@
+{
+  "note": "Sinh bởi go test ./internal/imaging/refmatch -update. Đừng sửa tay.",
+  "cases": [
+    {
+      "name": "gradient 96x72 strength 0.85",
+      "kind": "gradient",
+      "width": 96,
+      "height": 72,
+      "strength": 0.85,
+      "sha256": "32539116b3ccda226827349559b68a7a9d77ebe59d7bb825fcb4e81d724405eb",
+      "before": 0.024041,
+      "after": 0.015871
+    },
+    {
+      "name": "gradient 64x64 strength 0.35",
+      "kind": "gradient",
+      "width": 64,
+      "height": 64,
+      "strength": 0.35,
+      "sha256": "4b0f191a2b31a1b633c848de8e65375ad78efb2507e59b85f296905c388e0f6f",
+      "before": 0.024105,
+      "after": 0.02072
+    },
+    {
+      "name": "noise 48x40 strength 0.7",
+      "kind": "noise",
+      "width": 48,
+      "height": 40,
+      "seed": 7,
+      "strength": 0.7,
+      "sha256": "cb11db8504057982759ac5ddb302b7525d30af11b3e6573cad8301bba0f32eb0",
+      "before": 0.003747,
+      "after": 0.00307
+    },
+    {
+      "name": "gradient 64x64 strength 0",
+      "kind": "gradient",
+      "width": 64,
+      "height": 64,
+      "strength": 0,
+      "sha256": "6daa6d9c7bc7a973abef90c904afa80911679d2efa12b0839e5939aec4d86bca",
+      "before": 0.024105,
+      "after": 0.024105
+    }
+  ]
+}

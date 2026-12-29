@@ -185,7 +185,13 @@ func Convert(cube string) (LUT, error) {
 	if err := checkValues(c); err != nil {
 		return LUT{}, err
 	}
+	return lutFromCube(c)
+}
 
+// lutFromCube mã hoá một LUT 3D đã kiểm thành ảnh hald PNG. Tách ra để đường
+// sinh LUT tại chỗ (khớp màu ảnh mẫu) không phải ghi .cube thành chữ rồi parse
+// lại chính chuỗi vừa sinh.
+func lutFromCube(c *lut.Cube) (LUT, error) {
 	hald := c.ToHald()
 	if err := lut.ValidateHald(hald); err != nil {
 		return LUT{}, err
@@ -197,6 +203,22 @@ func Convert(cube string) (LUT, error) {
 	}
 	sum := sha256.Sum256(buf.Bytes())
 	return LUT{PNG: buf.Bytes(), SHA256: hex.EncodeToString(sum[:])}, nil
+}
+
+// CreateFromCube lưu một LUT 3D đã dựng sẵn (ví dụ từ gói refmatch) làm preset.
+// Vẫn kiểm giá trị như Convert vì Cube có thể đến từ nơi khác ngoài parser .cube.
+func (s *Service) CreateFromCube(ctx context.Context, userID, name string, c *lut.Cube) (Preset, error) {
+	if c == nil {
+		return Preset{}, fmt.Errorf("%w: thiếu LUT", ErrInvalid)
+	}
+	if err := checkValues(c); err != nil {
+		return Preset{}, err
+	}
+	l, err := lutFromCube(c)
+	if err != nil {
+		return Preset{}, err
+	}
+	return s.create(ctx, userID, name, nil, ToneCurves{}, l)
 }
 
 // checkCubeSize đọc trước các dòng LUT_3D_SIZE để chặn cấp phát quá lớn.

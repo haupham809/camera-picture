@@ -28,6 +28,9 @@ import { ClientDetailScreen, ClientsScreen } from './screens/ClientsScreen';
 import { TetherScreen } from './screens/TetherScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
 import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
+import type { ReferenceLookActions } from './features/adjust/ReferenceLookSection';
+import { tracePicker } from './features/share/tracePicker';
+import { IDLE_REFERENCE_LOOK, ReferenceLookController } from './state/referenceLook';
 import { StorageScreen, type DriveActions } from './screens/StorageScreen';
 import type { StudioActions } from './screens/StudioSection';
 import type { BrandingActions } from './screens/AlbumBrandingSection';
@@ -45,6 +48,7 @@ import {
   fromRecord,
   ORIGINAL_PRESET_ID,
   photoLookPatch,
+  toSessionLook,
   type PhotoLook,
 } from './state/look';
 import { errorText, UserError } from './state/messages';
@@ -374,6 +378,20 @@ function Shell({
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
   const auditLog = useAuditLog(active, route.name === 'storage');
   const presets = usePresets(active);
+  const referenceLook = useMemo(
+    () =>
+      active
+        ? new ReferenceLookController(
+            req => active.createReferenceLookPreset(req),
+            tracePicker ?? (async () => null),
+            res => {
+              presets.store?.adopt(res.preset);
+            },
+          )
+        : null,
+    [active, presets.store],
+  );
+  const referenceLookState = useObservable(referenceLook, IDLE_REFERENCE_LOOK);
   const exportRecipes = useExportRecipes(active, route.name === 'export');
   const delivery = useDeliveryProfile(active);
   const provenance = useMemo(
@@ -1230,6 +1248,38 @@ function Shell({
             onRename={(id, name) => presets.store!.rename(id, name)}
             onDelete={id => presets.store!.remove(id)}
             pickCubeFile={pickCubeFile}
+            referenceLook={
+              referenceLook
+                ? ({
+                    state: referenceLookState,
+                    canPick: !!tracePicker,
+                    canApply: !!shot,
+                    onPickSource: () => void referenceLook.pickSource(),
+                    onPickReference: () => void referenceLook.pickReference(),
+                    onStrengthChange: v => referenceLook.setStrength(v),
+                    onSubmit: name => void referenceLook.submit(name),
+                    onReset: () => referenceLook.reset(),
+                    onApply:
+                      shot && referenceLookState.result
+                        ? async () => {
+                            const res = referenceLookState.result!;
+                            saveLook(shot.id, { ...lookOf(shot), presetId: res.preset.id, amount: 1 });
+                          }
+                        : undefined,
+                    onUseForNewShots:
+                      shot && setNewShotsLook && referenceLookState.result
+                        ? async () => {
+                            const res = referenceLookState.result!;
+                            const list = presets.presets.some(p => p.id === res.preset.id)
+                              ? presets.presets
+                              : [...presets.presets, { id: res.preset.id, name: res.preset.name }];
+                            const next = { ...lookOf(shot), presetId: res.preset.id, amount: 1 };
+                            await setNewShotsLook(toSessionLook(next, list));
+                          }
+                        : undefined,
+                  } satisfies ReferenceLookActions)
+                : undefined
+            }
             onBack={back}
           />
         )}
