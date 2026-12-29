@@ -112,6 +112,28 @@ function jpegSize(b: Buffer): { width: number; height: number } | null {
   return null;
 }
 
+
+/** Tách các stream JPEG nhúng (DCTDecode) trong PDF do máy chủ dựng để giải mã thật. */
+function pdfDctStreams(pdf: Buffer): Buffer[] {
+  const out: Buffer[] = [];
+  let at = 0;
+  for (;;) {
+    const i = pdf.indexOf('/DCTDecode', at, 'latin1');
+    if (i < 0) break;
+    const lenAt = pdf.indexOf('/Length ', i, 'latin1');
+    if (lenAt < 0) throw new Error('PDF thiếu Length cho ảnh nhúng');
+    const space = pdf.indexOf(' ', lenAt + 8, 'latin1');
+    const size = Number(pdf.subarray(lenAt + 8, space).toString('latin1'));
+    if (!Number.isInteger(size) || size <= 0) throw new Error('PDF Length ảnh hỏng');
+    const streamAt = pdf.indexOf('stream\n', space, 'latin1');
+    if (streamAt < 0) throw new Error('PDF thiếu stream ảnh');
+    const start = streamAt + 'stream\n'.length;
+    out.push(pdf.subarray(start, start + size));
+    at = start + size;
+  }
+  return out;
+}
+
 /**
  * XMLHttpRequest tối thiểu trên node:http để openEventStream chạy với server thật
  * trong Node: giao responseText từng phần ở readyState 3 như XHR của React Native.
@@ -458,6 +480,77 @@ async function featureTests(c: ApiClient) {
   const rated = await sync.putEdit(id(1), { rating: 5 });
   check('chấm sao ảnh có preset đã xoá: máy chủ nhận, id còn nguyên',
     rated === null && sync.getSnapshot().edits.get(id(1))?.presetId === invert.id, rated?.message);
+  const cleared = await sync.putEdit(id(1), { rating: 5, presetId: '' });
+  check('gỡ preset đã xoá khỏi ảnh trước khi in album', cleared === null, cleared?.message);
+
+  console.log('\nDàn trang album');
+  {
+    const spec = { size: '30x30' as const, cover: true, perPage: 2 };
+    const prev = await api.previewAlbumLayout(session.ID, spec);
+    check(
+      'xem trước: 3 ảnh (bỏ ảnh loại), 1 ảnh RAW thiếu JPEG là khung giữ chỗ, 2 trang',
+      prev.photoCount === 3 && prev.excluded === 1 && prev.pageCount === 2 && prev.physicalPages === 2 &&
+        prev.cover && prev.perPage === 2 && prev.missing.length === 1 &&
+        prev.missing[0]!.imageId === id(2) && prev.missing[0]!.code === 'no_source',
+      JSON.stringify(prev),
+    );
+    const again = await api.previewAlbumLayout(session.ID, spec);
+    check('tóm tắt bố cục tất định', JSON.stringify(again) === JSON.stringify(prev));
+    const blank = await api.previewAlbumLayout(session.ID, { ...spec, blankPages: 1 });
+    check('blankPages thêm trang trống', blank.pageCount === prev.pageCount + 1, `${blank.pageCount} vs ${prev.pageCount}`);
+    const star = await api.previewAlbumLayout(session.ID, { minRating: 5 });
+    check('lọc sao 5: chỉ còn ảnh 5 sao', star.photoCount === 1 && star.excluded === 3, JSON.stringify(star));
+    const only = await api.previewAlbumLayout(session.ID, { imageIds: [id(1)] });
+    check('lọc imageIds', only.photoCount === 1 && only.excluded === 3, JSON.stringify(only));
+    await expectError('khổ lạ bị từ chối', () => api.previewAlbumLayout(session.ID, { size: '99x99' as never }), 'invalid_input');
+    await expectError('coverImageId lạ bị từ chối',
+      () => api.previewAlbumLayout(session.ID, { cover: true, coverImageId: 'khong-co' }), 'invalid_input');
+
+    const made = await api.createAlbumLayout(session.ID, spec);
+    check('tạo việc dàn trang', made.jobId !== '' && made.status === 'queued' && made.pageCount === 2, JSON.stringify(made));
+    let job = await api.getAlbumLayoutJob(made.jobId);
+    const deadline = Date.now() + 30_000;
+    while ((job.status === 'queued' || job.status === 'running') && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 100));
+      job = await api.getAlbumLayoutJob(made.jobId);
+    }
+    check('việc dàn trang chạy tới khi xong', job.status === 'done' && job.kind === 'album_layout', job.error ?? job.status);
+    check(
+      'result ghi storage, số trang và ảnh thiếu (không âm thầm bỏ)',
+      !!job.result?.storageKey && job.result?.pageCount === 2 &&
+        job.result?.missing?.length === 1 && job.result.missing[0]!.imageId === id(2),
+      JSON.stringify(job.result),
+    );
+
+    const src = c.albumLayoutPdfSource(made.jobId);
+    const res = await fetch(src.url, { headers: src.headers });
+    const pdf = Buffer.from(await res.arrayBuffer());
+    check('tải PDF bằng client', res.status === 200 && res.headers.get('content-type') === 'application/pdf', `HTTP ${res.status}`);
+    const head = pdf.subarray(0, 8).toString('latin1');
+    const tail = pdf.subarray(-6).toString('latin1');
+    check('PDF có magic và dấu kết thúc', head === '%PDF-1.4' && tail.includes('%%EOF'), JSON.stringify({ head, tail }));
+    const pageCount = (pdf.toString('latin1').match(/\/Type \/Page /g) ?? []).length;
+    check('PDF đúng số trang', pageCount === 2, `đếm ${pageCount}`);
+    const embeds = pdfDctStreams(pdf);
+    const sizes = embeds.map(b => jpegSize(b));
+    check(
+      'hai ảnh JPEG nhúng giải mã được, ảnh thiếu thành khung giữ chỗ',
+      embeds.length === 2 && sizes.every(s => !!s && s.width > 0 && s.height > 0) &&
+        pdf.includes(Buffer.from('THIEU ANH')),
+      JSON.stringify(sizes),
+    );
+
+    const stranger = newClient();
+    await stranger.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+    await expectError('người ngoài xem trước bị 404',
+      () => stranger.request('POST', `/v1/sessions/${session.ID}/album-layout/preview`, {}), 'not_found');
+    await expectError('người ngoài tạo album bị 404',
+      () => stranger.request('POST', `/v1/sessions/${session.ID}/album-layout`, {}), 'not_found');
+    await expectError('người ngoài tải PDF bị 404',
+      () => stranger.request('GET', `/v1/album-layouts/${made.jobId}/pdf`), 'not_found');
+    await expectError('người ngoài xem trạng thái việc bị 404',
+      () => stranger.request('GET', `/v1/album-layouts/${made.jobId}`), 'not_found');
+  }
 
   console.log('\nGợi ý chọn ảnh');
   const w = new CullingWatcher(api, session.ID, ms => new Promise(r => setTimeout(r, Math.min(ms, 300))));

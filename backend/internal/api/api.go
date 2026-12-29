@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hauph/camera/backend/internal/account"
+	"github.com/hauph/camera/backend/internal/albumlayout"
 	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/authz"
@@ -68,6 +69,8 @@ type Server struct {
 	gallery *gallery.Handler
 	// contactSheet nil thì route bảng ghép ảnh trả 501 not_configured. Xem SetContactSheet.
 	contactSheet *contactSheetServer
+	// albumLayout nil thì route dàn trang album trả 501 not_configured.
+	albumLayout *albumlayout.Handler
 
 	// legal là trang điều khoản và quyền riêng tư; nil thì không có route nào.
 	legal *legal.Handler
