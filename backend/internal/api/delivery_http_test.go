@@ -179,20 +179,21 @@ func TestExportDeliveryMapping(t *testing.T) {
 		t.Fatalf("chưa có hồ sơ: %v, %v", m, err)
 	}
 	p := fullProfile()
+	p.Provenance = true
 	if err := repo.Put(ctx, u, p); err != nil {
 		t.Fatal(err)
 	}
 	got, err := d.DeliveryProfile(ctx, u)
-	if err != nil || got == nil {
-		t.Fatalf("có hồ sơ: %v, %v", got, err)
+	if err != nil || got == nil || got.Meta == nil {
+		t.Fatalf("có hồ sơ: %+v, %v", got, err)
 	}
 	want := jpegmeta.Metadata{
 		Creator: p.Creator, Copyright: p.Copyright, Credit: p.Credit,
 		Email: p.Email, Website: p.Website, UsageTerms: p.UsageTerms,
 		LicenseURL: p.LicenseURL, Caption: p.Caption,
 	}
-	if *got != want {
-		t.Errorf("metadata = %+v\nmuốn %+v", *got, want)
+	if *got.Meta != want || !got.Provenance {
+		t.Errorf("delivery = %+v / %+v\nmuốn metadata %+v, provenance=true", got.Meta, got.Provenance, want)
 	}
 	// Hồ sơ rỗng đã lưu cũng là "không nhúng gì".
 	if err := repo.Put(ctx, u, delivery.Profile{}); err != nil {
@@ -200,6 +201,13 @@ func TestExportDeliveryMapping(t *testing.T) {
 	}
 	if m, err := d.DeliveryProfile(ctx, u); m != nil || err != nil {
 		t.Errorf("hồ sơ rỗng: %v, %v", m, err)
+	}
+	// Chỉ bật chữ ký, không có trường chữ nào: vẫn trả công tắc để bản xuất được ký.
+	if err := repo.Put(ctx, u, delivery.Profile{Provenance: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.DeliveryProfile(ctx, u); err != nil || got == nil || got.Meta != nil || !got.Provenance {
+		t.Errorf("chỉ bật chữ ký: %+v, %v", got, err)
 	}
 	// Repo chưa bật: không nhúng gì, không lỗi.
 	srv.SetDeliveryProfiles(nil)

@@ -10,6 +10,7 @@ import { AboutSection, DemoSection, type AboutActions } from './AboutSections';
 import type { DemoSwitch } from '../state/useDemoMode';
 import { PlansSection, type PlanActions } from './PlansSection';
 import { DeliverySection, type DeliveryActions } from './DeliverySection';
+import { ProvenanceSection, type ProvenanceActions } from '../features/export/ProvenanceSection';
 import { AuditSection, type AuditActions } from './AuditSection';
 import type {
   StorageCapability,
@@ -87,6 +88,7 @@ export function StorageScreen({
   drive,
   account,
   delivery,
+  provenance,
   credentials,
   totp,
   deletion,
@@ -117,6 +119,8 @@ export function StorageScreen({
   account?: AccountActions;
   /** Vắng khi máy chủ chưa bật hồ sơ giao ảnh — ẩn cả phần. */
   delivery?: DeliveryActions;
+  /** Kiểm tra chữ ký nguồn gốc ảnh xuất; vắng thì ẩn cả phần. */
+  provenance?: ProvenanceActions;
   credentials?: CredentialsActions | null;
   /** null/thiếu khi máy chủ chưa bật TOTP — phần bảo mật không hiện. */
   totp?: TotpActions | null;
@@ -271,6 +275,7 @@ export function StorageScreen({
           {t('changing_storage_does_not_move_old_photos_photos')}</Notice>
 
         {delivery ? <DeliverySection delivery={delivery} /> : null}
+        {provenance ? <ProvenanceSection provenance={provenance} /> : null}
         {credentials ? <CredentialsSection actions={credentials} /> : null}
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
         {studio ? <StudioSection studio={studio} copyText={copyText} /> : null}

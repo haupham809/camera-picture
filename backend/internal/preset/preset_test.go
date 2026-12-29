@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/imaging/lut"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/preset/presettest"
 )
@@ -183,5 +184,33 @@ func TestNameRules(t *testing.T) {
 	// Thời gian trả về phải bằng thời gian đọc lại được từ Postgres (micro giây).
 	if p.CreatedAt.Nanosecond()%1000 != 0 {
 		t.Error("createdAt còn phần nano giây")
+	}
+}
+
+func TestCreateFromCubeMatchesConvert(t *testing.T) {
+	ctx := context.Background()
+	repo := preset.NewMemRepo()
+	svc := preset.NewService(repo, nil)
+	c, err := lut.ParseCube(strings.NewReader(cube(2, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := svc.CreateFromCube(ctx, "u", "Từ lưới", c)
+	if err != nil {
+		t.Fatalf("CreateFromCube: %v", err)
+	}
+	want, err := preset.Convert(cube(2, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.LUT(ctx, "u", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.PNG, want.PNG) || got.SHA256 != want.SHA256 {
+		t.Error("CreateFromCube phải cho cùng PNG/SHA như Convert trên cùng LUT")
+	}
+	if _, err := svc.CreateFromCube(ctx, "u", "Thiếu", nil); !errors.Is(err, preset.ErrInvalid) {
+		t.Errorf("cube nil: %v", err)
 	}
 }

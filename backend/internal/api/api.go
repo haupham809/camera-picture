@@ -26,6 +26,7 @@ import (
 	"github.com/hauph/camera/backend/internal/legal"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
+	"github.com/hauph/camera/backend/internal/provenance"
 	"github.com/hauph/camera/backend/internal/recipe"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
@@ -60,6 +61,10 @@ type Server struct {
 	publicBase string
 	// studioLimit giới hạn tốc độ nhận lời mời.
 	studioLimit studioLimiter
+	// Khớp màu theo ảnh mẫu: trần lượt theo chủ tài khoản và trần giải mã đồng
+	// thời, cùng kiểu với truy vết ảnh rò rỉ.
+	refLook      refLookLimiter
+	refLookSlots chan struct{}
 
 	// Tính năng tuỳ cấu hình; nil thì route trả 501. Xem features.go.
 	export  *export.Handler
@@ -71,6 +76,10 @@ type Server struct {
 	contactSheet *contactSheetServer
 	// albumLayout nil thì route dàn trang album trả 501 not_configured.
 	albumLayout *albumlayout.Handler
+	// provenance là khoá ký/xác minh nguồn gốc ảnh xuất; nil thì tính năng tắt
+	// (export không nhúng chữ ký, endpoint xác minh trả 501).
+	provenance *provenance.Keyring
+	provGate   *provenanceGate
 
 	// legal là trang điều khoản và quyền riêng tư; nil thì không có route nào.
 	legal *legal.Handler
@@ -91,7 +100,9 @@ func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Serv
 	if sd.Selection == nil {
 		sd.Selection = storage.NewMemSelection()
 	}
-	return &Server{store: s, auth: a, authz: authz.New(s), storage: sd, log: log, clientIP: remoteIP}
+	return &Server{store: s, auth: a, authz: authz.New(s), storage: sd, log: log, clientIP: remoteIP,
+		provGate: newProvenanceGate(),
+		refLook:  refLookLimiter{hits: map[string]refLookHit{}}, refLookSlots: make(chan struct{}, refLookConcurrency)}
 }
 
 // SetClientIP thay cách đọc địa chỉ người gọi. Đứng sau reverse proxy thì PHẢI gọi, nếu
@@ -153,6 +164,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/audit", s.requireAuth(s.listAudit))
 	mux.HandleFunc("GET /v1/me/delivery-profile", s.requireAuth(s.getDeliveryProfile))
 	mux.HandleFunc("PUT /v1/me/delivery-profile", s.requireAuth(s.putDeliveryProfile))
+	mux.HandleFunc("POST /v1/provenance/verify", s.requireAuth(s.verifyProvenance))
 
 	// Mọi route dữ liệu đều phải xác thực. Thiếu requireAuth ở một dòng là lộ dữ
 	// liệu người dùng — TestEveryProtectedRouteRequiresAuth kiểm tra từng route.

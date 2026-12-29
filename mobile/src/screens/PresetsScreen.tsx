@@ -6,6 +6,7 @@ import { ORIGINAL_PRESET_ID } from '../state/look';
 import { Button, Card, Field, Input, Notice, SectionLabel } from '../ui/components';
 import { colors, spacing, typography } from '../ui/theme';
 import { useAction } from '../ui/useAction';
+import { ReferenceLookSection, type ReferenceLookActions } from '../features/adjust/ReferenceLookSection';
 import type { PresetView } from './types';
 
 export interface CubeFile {
@@ -29,6 +30,7 @@ export function PresetsScreen({
   onRename,
   onDelete,
   pickCubeFile,
+  referenceLook,
   onBack,
 }: {
   presets: readonly PresetView[];
@@ -41,6 +43,8 @@ export function PresetsScreen({
   onDelete: (id: string) => Promise<void>;
   /** Hộp chọn file. Cần thư viện native, nên thiếu nó thì chỉ còn ô dán chữ. */
   pickCubeFile?: () => Promise<CubeFile | null>;
+  /** Khớp màu theo ảnh mẫu. Vắng thì không hiện mục này (ví dụ bản xem trước tĩnh). */
+  referenceLook?: ReferenceLookActions;
   onBack: () => void;
 }) {
   const own = presets.filter(p => p.id !== ORIGINAL_PRESET_ID);
@@ -56,6 +60,8 @@ export function PresetsScreen({
 
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
         <ImportForm onCreate={onCreate} pickCubeFile={pickCubeFile} />
+
+        <ReferenceLookSection look={referenceLook} />
 
         <SectionLabel>{t('presets_yours_section')}</SectionLabel>
         {error ? (

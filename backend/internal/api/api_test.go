@@ -379,6 +379,7 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"GET", "/v1/audit", nil},
 		{"GET", "/v1/me/delivery-profile", nil},
 		{"PUT", "/v1/me/delivery-profile", map[string]any{"creator": "x"}},
+		{"POST", "/v1/provenance/verify", map[string]any{"imageBase64": "x"}},
 		{"GET", "/v1/me/watermark-logo", nil},
 		{"PUT", "/v1/me/watermark-logo", map[string]any{"pngBase64": "x"}},
 		{"DELETE", "/v1/me/watermark-logo", nil},

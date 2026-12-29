@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/hauph/camera/backend/internal/imaging/adjust"
 	"github.com/hauph/camera/backend/internal/imaging/geometry"
 	"github.com/hauph/camera/backend/internal/imaging/jpegmeta"
+	"github.com/hauph/camera/backend/internal/provenance"
 )
 
 // ErrPresetGone: preset của ảnh đã bị xoá. Nằm trong một lỗi Permanent.
@@ -24,6 +26,11 @@ type Renderer struct {
 	// Delivery là nil thì bản dựng không mang thông tin giao ảnh — dùng cho ảnh
 	// xem trước trong album cho khách, nơi không được lộ email của nhiếp ảnh gia.
 	Delivery DeliveryProfiles
+	// Provenance là nil thì bản xuất không mang chữ ký nguồn gốc (chưa cấu hình
+	// khoá, hoặc đường dựng ảnh album không đi qua đây).
+	Provenance *provenance.Keyring
+	// Now lấy thời điểm xuất ghi vào manifest; nil dùng time.Now.
+	Now func() time.Time
 }
 
 // Render dựng ảnh từ file tại key với các chỉnh sửa trong p.
@@ -73,22 +80,56 @@ func (r Renderer) render(ctx context.Context, userID string, p Payload, read fun
 	if err != nil || r.Delivery == nil {
 		return out, err
 	}
-	meta, err := r.Delivery.DeliveryProfile(ctx, userID)
+	d, err := r.Delivery.DeliveryProfile(ctx, userID)
 	if err != nil {
 		return Rendered{}, fmt.Errorf("đọc hồ sơ giao ảnh: %w", err)
 	}
-	if meta == nil || meta.IsEmpty() {
+	if d == nil {
 		return out, nil
 	}
-	data, err := jpegmeta.Insert(out.Data, *meta)
-	if err != nil {
-		if errors.Is(err, jpegmeta.ErrTooLarge) {
-			return Rendered{}, Permanent("hồ sơ giao ảnh quá dài để nhúng vào ảnh xuất — hãy rút ngắn trong Cài đặt rồi xuất lại", err)
+	if d.Meta != nil && !d.Meta.IsEmpty() {
+		data, err := jpegmeta.Insert(out.Data, *d.Meta)
+		if err != nil {
+			if errors.Is(err, jpegmeta.ErrTooLarge) {
+				return Rendered{}, Permanent("hồ sơ giao ảnh quá dài để nhúng vào ảnh xuất — hãy rút ngắn trong Cài đặt rồi xuất lại", err)
+			}
+			return Rendered{}, Permanent("không nhúng được thông tin giao ảnh vào ảnh xuất", err)
 		}
-		return Rendered{}, Permanent("không nhúng được thông tin giao ảnh vào ảnh xuất", err)
+		out.Data = data
+	}
+	if d.Provenance && r.Provenance != nil && r.Provenance.Active() {
+		if err := r.embedProvenance(&out, p, d.Meta); err != nil {
+			return Rendered{}, err
+		}
+	}
+	return out, nil
+}
+
+// embedProvenance ký ảnh SAU khi đã chèn metadata giao ảnh, để digest tính trên
+// đúng pixel khách nhận và manifest nằm ngoài phần metadata có thể bị thay thế.
+func (r Renderer) embedProvenance(out *Rendered, p Payload, meta *jpegmeta.Metadata) error {
+	digest, err := provenance.DigestJPEG(out.Data)
+	if err != nil {
+		return Permanent("không tính được digest cho chữ ký nguồn gốc ảnh xuất", err)
+	}
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	studio := ""
+	if meta != nil {
+		studio = meta.Creator
+	}
+	m, err := r.Provenance.Build(studio, p.SessionID, p.ImageID, now().UTC(), digest)
+	if err != nil {
+		return Permanent("không ký được nguồn gốc ảnh xuất", err)
+	}
+	data, err := provenance.Embed(out.Data, m)
+	if err != nil {
+		return Permanent("không nhúng được chữ ký nguồn gốc vào ảnh xuất", err)
 	}
 	out.Data = data
-	return out, nil
+	return nil
 }
 
 func (r Renderer) read(ctx context.Context, userID, key string) ([]byte, error) {

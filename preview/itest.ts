@@ -428,6 +428,92 @@ async function featureTests(c: ApiClient) {
   check('JPEG nhúng được xoay theo hướng ghi trong RAW',
     !!turned && (turned.width > turned.height) === (stored.height > stored.width), JSON.stringify({ stored, turned }));
 
+  // Chữ ký nguồn gốc ảnh xuất: cần PROVENANCE_KEY trên máy chủ. Chưa cấu hình thì
+  // endpoint phải trả 501 not_configured rõ ràng thay vì bịa chữ ký.
+  console.log('\nChữ ký nguồn gốc');
+  {
+    const probe = await c.verifyProvenance(jpeg.toString('base64')).then(
+      r => ({ ok: true as const, r }),
+      e => ({ ok: false as const, err: toApiError(e) }),
+    );
+    if (!probe.ok && probe.err.code === 'not_configured') {
+      check('máy chủ chưa cấu hình PROVENANCE_KEY — xác minh trả not_configured', true);
+    } else {
+      const provBase = await c.deliveryProfile();
+      const provProfile = {
+        ...provBase,
+        creator: 'Studio Itest',
+        email: 'itest@studio.vn',
+        provenance: true,
+      };
+      const savedProv = await c.putDeliveryProfile(provProfile);
+      check('lưu công tắc chữ ký vào hồ sơ giao ảnh', savedProv.provenance === true && savedProv.creator === 'Studio Itest', JSON.stringify(savedProv));
+      check('đọc lại cờ chữ ký', (await c.deliveryProfile()).provenance === true);
+
+      const signedExport = await renderOf(id(0));
+      check('xuất ảnh có chữ ký xong', signedExport.job.status === 'done', signedExport.job.error);
+      const verified = await c.verifyProvenance(signedExport.bytes.toString('base64'));
+      check(
+        'ảnh xuất → xác minh hợp lệ, kèm thông tin công khai',
+        verified.valid && verified.reason === 'ok' &&
+          verified.manifest?.studio === 'Studio Itest' &&
+          !!verified.manifest?.exportedAt && /^[0-9a-f]{8}$/.test(verified.manifest?.session ?? '') &&
+          /^[0-9a-f]{8}$/.test(verified.manifest?.image ?? ''),
+        JSON.stringify(verified),
+      );
+      const verifiedJson = JSON.stringify(verified);
+      check(
+        'kết quả xác minh không lộ chữ ký thô hay email hồ sơ',
+        !verifiedJson.includes('"sig"') && !verifiedJson.includes('itest@studio.vn'),
+        verifiedJson,
+      );
+
+      // Ảnh không ký (bản gốc tải lên) → không có chữ ký.
+      const noSig = await c.verifyProvenance(jpeg.toString('base64'));
+      check('ảnh không dấu trả no_signature', !noSig.valid && noSig.reason === 'no_signature' && !!noSig.message, JSON.stringify(noSig));
+
+      // Sửa metadata manifest sau khi xuất → chữ ký sai.
+      const manifestAt = `"exportedAt":"${verified.manifest!.exportedAt}"`;
+      const tamperedAt = manifestAt.replace(/"(\d{4})(?=-)/, (_, y: string) => `"${Number(y) - 1}`);
+      const signedLatin = signedExport.bytes.toString('latin1');
+      const tampered = Buffer.from(signedLatin.replace(manifestAt, tamperedAt), 'latin1');
+      check('đã sửa một trường trong manifest', !tampered.equals(signedExport.bytes));
+      const badSig = await c.verifyProvenance(tampered.toString('base64'));
+      check('sửa metadata manifest → bad_signature', !badSig.valid && badSig.reason === 'bad_signature', JSON.stringify(badSig));
+
+      // Sửa pixel: gắn manifest cũ lên ảnh khác pixel → digest không khớp.
+      const prefix = Buffer.from('hfoto-provenance\u0000', 'latin1');
+      const at = signedExport.bytes.indexOf(prefix);
+      const segStart = at - 4;
+      const segLen = signedExport.bytes.readUInt16BE(segStart + 2);
+      const provSeg = signedExport.bytes.subarray(segStart, segStart + 2 + segLen);
+      const modified = Buffer.concat([plain.bytes.subarray(0, 2), provSeg, plain.bytes.subarray(2)]);
+      const changedPixels = await c.verifyProvenance(modified.toString('base64'));
+      check('ảnh bị sửa sau khi xuất → modified', !changedPixels.valid && changedPixels.reason === 'modified', JSON.stringify(changedPixels));
+
+      // Ảnh hỏng và sai định dạng.
+      const corrupt = await c.verifyProvenance(Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x01]).toString('base64'));
+      check('ảnh hỏng → corrupt', !corrupt.valid && corrupt.reason === 'corrupt', JSON.stringify(corrupt));
+      await expectError('ảnh không phải JPEG bị từ chối', () => c.verifyProvenance(Buffer.from('GIF89a').toString('base64')), 'invalid_input');
+      await expectError('chưa đăng nhập không xác minh được', () => newClient().verifyProvenance('eA=='), 'unauthorized');
+
+      // Người khác xác minh được ảnh đó nhưng chỉ thấy thông tin công khai trong manifest.
+      const outsider = newClient();
+      await outsider.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+      const outsiderRes = await outsider.verifyProvenance(signedExport.bytes.toString('base64'));
+      check(
+        'người khác thấy cùng kết quả công khai, không lộ dữ liệu tài khoản',
+        outsiderRes.valid === verified.valid && JSON.stringify(outsiderRes) === verifiedJson,
+        JSON.stringify(outsiderRes),
+      );
+
+      await c.putDeliveryProfile({ ...provBase, provenance: false });
+      const offExport = await renderOf(id(0));
+      const offVerify = await c.verifyProvenance(offExport.bytes.toString('base64'));
+      check('tắt công tắc thì bản xuất sau không có chữ ký', !offVerify.valid && offVerify.reason === 'no_signature', JSON.stringify(offVerify));
+    }
+  }
+
   console.log('\nCông thức xuất');
   {
     const r1 = await c.createExportRecipe({
@@ -1631,6 +1717,59 @@ async function main() {
   await c.deletePreset(curvePreset.id);
   await c.deletePreset(curveOnly.id);
 
+  // --- khớp màu theo ảnh mẫu ---
+  console.log('\nKhớp màu theo ảnh mẫu');
+  {
+    const srcBytes = readFileSync(new URL('./public/shot-00.jpg', import.meta.url).pathname);
+    const refBytes = readFileSync(new URL('./public/shot-05.jpg', import.meta.url).pathname);
+    const srcB64 = srcBytes.toString('base64');
+    const refB64 = refBytes.toString('base64');
+    const look = await c.createReferenceLookPreset({
+      name: 'Khớp màu itest',
+      sourceImageBase64: srcB64,
+      referenceImageBase64: refB64,
+      strength: 0.8,
+    });
+    check(
+      'khớp màu tạo preset LUT',
+      !!look.preset.id && look.preset.name === 'Khớp màu itest' && !look.preset.basic,
+      JSON.stringify(look),
+    );
+    check(
+      'tóm tắt độ lệch màu trước/sau',
+      Number.isFinite(look.metrics.before) && Number.isFinite(look.metrics.after) && look.metrics.after < look.metrics.before,
+      JSON.stringify(look.metrics),
+    );
+    check('preset khớp màu có trong danh sách', (await c.listPresets()).some(p => p.id === look.preset.id && p.name === 'Khớp màu itest'));
+    const lookLut = Buffer.from((await c.presetLutDataUri(look.preset.id)).split(',')[1]!, 'base64');
+    check('LUT khớp màu là PNG 512x512', lookLut.readUInt32BE(16) === 512 && lookLut.readUInt32BE(20) === 512);
+    await reopened.putEdit(firstId, { presetId: look.preset.id, overrides: { amount: 1 } });
+    check('áp preset khớp màu cho ảnh', reopened.getSnapshot().edits.get(firstId)?.presetId === look.preset.id);
+
+    const identity = await c.createReferenceLookPreset({
+      name: 'Khớp màu cường độ 0',
+      sourceImageBase64: srcB64,
+      referenceImageBase64: refB64,
+      strength: 0,
+    });
+    check(
+      'cường độ 0 không đổi màu',
+      identity.metrics.before === identity.metrics.after && identity.metrics.reduced === 0,
+      JSON.stringify(identity.metrics),
+    );
+    await expectError(
+      'ảnh khớp màu hỏng bị từ chối rõ',
+      () => c.createReferenceLookPreset({ name: 'Hỏng', sourceImageBase64: srcB64, referenceImageBase64: 'khong-phai-anh', strength: 0.5 }),
+      'invalid_input',
+    );
+    const stranger = newClient();
+    await stranger.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+    check('người khác không thấy preset khớp màu', (await stranger.listPresets()).every(p => p.id !== look.preset.id));
+    await expectError('người khác không lấy được LUT khớp màu', () => stranger.presetLutDataUri(look.preset.id), 'not_found');
+    await c.deletePreset(identity.preset.id);
+    await c.deletePreset(look.preset.id);
+  }
+
   const beforeAsset = await pullAllChanges(c, session.ID, afterEdit.revision);
 
   // --- asset ---
@@ -1732,6 +1871,7 @@ async function main() {
     usageTerms: 'Chỉ dùng cho mục đích cá nhân',
     licenseUrl: 'https://creativecommons.org/licenses/by-nc/4.0/',
     caption: 'Ảnh cưới Đà Lạt',
+    provenance: false,
   };
   const savedProfile = await c.putDeliveryProfile({ ...profile, creator: '  Nguyễn Văn Ảnh  ' });
   check(

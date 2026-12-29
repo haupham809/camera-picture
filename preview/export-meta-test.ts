@@ -162,6 +162,7 @@ function fromGolden(p: Record<string, string>): DeliveryProfile {
     usageTerms: p.UsageTerms ?? '',
     licenseUrl: p.LicenseURL ?? '',
     caption: p.Caption ?? '',
+    provenance: false,
   };
 }
 

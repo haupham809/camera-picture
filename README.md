@@ -93,6 +93,7 @@ docs/tasks/             Bảng việc: ai làm gì, nhánh nào, số migration 
 docs/release.md         Cấu hình phát hành, trang pháp lý, nhãn riêng tư
 docs/store-submission.md Hồ sơ App Store, ảnh chụp màn hình, đẩy TestFlight
 docs/hald-lut-format.md Hợp đồng layout LUT giữa thiết bị và server
+docs/reference-look.md  Khớp màu theo ảnh mẫu: thuật toán tất định, LUT 33³, giới hạn
 docs/tags.md            Hợp đồng thẻ ảnh và luật chuẩn hoá
 docs/contact-sheet.md   Bảng ghép ảnh (contact sheet) do server dựng
 docs/audit-log.md       Nhật ký hoạt động tài khoản
@@ -148,6 +149,8 @@ nhau bằng chung một bộ số `testdata/golden.json`.
 
 Xoá preset là xoá mềm: ảnh đã chỉnh còn trỏ tới nó. Id do máy chủ cấp, và preset của
 người khác trả **404 chứ không 403** — 403 xác nhận rằng id đó có thật.
+
+Khớp màu theo ảnh mẫu (`POST /v1/presets/reference-look`) tạo preset LUT 33³ tất định từ ảnh nguồn + ảnh mẫu (sliced OT trong OKLab, không ML, không lưu ảnh): [docs/reference-look.md](docs/reference-look.md).
 
 ### Cắt và xoay thẳng
 
@@ -277,6 +280,7 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
 - **Công thức xuất** lưu cạnh dài, chất lượng, đóng dấu và mẫu tên file; chạy nhiều công thức một lượt rồi tải ZIP có thư mục riêng: [docs/export-recipes.md](docs/export-recipes.md).
+- **Chữ ký nguồn gốc ảnh xuất** — bật trong hồ sơ giao ảnh để máy chủ ký manifest + HMAC-SHA256 vào JPEG (APP3) khi xuất một ảnh, cả buổi hoặc ZIP công thức, xác minh qua `POST /v1/provenance/verify`; cần `PROVENANCE_KEY`, thiếu thì tắt rõ (501/không nhúng): [docs/provenance.md](docs/provenance.md).
 - **Dàn trang album in** — lọc ảnh theo sao/cờ/danh sách, chọn khổ trang, bìa, số ảnh/trang; server tính bố cục tất định rồi xuất PDF sẵn sàng in (ảnh đã chỉnh màu, không đóng dấu watermark; file tạm 24 giờ): [docs/album-layout.md](docs/album-layout.md).
 - **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
   Nguồn là JPEG lớn nhất server có: với RAW thường là preview, hoặc JPEG máy ảnh nhúng
@@ -418,6 +422,7 @@ bản sao cùng lúc vẫn an toàn.
 | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` | Xác minh ID token, phân tách bằng dấu phẩy |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Gửi email: quên mật khẩu, xác minh email |
 | `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
+| `PROVENANCE_KEY`, `PROVENANCE_KEY_PREVIOUS` | Khoá HMAC 32 byte ký chữ ký nguồn gốc ảnh xuất; khoá cũ (phân tách dấu phẩy) chỉ để xác minh |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
 | `MINIO_PUBLIC_URL`, `MINIO_REGION` | Địa chỉ kho file mà điện thoại và khách mở được, khi khác `MINIO_ENDPOINT` |
