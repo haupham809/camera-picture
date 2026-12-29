@@ -276,6 +276,7 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 ```
 
 - **Công thức xuất** lưu cạnh dài, chất lượng, đóng dấu và mẫu tên file; chạy nhiều công thức một lượt rồi tải ZIP có thư mục riêng: [docs/export-recipes.md](docs/export-recipes.md).
+- **Chữ ký nguồn gốc ảnh xuất** — bật trong hồ sơ giao ảnh để máy chủ ký manifest + HMAC-SHA256 vào JPEG (APP3) khi xuất một ảnh, cả buổi hoặc ZIP công thức, xác minh qua `POST /v1/provenance/verify`; cần `PROVENANCE_KEY`, thiếu thì tắt rõ (501/không nhúng): [docs/provenance.md](docs/provenance.md).
 - **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
   Nguồn là JPEG lớn nhất server có: với RAW thường là preview, hoặc JPEG máy ảnh nhúng
   trong file RAW nếu bản gốc đã tải lên (NEF, NRW, ARW, DNG, CR2, CR3, RAF). Kết quả ghi
@@ -416,6 +417,7 @@ bản sao cùng lúc vẫn an toàn.
 | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` | Xác minh ID token, phân tách bằng dấu phẩy |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Gửi email: quên mật khẩu, xác minh email |
 | `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
+| `PROVENANCE_KEY`, `PROVENANCE_KEY_PREVIOUS` | Khoá HMAC 32 byte ký chữ ký nguồn gốc ảnh xuất; khoá cũ (phân tách dấu phẩy) chỉ để xác minh |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` | Provider `managed` |
 | `MINIO_PUBLIC_URL`, `MINIO_REGION` | Địa chỉ kho file mà điện thoại và khách mở được, khi khác `MINIO_ENDPOINT` |

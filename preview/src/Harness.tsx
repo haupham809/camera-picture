@@ -329,6 +329,7 @@ export function Harness() {
                 usageTerms: '',
                 licenseUrl: '',
                 caption: '',
+                provenance: false,
               },
               save: async p => p,
             }}

@@ -7,6 +7,7 @@
  */
 
 import type { DeliveryProfile } from '../export/jpegMeta';
+import type { ProvenanceVerifyResult } from '../export/provenance';
 import { contactSheetPath, type ContactSheetOptions } from './contactSheet';
 import {
   isMfaChallenge,
@@ -848,6 +849,14 @@ export class ApiClient {
   /** Lưu đè cả hồ sơ; server cắt khoảng trắng và từ chối trường không hợp lệ bằng 400. */
   putDeliveryProfile(profile: DeliveryProfile): Promise<DeliveryProfile> {
     return this.request<DeliveryProfile>('PUT', '/v1/me/delivery-profile', profile);
+  }
+
+  /**
+   * Xác minh chữ ký nguồn gốc của một ảnh JPEG đã xuất (base64 thuần).
+   * Ảnh chỉ gửi để kiểm tra, server không lưu. Ném not_configured khi server chưa có khoá.
+   */
+  verifyProvenance(imageBase64: string): Promise<ProvenanceVerifyResult> {
+    return this.request<ProvenanceVerifyResult>('POST', '/v1/provenance/verify', { imageBase64 });
   }
 
   // --- studio / nhóm ---

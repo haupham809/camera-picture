@@ -1,7 +1,8 @@
 import { t } from '../i18n';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet } from 'react-native';
-import type { DeliveryProfile } from '../export/jpegMeta';
+import type { DeliveryProfile, DeliveryTextField } from '../export/jpegMeta';
+import { ToggleRow } from '../features/widgets';
 import { Button, Card, Field, Input, Notice, SectionLabel } from '../ui/components';
 import { colors, spacing } from '../ui/theme';
 import { useAction } from '../ui/useAction';
@@ -15,7 +16,7 @@ export interface DeliveryActions {
 }
 
 // Cùng giới hạn với backend/internal/delivery để người dùng thấy ngay khi gõ tới cuối ô.
-const LIMITS: Record<keyof DeliveryProfile, number> = {
+const LIMITS: Record<DeliveryTextField, number> = {
   creator: 100,
   copyright: 200,
   credit: 100,
@@ -41,9 +42,13 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
     setForm(delivery.profile);
   }, [delivery.profile]);
 
-  const set = (key: keyof DeliveryProfile, value: string) => {
+  const set = (key: DeliveryTextField, value: string) => {
     setSaved(false);
     setForm(f => ({ ...f, [key]: value }));
+  };
+  const setProvenance = (value: boolean) => {
+    setSaved(false);
+    setForm(f => ({ ...f, provenance: value }));
   };
 
   return (
@@ -134,8 +139,15 @@ export function DeliverySection({ delivery }: { delivery: DeliveryActions }) {
               maxLength={LIMITS.caption}
             />
           </Field>
+          <ToggleRow
+            label={t('delivery_provenance_toggle')}
+            hint={t('delivery_provenance_hint')}
+            value={form.provenance}
+            onChange={setProvenance}
+          />
           {error ? <Notice tone="danger">{error}</Notice> : null}
           {saved ? <Notice tone="info">{t('saved_photos_exported_from_now_on_will_carry_thi')}</Notice> : null}
+          {form.provenance ? <Notice tone="info">{t('delivery_provenance_key_note')}</Notice> : null}
           <Button
             label={t('save_delivery_info')}
             loading={busy}
