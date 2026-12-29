@@ -10,6 +10,7 @@ import {
   ExportPanel, type ContactSheetActions, type DeviceActions, type SidecarActions,
 } from '../features/export/ExportPanel';
 import type { ExportRecipesActions } from '../features/export/ExportRecipesCard';
+import type { AlbumLayoutActions } from '../features/export/AlbumLayoutCard';
 import { IDLE_RECIPE_RUN, type RecipeRunTracker } from '../state/exportRecipes';
 import type { TrackedJob } from '../features/export/jobs';
 import { SharePanel } from '../features/share/SharePanel';
@@ -289,6 +290,7 @@ export function ExportScreen({
   recipeRun,
   onStartRecipes,
   onSaveRecipeZip,
+  albumLayout,
 }: Common & {
   exporter: ExportTracker;
   /** null là cả buổi chụp. */
@@ -311,6 +313,7 @@ export function ExportScreen({
   recipeRun?: RecipeRunTracker;
   onStartRecipes?: (recipeIds: string[], opts: SessionExportOptions) => Promise<void>;
   onSaveRecipeZip?: () => Promise<void>;
+  albumLayout?: AlbumLayoutActions;
 }) {
   const state = useObservable(exporter, exporter.getSnapshot());
   const recipeState = useObservable(recipeRun ?? null, IDLE_RECIPE_RUN);
@@ -346,6 +349,7 @@ export function ExportScreen({
         contactSheet={contactSheet ? { ...contactSheet, total: shots.length } : undefined}
         serverOff={serverOff}
         recipes={recipeActions}
+        albumLayout={albumLayout}
         nameOf={id => byId.get(id)?.filename}
       />
     </Frame>

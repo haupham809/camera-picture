@@ -1,0 +1,552 @@
+{
+  "note": "Sinh bởi go test ./internal/albumlayout -run TestLayoutGolden -update. Khung mm, gốc trên-trái của vùng trim.",
+  "cases": [
+    {
+      "name": "auto-mixed-20x20",
+      "perPage": 1,
+      "physicalPages": 7,
+      "missing": [
+        {
+          "imageId": "img-c",
+          "filename": "DSC_0003.JPG",
+          "code": "no_source",
+          "reason": "chưa có ảnh"
+        }
+      ],
+      "warnings": [
+        {
+          "imageId": "img-a",
+          "filename": "DSC_0001.JPG",
+          "page": 1,
+          "cropPercent": 33,
+          "crop": 0.3333
+        },
+        {
+          "imageId": "img-b",
+          "filename": "DSC_0002.JPG",
+          "page": 2,
+          "cropPercent": 33,
+          "crop": 0.333
+        },
+        {
+          "imageId": "img-d",
+          "filename": "DSC_0004.JPG",
+          "page": 4,
+          "cropPercent": 33,
+          "crop": 0.3333
+        },
+        {
+          "imageId": "img-e",
+          "filename": "DSC_0005.JPG",
+          "page": 5,
+          "cropPercent": 33,
+          "crop": 0.333
+        },
+        {
+          "imageId": "img-f",
+          "filename": "DSC_0006.JPG",
+          "page": 6,
+          "cropPercent": 33,
+          "crop": 0.3333
+        }
+      ],
+      "pages": [
+        {
+          "index": 1,
+          "kind": "content",
+          "widthMm": 200,
+          "heightMm": 200,
+          "slots": [
+            {
+              "photoId": "img-a",
+              "filename": "DSC_0001.JPG",
+              "frame": [
+                8,
+                8,
+                184,
+                184
+              ],
+              "crop": 0.333,
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "content",
+          "widthMm": 200,
+          "heightMm": 200,
+          "slots": [
+            {
+              "photoId": "img-b",
+              "filename": "DSC_0002.JPG",
+              "frame": [
+                8,
+                8,
+                184,
+                184
+              ],
+              "crop": 0.333,
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "content",
+          "widthMm": 200,
+          "heightMm": 200,
+          "slots": [
+            {
+              "photoId": "img-c",
+              "filename": "DSC_0003.JPG",
+              "frame": [
+                8,
+                8,
+                184,
+                184
+              ],
+              "crop": 0,
+              "missing": true,
+              "missingCode": "no_source",
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "content",
+          "widthMm": 200,
+          "heightMm": 200,
+          "slots": [
+            {
+              "photoId": "img-d",
+              "filename": "DSC_0004.JPG",
+              "frame": [
+                8,
+                8,
+                184,
+                184
+              ],
+              "crop": 0.333,
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "content",
+          "widthMm": 200,
+          "heightMm": 200,
+          "slots": [
+            {
+              "photoId": "img-e",
+              "filename": "DSC_0005.JPG",
+              "frame": [
+                8,
+                8,
+                184,
+                184
+              ],
+              "crop": 0.333,
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "content",
+          "widthMm": 200,
+          "heightMm": 200,
+          "slots": [
+            {
+              "photoId": "img-f",
+              "filename": "DSC_0006.JPG",
+              "frame": [
+                8,
+                8,
+                184,
+                184
+              ],
+              "crop": 0.333,
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "content",
+          "widthMm": 200,
+          "heightMm": 200,
+          "slots": [
+            {
+              "photoId": "img-g",
+              "filename": "DSC_0007.JPG",
+              "frame": [
+                8,
+                8,
+                184,
+                184
+              ],
+              "crop": 0,
+              "side": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "spread-30x20-cover",
+      "perPage": 2,
+      "physicalPages": 5,
+      "missing": [
+        {
+          "imageId": "img-c",
+          "filename": "DSC_0003.JPG",
+          "code": "no_source",
+          "reason": "chưa có ảnh"
+        }
+      ],
+      "warnings": [
+        {
+          "imageId": "img-a",
+          "filename": "DSC_0001.JPG",
+          "page": 2,
+          "cropPercent": 50,
+          "crop": 0.4964
+        }
+      ],
+      "pages": [
+        {
+          "index": 1,
+          "kind": "cover",
+          "widthMm": 300,
+          "heightMm": 200,
+          "slots": [
+            {
+              "photoId": "img-d",
+              "filename": "DSC_0004.JPG",
+              "frame": [
+                8,
+                8,
+                284,
+                184
+              ],
+              "crop": 0.028,
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "content",
+          "widthMm": 600,
+          "heightMm": 200,
+          "spread": true,
+          "slots": [
+            {
+              "photoId": "img-a",
+              "filename": "DSC_0001.JPG",
+              "frame": [
+                8,
+                8,
+                139,
+                184
+              ],
+              "crop": 0.496,
+              "side": 0
+            },
+            {
+              "photoId": "img-b",
+              "filename": "DSC_0002.JPG",
+              "frame": [
+                151,
+                8,
+                139,
+                184
+              ],
+              "crop": 0.117,
+              "side": 0
+            },
+            {
+              "photoId": "img-c",
+              "filename": "DSC_0003.JPG",
+              "frame": [
+                310,
+                8,
+                139,
+                184
+              ],
+              "crop": 0.245,
+              "missing": true,
+              "missingCode": "no_source",
+              "side": 1
+            },
+            {
+              "photoId": "img-e",
+              "filename": "DSC_0005.JPG",
+              "frame": [
+                453,
+                8,
+                139,
+                184
+              ],
+              "crop": 0.117,
+              "side": 1
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "content",
+          "widthMm": 600,
+          "heightMm": 200,
+          "spread": true,
+          "slots": [
+            {
+              "photoId": "img-f",
+              "filename": "DSC_0006.JPG",
+              "frame": [
+                8,
+                8,
+                282,
+                184
+              ],
+              "crop": 0.021,
+              "side": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "grid-30x30-four-filename",
+      "perPage": 4,
+      "physicalPages": 2,
+      "missing": [
+        {
+          "imageId": "img-c",
+          "filename": "DSC_0003.JPG",
+          "code": "no_source",
+          "reason": "chưa có ảnh"
+        }
+      ],
+      "warnings": [
+        {
+          "imageId": "img-b",
+          "filename": "DSC_0002.JPG",
+          "page": 1,
+          "cropPercent": 47,
+          "crop": 0.4693
+        },
+        {
+          "imageId": "img-e",
+          "filename": "DSC_0005.JPG",
+          "page": 2,
+          "cropPercent": 67,
+          "crop": 0.6736
+        }
+      ],
+      "pages": [
+        {
+          "index": 1,
+          "kind": "content",
+          "widthMm": 300,
+          "heightMm": 300,
+          "slots": [
+            {
+              "photoId": "img-a",
+              "filename": "DSC_0001.JPG",
+              "frame": [
+                10,
+                10,
+                280,
+                165
+              ],
+              "crop": 0.116,
+              "side": 0
+            },
+            {
+              "photoId": "img-b",
+              "filename": "DSC_0002.JPG",
+              "frame": [
+                10,
+                181,
+                137,
+                109
+              ],
+              "crop": 0.469,
+              "side": 0
+            },
+            {
+              "photoId": "img-c",
+              "filename": "DSC_0003.JPG",
+              "frame": [
+                153,
+                181,
+                137,
+                109
+              ],
+              "crop": 0.204,
+              "missing": true,
+              "missingCode": "no_source",
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "content",
+          "widthMm": 300,
+          "heightMm": 300,
+          "slots": [
+            {
+              "photoId": "img-d",
+              "filename": "DSC_0004.JPG",
+              "frame": [
+                10,
+                10,
+                280,
+                137
+              ],
+              "crop": 0.266,
+              "side": 0
+            },
+            {
+              "photoId": "img-e",
+              "filename": "DSC_0005.JPG",
+              "frame": [
+                10,
+                153,
+                280,
+                137
+              ],
+              "crop": 0.674,
+              "side": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rating-cover-30x30",
+      "perPage": 1,
+      "physicalPages": 4,
+      "missing": [
+        {
+          "imageId": "img-c",
+          "filename": "DSC_0003.JPG",
+          "code": "no_source",
+          "reason": "chưa có ảnh"
+        }
+      ],
+      "warnings": [
+        {
+          "imageId": "img-a",
+          "filename": "DSC_0001.JPG",
+          "page": 1,
+          "cropPercent": 33,
+          "crop": 0.3333
+        },
+        {
+          "imageId": "img-d",
+          "filename": "DSC_0004.JPG",
+          "page": 2,
+          "cropPercent": 33,
+          "crop": 0.3333
+        },
+        {
+          "imageId": "img-b",
+          "filename": "DSC_0002.JPG",
+          "page": 4,
+          "cropPercent": 33,
+          "crop": 0.333
+        }
+      ],
+      "pages": [
+        {
+          "index": 1,
+          "kind": "cover",
+          "widthMm": 300,
+          "heightMm": 300,
+          "slots": [
+            {
+              "photoId": "img-a",
+              "filename": "DSC_0001.JPG",
+              "frame": [
+                8,
+                8,
+                284,
+                284
+              ],
+              "crop": 0.333,
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "content",
+          "widthMm": 300,
+          "heightMm": 300,
+          "slots": [
+            {
+              "photoId": "img-d",
+              "filename": "DSC_0004.JPG",
+              "frame": [
+                8,
+                8,
+                284,
+                284
+              ],
+              "crop": 0.333,
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "content",
+          "widthMm": 300,
+          "heightMm": 300,
+          "slots": [
+            {
+              "photoId": "img-c",
+              "filename": "DSC_0003.JPG",
+              "frame": [
+                8,
+                8,
+                284,
+                284
+              ],
+              "crop": 0,
+              "missing": true,
+              "missingCode": "no_source",
+              "side": 0
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "content",
+          "widthMm": 300,
+          "heightMm": 300,
+          "slots": [
+            {
+              "photoId": "img-b",
+              "filename": "DSC_0002.JPG",
+              "frame": [
+                8,
+                8,
+                284,
+                284
+              ],
+              "crop": 0.333,
+              "side": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hauph/camera/backend/internal/account"
+	"github.com/hauph/camera/backend/internal/albumlayout"
 	"github.com/hauph/camera/backend/internal/api"
 	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
@@ -545,8 +546,9 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		srv.SetWatermarkLogos(gallery.NewPGRepo(pool))
 		workers = append(workers, srv.SetExport(export.NewPGRepo(pool), managed).Run)
 		srv.SetContactSheet(managed)
+		workers = append(workers, srv.SetAlbumLayout(albumlayout.NewPGRepo(pool), managed).Run)
 	} else {
-		log.Warn("không có lưu trữ do máy chủ quản lý — xuất ảnh, gợi ý chọn ảnh, album cho khách và bảng ghép ảnh bị tắt")
+		log.Warn("không có lưu trữ do máy chủ quản lý — xuất ảnh, gợi ý chọn ảnh, album cho khách, bảng ghép ảnh và dàn trang album bị tắt")
 	}
 
 	// --- album cho khách ---

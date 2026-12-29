@@ -103,6 +103,7 @@ docs/share-qr.md        Mã QR cho link album và phiếu in A6
 docs/live-album.md      Album trực tiếp và trình chiếu cho khách
 docs/guest-insights.md  Thấu hiểu khách xem ảnh: mức chú ý và khách đang xem
 docs/export-recipes.md  Công thức xuất nhiều bản và tải ZIP
+docs/album-layout.md    Dàn trang album in và xuất PDF sẵn sàng in
 docs/offline-durable.md Hàng đợi đồng bộ bền trên đĩa, chống mất/trùng khi tắt app
 docs/english.md         Giao diện tiếng Anh: bảng chữ có kiểu, ngôn ngữ máy, trang album theo trình duyệt
 docs/delivery-receipt.md Biên nhận giao ảnh có chữ ký khách: snapshot, HMAC, PDF A4, giới hạn pháp lý
@@ -281,6 +282,7 @@ GET  /g/{token}/photos/{id}/download       một ảnh
 
 - **Công thức xuất** lưu cạnh dài, chất lượng, đóng dấu và mẫu tên file; chạy nhiều công thức một lượt rồi tải ZIP có thư mục riêng: [docs/export-recipes.md](docs/export-recipes.md).
 - **Chữ ký nguồn gốc ảnh xuất** — bật trong hồ sơ giao ảnh để máy chủ ký manifest + HMAC-SHA256 vào JPEG (APP3) khi xuất một ảnh, cả buổi hoặc ZIP công thức, xác minh qua `POST /v1/provenance/verify`; cần `PROVENANCE_KEY`, thiếu thì tắt rõ (501/không nhúng): [docs/provenance.md](docs/provenance.md).
+- **Dàn trang album in** — lọc ảnh theo sao/cờ/danh sách, chọn khổ trang, bìa, số ảnh/trang; server tính bố cục tất định rồi xuất PDF sẵn sàng in (ảnh đã chỉnh màu, không đóng dấu watermark; file tạm 24 giờ): [docs/album-layout.md](docs/album-layout.md).
 - **Xuất ảnh** chạy nền, hàng đợi nằm trong Postgres nên sống sót qua khởi động lại.
   Nguồn là JPEG lớn nhất server có: với RAW thường là preview, hoặc JPEG máy ảnh nhúng
   trong file RAW nếu bản gốc đã tải lên (NEF, NRW, ARW, DNG, CR2, CR3, RAF). Kết quả ghi

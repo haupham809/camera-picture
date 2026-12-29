@@ -1313,6 +1313,15 @@ export class ApiClient {
     };
   }
 
+  /** Địa chỉ PDF album đã dàn trang, để phía native tự tải thành file. */
+  albumLayoutPdfSource(jobId: string): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}/v1/album-layouts/${encodeURIComponent(jobId)}/pdf`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
   /** PDF biên nhận giao ảnh của một link, để phía native tự tải thành file. */
   receiptPdfSource(shareId: string): { url: string; headers: Record<string, string> } {
     const token = this.tokens.get();

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/albumlayout"
 	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/delivery"
@@ -74,6 +75,13 @@ func (s *Server) featureRoutes(mux *http.ServeMux) {
 			"GET /v1/shares/{shareID}/receipts", "POST /v1/shares/{shareID}/receipts/{receiptID}/reopen",
 			"GET /v1/shares/{shareID}/receipt/pdf",
 			"POST /v1/leak-trace")
+	}
+	if s.albumLayout != nil {
+		s.albumLayout.Register(mux)
+	} else {
+		off("dàn trang album",
+			"POST /v1/sessions/{id}/album-layout", "POST /v1/sessions/{id}/album-layout/preview",
+			"GET /v1/album-layouts/{id}", "GET /v1/album-layouts/{id}/pdf")
 	}
 }
 
@@ -245,6 +253,74 @@ func (s *Server) SetExport(repo export.Repo, objects ObjectStore) *export.Worker
 	return w
 }
 
+// SetAlbumLayout bật dàn trang album in và trả worker cho người gọi chạy.
+//
+// Cùng nguồn ảnh với xuất ảnh (bản JPEG đã chỉnh màu của buổi chụp, không đóng
+// dấu watermark), cùng hàng đợi jobs và cùng lớp authz studio.
+func (s *Server) SetAlbumLayout(repo albumlayout.Repo, objects ObjectStore) *albumlayout.Worker {
+	files := s.Files(objects)
+	lookup := exportLookup{s.store, files.Ref}
+	renderer := export.Renderer{Objects: files, LUTs: exportLUTs{s.presets}, Limits: export.DefaultLimits()}
+	w := albumlayout.NewWorker(albumlayout.WorkerConfig{
+		Repo: repo, Lookup: lookup, Log: s.log,
+		Render: renderer.Render,
+		// PDF là file tạm: khoá riêng theo việc, hết hạn sau 24 giờ như file của
+		// công thức xuất; không ghi đè asset nào của ảnh.
+		Put: func(ctx context.Context, userID, key string, data []byte) (string, error) {
+			if err := s.store.DeferObjectDelete(ctx, objects.ID(), userID,
+				storage.UserPrefix(userID)+key, time.Now().Add(export.ArtifactTTL)); err != nil {
+				return "", err
+			}
+			return objects.Put(ctx, userID, key, "application/pdf", data)
+		},
+	})
+	s.albumLayout = albumlayout.NewHandler(albumlayout.Deps{
+		Repo: repo, Lookup: lookup, Objects: files, Wake: w.Wake,
+		RequireAuth: s.requireAuth, UserID: currentUserID, Log: s.log,
+		Resolve: func(ctx context.Context, r *http.Request, actorID string) (string, error) {
+			id := r.PathValue("id")
+			switch {
+			case strings.HasPrefix(r.URL.Path, "/v1/album-layouts/"):
+				owners, err := s.authz.OwnersWithAction(ctx, actorID, authz.ActionRead)
+				if err != nil {
+					return "", albumAuthzErr(err)
+				}
+				for _, ownerID := range owners {
+					if _, err := repo.Get(ctx, ownerID, id); err == nil {
+						return ownerID, nil
+					} else if !errors.Is(err, albumlayout.ErrNotFound) {
+						return "", err
+					}
+				}
+				return "", albumlayout.ErrNotFound
+			case strings.HasPrefix(r.URL.Path, "/v1/sessions/"):
+				action := authz.ActionRead
+				if r.Method == http.MethodPost && !strings.HasSuffix(r.URL.Path, "/preview") {
+					action = authz.ActionExport
+				}
+				sess, _, err := s.authz.AuthorizeSession(ctx, actorID, id, action)
+				if err != nil {
+					return "", albumAuthzErr(err)
+				}
+				return sess.UserID, nil
+			default:
+				return "", albumlayout.ErrNotFound
+			}
+		},
+	})
+	return w
+}
+
+func albumAuthzErr(err error) error {
+	switch {
+	case errors.Is(err, authz.ErrNotFound):
+		return albumlayout.ErrNotFound
+	case errors.Is(err, authz.ErrForbidden):
+		return albumlayout.ErrForbidden
+	}
+	return err
+}
+
 // logoRepo là phần đọc logo studio mà công thức xuất cần; gallery.Repo thoả mãn.
 type logoRepo interface {
 	WatermarkLogo(ctx context.Context, ownerID string) (gallery.WatermarkLogo, error)
@@ -389,6 +465,17 @@ func exportImage(sessionID string, im protocol.ImageRecord, e protocol.EditRecor
 	for tier, a := range im.Assets {
 		if r, ok := ref(a.Provider, a.StorageKey); ok {
 			x.Assets[tier] = r
+		}
+	}
+	// Kích thước của nguồn tốt nhất server đọc được, cùng thứ tự với Image.Source.
+	tiers := []protocol.AssetTier{protocol.TierProxy, protocol.TierPreview}
+	if !im.IsRaw && im.Format == protocol.FormatJPEG {
+		tiers = append([]protocol.AssetTier{protocol.TierOriginal}, tiers...)
+	}
+	for _, t := range tiers {
+		if a, ok := im.Assets[t]; ok && a.Width > 0 && a.Height > 0 {
+			x.Width, x.Height = a.Width, a.Height
+			break
 		}
 	}
 	return x

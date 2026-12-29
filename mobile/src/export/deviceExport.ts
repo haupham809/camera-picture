@@ -2,6 +2,7 @@ import { t } from '../i18n';
 import type { ApiClient } from '../api/client';
 import { contactSheetFileName, type ContactSheetOptions } from '../api/contactSheet';
 import { recipeZipFileName } from '../state/exportRecipes';
+import { albumLayoutFileName } from '../state/albumLayout';
 import type { Adjustments } from '../color/adjust';
 import type { Crop } from '../color/crop';
 import type { PresetVisual } from '../color/GradedImageProps';
@@ -47,6 +48,7 @@ export interface DeviceExportDeps {
     | 'sessionXmpSource'
     | 'contactSheetSource'
     | 'exportRunZipSource'
+    | 'albumLayoutPdfSource'
     | 'accountExportSource'
     | 'receiptPdfSource'
   >;
@@ -163,6 +165,17 @@ export class DeviceExporter {
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
       t('could_not_download_the_export_recipe_zip'),
+    );
+  }
+
+  /** Lấy PDF album đã dàn trang rồi mở bảng chia sẻ để lưu hoặc gửi nhà in. */
+  async saveAlbumPdf(jobId: string, title: string): Promise<void> {
+    const { url, headers } = this.deps.client.albumLayoutPdfSource(jobId);
+    const name = albumLayoutFileName(title);
+    await this.withFile(
+      () => this.deps.files.download(url, headers, name),
+      uri => this.deps.share(uri, name),
+      t('could_not_download_the_album_pdf'),
     );
   }
 

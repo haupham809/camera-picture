@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hauph/camera/backend/internal/account"
+	"github.com/hauph/camera/backend/internal/albumlayout"
 	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/authz"
@@ -73,6 +74,8 @@ type Server struct {
 	gallery *gallery.Handler
 	// contactSheet nil thì route bảng ghép ảnh trả 501 not_configured. Xem SetContactSheet.
 	contactSheet *contactSheetServer
+	// albumLayout nil thì route dàn trang album trả 501 not_configured.
+	albumLayout *albumlayout.Handler
 	// provenance là khoá ký/xác minh nguồn gốc ảnh xuất; nil thì tính năng tắt
 	// (export không nhúng chữ ký, endpoint xác minh trả 501).
 	provenance *provenance.Keyring

@@ -192,6 +192,10 @@ type Image struct {
 	Rating    int
 	Flagged   bool
 	Rejected  bool
+
+	// Width, Height là kích thước pixel của nguồn JPEG tốt nhất server đọc được,
+	// sau khi xoay theo EXIF (0 nếu chưa biết). Dàn trang album dùng để chọn khung.
+	Width, Height int
 }
 
 // Lookup đọc ảnh kèm kiểm tra quyền. Ảnh đã xoá, không tồn tại, hoặc của người
@@ -316,6 +320,23 @@ func (e *permanentError) Unwrap() error { return e.cause }
 // Xuất ra ngoài package để các adapter dùng được: hết dung lượng khi ghi bản xuất,
 // chẳng hạn, là lỗi chỉ tầng lưu trữ mới nhận ra.
 func Permanent(message string, cause error) error { return &permanentError{message, cause} }
+
+// IsPermanent cho package khác (dàn trang album) phân biệt lỗi chạy lại vô ích
+// với lỗi tạm thời của kho/hàng đợi.
+func IsPermanent(err error) bool {
+	var p *permanentError
+	return errors.As(err, &p)
+}
+
+// PermanentMessage trả câu dành cho người dùng của một lỗi Permanent, bỏ phần
+// cause kỹ thuật.
+func PermanentMessage(err error) (string, bool) {
+	var p *permanentError
+	if errors.As(err, &p) {
+		return p.message, true
+	}
+	return "", false
+}
 
 var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 

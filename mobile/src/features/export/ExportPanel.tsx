@@ -13,6 +13,7 @@ import { useAction } from '../../ui/useAction';
 import type { SessionExportOptions } from '../api';
 import { ChipGroup, ErrorText, PanelHeader, ToggleRow, WatermarkField } from '../widgets';
 import { ExportRecipesCard, type ExportRecipesActions } from './ExportRecipesCard';
+import { AlbumLayoutCard, type AlbumLayoutActions } from './AlbumLayoutCard';
 import { summarize, type PollOutcome, type TrackedJob } from './jobs';
 
 /** 0 đứng thay cho "giữ nguyên", vì ChipGroup cần một giá trị thật. */
@@ -90,6 +91,7 @@ export function ExportPanel({
   contactSheet,
   serverOff,
   recipes,
+  albumLayout,
   nameOf,
 }: {
   /** Xuất một ảnh hay các ảnh đã chọn thì không có gì để lọc. */
@@ -121,6 +123,8 @@ export function ExportPanel({
   serverOff?: boolean;
   /** Công thức xuất; chỉ truyền khi phạm vi là cả buổi chụp hoặc một ảnh. */
   recipes?: ExportRecipesActions;
+  /** Dàn trang album in; chỉ hiện khi phạm vi là cả buổi chụp. */
+  albumLayout?: AlbumLayoutActions;
   nameOf: (imageId: string) => string | undefined;
 }) {
   const [longEdge, setLongEdge] = useState<number>(2048);
@@ -194,6 +198,10 @@ export function ExportPanel({
               ),
           }}
         />
+      ) : null}
+
+      {scope === 'session' && albumLayout && !serverOff ? (
+        <AlbumLayoutCard actions={albumLayout} />
       ) : null}
 
       {device ? <DeviceCard {...device} /> : null}

@@ -20,6 +20,7 @@ import { EventFeed, pollDelayMs, type FeedState } from './eventFeed';
 import { EditHistoryStore, IDLE_EDIT_HISTORY } from './editHistory';
 import { ExportTracker } from './exportTracker';
 import { ExportRecipeStore, IDLE_EXPORT_RECIPES, RecipeRunTracker } from './exportRecipes';
+import { AlbumLayoutController, IDLE_ALBUM_LAYOUT } from './albumLayout';
 import { probeFeatures, type FeaturesOff } from './features';
 import { ORIGINAL_PRESET, PresetStore, type PresetsState } from './presets';
 import { IDLE_PURCHASES, Purchases } from './purchases';
@@ -402,6 +403,28 @@ export function useExportRecipes(client: ApiClient | null, visible: boolean) {
     if (visible) void store?.reload();
   }, [store, visible]);
   return { ...state, store };
+}
+
+/** Dàn trang album in của buổi chụp đang mở; tải tóm tắt khi mở bảng xuất. */
+export function useAlbumLayout(
+  client: ApiClient | null,
+  sessionId: string | null,
+  visible: boolean,
+) {
+  const api = useMemo(
+    () => (client ? createFeaturesApi((m, p, b) => client.request(m, p, b)) : null),
+    [client],
+  );
+  const controller = useMemo(
+    () => (api && sessionId ? new AlbumLayoutController(api, sessionId) : null),
+    [api, sessionId],
+  );
+  const state = useObservable(controller, IDLE_ALBUM_LAYOUT);
+  useEffect(() => {
+    if (visible && controller) void controller.preview();
+  }, [controller, visible, state.draft]);
+  useEffect(() => () => controller?.stop(), [controller]);
+  return { ...state, controller };
 }
 
 /**
