@@ -53,6 +53,18 @@ khách đã chốt/đánh sao và xuất PDF sẵn sàng in là dịch vụ bán
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
+### 2026-12-29 — Gộp develop (TN-14, TN-16, TN-17) trước khi cập nhật PR #50
+
+- Gộp `origin/develop` (chữ ký nguồn gốc ảnh xuất, khớp màu theo ảnh mẫu, biên nhận giao ảnh
+  TN-17 với migration `0048_delivery_receipts.sql`); giữ cả hai phía ở `App.tsx`, `api/client.ts`,
+  `deviceExport.ts`, i18n vi/en, `preview/package.json` (album-layout-test vẫn cuối `scripts.test`).
+  Nhánh TN-15 không thêm migration.
+- Chạy lại trên cây đã gộp: `check.sh --full` ĐẠT; `gofmt`/`go vet`/`go build`; `go test -p 2
+  -count=1 -race -timeout 20m -v ./...` với Postgres + MinIO thật: 0 SKIP/FAIL/RACE; mobile `tsc`;
+  preview `npm test`, `typecheck`, `vite build` (đã xoá `preview/dist`); itest strict cổng 8467,
+  DB `cam_27`, bucket `cam-27`, có `PROVENANCE_KEY` + `RECEIPT_KEY` giả: **412 đạt, 0 hỏng, 0 bỏ
+  qua** (gồm Dàn trang album, Chữ ký nguồn gốc, Biên nhận giao ảnh).
+
 ### 2026-12-29 — Chờ duyệt
 
 **Quyết định**
