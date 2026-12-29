@@ -122,6 +122,11 @@ thương hiệu studio là giá trị bán thêm cho gói studio.
   thêm dòng `gallery_receipts`. Ghi rõ trong privacy, PDF, trang khách và docs: biên nhận
   là bằng chứng nội bộ giữa khách và nhiếp ảnh gia, **không phải chữ ký số hợp pháp đã
   được xác thực**.
+- Trước khi mở PR đã gộp `origin/develop` (TN-14 chữ ký nguồn gốc, TN-16 khớp màu ảnh
+  mẫu): conflict `mobile/src/App.tsx` (giữ import provenance + `ShareSummary`),
+  `mobile/src/i18n/{vi,en}.ts` (giữ cả cụm khoá receipt và reference_look),
+  `preview/package.json` (giữ đủ chuỗi, `share-receipt-test.ts` cuối cùng); `main.go` tự
+  gộp cạnh phần khoá provenance; `itest.ts` giữ cả nhóm mới.
 - File dùng chung đã chạm (additive, nhỏ): `backend/cmd/api/main.go` (đọc khoá),
   `backend/internal/api/features.go` + test (route tắt), `README.md`, `docs/van-hanh.md`,
   `.env.example`, `preview/package.json` (thêm test cuối chuỗi), `preview/itest.ts`
@@ -133,9 +138,9 @@ thương hiệu studio là giá trị bán thêm cho gói studio.
   tsc mobile, typecheck preview, luật Cascable/RAW/HALD, migration `0048` liên tục).
 - Mobile `npx tsc --noEmit`; preview `npm run typecheck`, `npm test` (thêm
   `share-receipt-test.ts`: 36 đạt, 0 hỏng), `npx vite build` rồi xoá `preview/dist`.
-- Backend `gofmt`/`go vet` sạch; `go test -p 2 -count=1 -race -timeout 20m -v ./...` với
-  Postgres (5435) + MinIO (9110) thật: **42 gói `ok`, 0 FAIL, 0 SKIP** (gallery ~61s,
-  store/pg ~259s, api ~561s).
+- Backend `gofmt`/`go vet` sạch; trên cây ĐÃ GỘP develop: `go test -p 2 -count=1 -race
+  -timeout 20m -v ./...` với Postgres (5435) + MinIO (9110) thật: **44 gói `ok`, 0 FAIL,
+  0 SKIP** (api 680s, gallery 63s, store/pg 249s, refmatch 16s, provenance 1.4s).
 - Go test riêng: `TestRepoReceiptSnapshot` (memory + pg: tạo/đọc theo link, chặn trùng,
   snapshot ổn định khi loại/xoá/đổi tên/thêm ảnh, mở lại giữ lịch sử, ownership 404, xoá
   link cascade không còn dòng mồ côi), `TestReceiptSigningAndValidation` (HMAC, sửa
@@ -148,8 +153,8 @@ thương hiệu studio là giá trị bán thêm cho gói studio.
   token 401/404), `TestReceiptKeyMissingAndRotation`, `TestReceiptTamperPG` (sửa DB ->
   `verified:false`, PDF `409 receipt_invalid`); `TestUniform404` thêm route receipt;
   `internal/legal` + `internal/store/pg` account export/delete phủ bảng/cờ mới.
-- Itest thật (server cổng 8469, Postgres + MinIO, `RECEIPT_KEY` giả): **370 đạt, 0 hỏng,
-  0 bỏ qua**, gồm nhóm Biên nhận giao ảnh (tạo link bật cờ, trang khách en + CSP hash +
+- Itest thật trên cây đã gộp develop (server cổng 8469, Postgres + MinIO, `RECEIPT_KEY`
+  + `PROVENANCE_KEY` giả): **393 đạt, 0 hỏng, 0 bỏ qua**, gồm nhóm Biên nhận giao ảnh (tạo link bật cờ, trang khách en + CSP hash +
   Trusted Types, thiếu tên 400, xác nhận 201, trùng 409, snapshot giữ ảnh đã loại, chủ
   đọc verified, PDF khách/chủ/vi-en hợp lệ, người khác 404, mở lại + xác nhận lại + lịch
   sử, thu hồi 404).
