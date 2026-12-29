@@ -7,7 +7,7 @@
 | Đợt | 4 — tính năng nâng cao |
 | Migration được cấp | — |
 | Vùng file chính | backend/internal/export (metadata xuất), api, mobile xuất ảnh/Cài đặt, preview tests |
-| Pull request | — |
+| Pull request | #47 |
 
 ## Vì sao
 
