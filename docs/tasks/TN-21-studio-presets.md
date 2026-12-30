@@ -60,6 +60,23 @@ studio.
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
+### 2026-12-30 — Gộp `origin/develop` (TN-20 đối soát chuyển khoản)
+
+- Gộp PR #57 (`0050_photo_payments.sql`) vào nhánh để migration `0051_studio_presets.sql` nối
+  liền sau `0050`. Chỉ conflict `preview/package.json`: giữ cả chuỗi test cũ, thêm
+  `photo-payments-test.ts` của TN-20 và `studio-presets-test.ts` ở cuối; các file khác (README,
+  App, API client, i18n vi/en, itest, legal, export/xoá tài khoản) auto-merge và được kiểm lại
+  bằng tsc/test/itest. Không bỏ tính năng hay test nào của hai phía.
+- Chạy lại trên cây đã gộp: `check.sh --full` **ĐẠT** (gofmt, go vet, tsc mobile/preview, luật
+  Cascable/RAW, HALD, migration mới bắt đầu từ 0051 liên tục sau 0050, 4 commit mới hợp lệ).
+  `go test -p 2 -count=1 -race -timeout 20m -v ./...` với Postgres `cam_35` + MinIO thật: 45 gói
+  `ok`, 0 FAIL, 0 SKIP, 0 DATA RACE. `mobile` tsc sạch; `preview` `npm test` (gồm
+  `photo-payments-test.ts` và 43 check `studio-presets-test.ts`), `npm run typecheck`, `vite
+  build` (đã xoá `dist`). Itest strict cổng 8475 với server sạch (DB `cam_35`, bucket `cam-35`,
+  `RECEIPT_KEY` và `PAYMENT_WEBHOOK_KEY` tạm sinh tại chỗ): **495 đạt, 0 hỏng, 0 bỏ qua**; đã
+  kill server theo pid.
+- Không còn việc chờ `0050`: mục migration của `check.sh --full` đã đạt.
+
 ### 2026-12-30 — Thư viện preset/LUT dùng chung trong studio
 
 **Quyết định**
