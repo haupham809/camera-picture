@@ -67,7 +67,7 @@ var exportSections = []exportSection{
 		SELECT id, manufacturer, model, firmware, transport, capabilities, last_seen_at AS "lastSeenAt"
 		FROM cameras WHERE user_id = $1 ORDER BY id`)},
 	{"presets", false, exportRow(`
-		SELECT id, name, version, body, hald_png IS NOT NULL AS "hasLut", created_at AS "createdAt",
+		SELECT id, name, scope, version, body, hald_png IS NOT NULL AS "hasLut", created_at AS "createdAt",
 		       updated_at AS "updatedAt", deleted_at AS "deletedAt"
 		FROM presets WHERE user_id = $1 ORDER BY created_at, id`)},
 	{"clients", false, exportRow(`

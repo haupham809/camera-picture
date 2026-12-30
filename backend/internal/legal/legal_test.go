@@ -92,7 +92,7 @@ var disclosed = map[string]string{
 	"image_edits":               "số sao, cờ",
 	"image_edit_history":        "tối đa 50 phiên bản",
 	"audit_events":              "Nhật ký hoạt động:",
-	"presets":                   "file .cube bạn tải lên",
+	"presets":                   "thư viện preset chia sẻ trong studio",
 	"ai_results":                "số đo độ nét",
 	"jobs":                      "Việc xuất ảnh:",
 	"export_recipes":            "Công thức xuất:",

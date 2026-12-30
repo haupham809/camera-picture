@@ -22,9 +22,11 @@ import (
 )
 
 func TestMemRepoConformance(t *testing.T) {
-	presettest.Run(t, func(*testing.T) (preset.Repo, func() string) {
+	f := func(*testing.T) (preset.Repo, func() string) {
 		return preset.NewMemRepo(), ids.New
-	})
+	}
+	presettest.Run(t, f)
+	presettest.RunStudio(t, f)
 }
 
 // cube dựng LUT n³ phi tuyến, để sai trục hay sai thứ tự đều lộ ra.

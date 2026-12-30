@@ -20,6 +20,7 @@ import (
 	"github.com/hauph/camera/backend/internal/account/accounttest"
 	"github.com/hauph/camera/backend/internal/events"
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/store"
@@ -482,5 +483,126 @@ func TestFailedDeletionChangesNothing(t *testing.T) {
 		if !slices.Equal(rows, before[table]) {
 			t.Errorf("bảng %s đã đổi dù việc xoá hỏng", table)
 		}
+	}
+}
+
+// TestStudioPresetsExportDeleteAndTransfer: thư viện preset studio đi theo tài khoản
+// gốc — có trong file tải dữ liệu, chuyển quyền chủ không chuyển thư viện sang tài
+// khoản thành viên, xoá tài khoản gốc cascade xoá thư viện và ảnh cũ (nếu còn) chỉ bị
+// gỡ presetId chứ không hỏng chỉnh sửa/lịch sử.
+func TestStudioPresetsExportDeleteAndTransfer(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	st := &pgStore{Store: pg.NewStore(pool, time.Now), pool: pool}
+	owner, member := st.TestUserID(t), st.TestUserID(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO studio_members (studio_owner_id, user_id, role) VALUES ($1, $2, 'editor')`,
+		owner, member); err != nil {
+		t.Fatal(err)
+	}
+	pre := pg.NewPresetRepo(pool)
+	studioLUT := preset.Preset{
+		ID: ids.New(), UserID: owner, Scope: preset.ScopeStudio, Name: "Chuẩn studio",
+		Version: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := pre.CreateStudio(ctx, studioLUT, preset.LUT{PNG: []byte{0x89, 1, 2, 3}, SHA256: "sha-studio"}, 10, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	personal := preset.Preset{
+		ID: ids.New(), UserID: owner, Scope: preset.ScopePersonal, Name: "Riêng",
+		Version: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := pre.Create(ctx, personal, preset.LUT{}, 10); err != nil {
+		t.Fatal(err)
+	}
+
+	// Ảnh của thành viên (studio riêng của họ) trỏ tới id preset studio, như một ảnh
+	// cũ còn giữ presetId sau khi thư viện đổi. Ảnh của chủ studio cũng trỏ tới nó.
+	sessMember, err := st.CreateSession(ctx, member, "Buổi thành viên", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resMember, err := st.BatchUpsertImages(ctx, sessMember.ID, []protocol.ImageInput{
+		{ClientID: "m", Filename: "m.NEF", Format: protocol.FormatNEF, CapturedAt: now}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgMember := resMember.IDs["m"]
+	if _, err := st.PutEdit(ctx, imgMember, protocol.PutEditRequest{
+		PresetID: studioLUT.ID, Overrides: map[string]any{"amount": 1, "exposure": 0.5}, Rating: 4}); err != nil {
+		t.Fatal(err)
+	}
+	sessOwner, err := st.CreateSession(ctx, owner, "Buổi chủ", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resOwner, err := st.BatchUpsertImages(ctx, sessOwner.ID, []protocol.ImageInput{
+		{ClientID: "o", Filename: "o.NEF", Format: protocol.FormatNEF, CapturedAt: now}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PutEdit(ctx, resOwner.IDs["o"], protocol.PutEditRequest{
+		PresetID: studioLUT.ID, Overrides: map[string]any{"amount": 1}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Chuyển quyền chủ: thư viện vẫn thuộc tài khoản gốc (studio), không sang member.
+	if err := st.TransferStudioOwnership(ctx, owner, owner, member, now); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := pre.ListStudio(ctx, owner); err != nil || len(list) != 1 || list[0].ID != studioLUT.ID {
+		t.Errorf("thư viện studio sau chuyển chủ = %+v, %v", list, err)
+	}
+	if list, err := pre.ListStudio(ctx, member); err != nil || len(list) != 0 {
+		t.Errorf("preset studio bị chuyển sang tài khoản thành viên: %+v, %v", list, err)
+	}
+
+	// File tải dữ liệu của chủ studio có preset studio kèm scope.
+	var buf bytes.Buffer
+	if err := pg.NewAccountRepo(pool, time.Now).Export(ctx, owner, &buf); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"scope":"studio"`, `"scope":"personal"`, "Chuẩn studio", "Riêng"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("file tải dữ liệu thiếu %q", want)
+		}
+	}
+	// File của thành viên không lộ thư viện studio của chủ.
+	buf.Reset()
+	if err := pg.NewAccountRepo(pool, time.Now).Export(ctx, member, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "Chuẩn studio") || strings.Contains(buf.String(), `"scope":"studio"`) {
+		t.Errorf("file của thành viên lộ preset studio của studio khác")
+	}
+
+	// Xoá tài khoản chủ: preset (cả hai scope) bị cascade; ảnh của chủ mất theo.
+	if err := pg.NewAccountRepo(pool, time.Now).Delete(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM presets WHERE id = ANY($1::uuid[])`,
+		[]string{studioLUT.ID, personal.ID}).Scan(&left); err != nil || left != 0 {
+		t.Errorf("preset còn sót sau khi xoá chủ: %d, %v", left, err)
+	}
+	var ownerImgs int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM images WHERE id = $1`, resOwner.IDs["o"]).Scan(&ownerImgs); err != nil || ownerImgs != 0 {
+		t.Errorf("ảnh của chủ còn sót: %d, %v", ownerImgs, err)
+	}
+	// Ảnh của thành viên còn nguyên; presetId được gỡ (ON DELETE SET NULL) như hành vi
+	// preset bị xoá hiện có, chỉnh sửa và lịch sử không hỏng.
+	ed, err := st.GetEdit(ctx, imgMember)
+	if err != nil || ed.PresetID != "" || ed.Rating != 4 || ed.Overrides["exposure"] != 0.5 {
+		t.Errorf("chỉnh sửa ảnh cũ sau khi preset bị xoá: %+v, %v", ed, err)
+	}
+	hist, err := st.EditHistory(ctx, imgMember, 0)
+	if err != nil || len(hist) == 0 || hist[0].PresetID != "" || hist[0].Rating != 4 {
+		t.Errorf("lịch sử ảnh cũ sau khi preset bị xoá: %+v, %v", hist, err)
+	}
+	var members int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM studio_members WHERE studio_owner_id = $1 OR user_id = $1`, owner).Scan(&members); err != nil || members != 0 {
+		t.Errorf("dòng thành viên studio của chủ còn sót: %d, %v", members, err)
 	}
 }

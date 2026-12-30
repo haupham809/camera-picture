@@ -16,10 +16,12 @@ import (
 )
 
 func TestPresetConformance(t *testing.T) {
-	presettest.Run(t, func(t *testing.T) (preset.Repo, func() string) {
+	f := func(t *testing.T) (preset.Repo, func() string) {
 		s := newStore(t).(*pgStore)
 		return pg.NewPresetRepo(s.pool), func() string { return s.TestUserID(t) }
-	})
+	}
+	presettest.Run(t, f)
+	presettest.RunStudio(t, f)
 }
 
 // TestPresetMigration: file 0003 phải được go:embed nhặt, và dòng có từ trước
