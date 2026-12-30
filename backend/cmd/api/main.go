@@ -220,6 +220,16 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	if err != nil {
 		return a, err
 	}
+	// Webhook cổng thanh toán tuỳ chọn: thiếu khoá thì tắt rõ ràng (501), không nhận bừa.
+	var paymentWebhookKey []byte
+	if raw := strings.TrimSpace(os.Getenv("PAYMENT_WEBHOOK_KEY")); raw != "" {
+		if len(raw) < 16 {
+			return a, errors.New("PAYMENT_WEBHOOK_KEY phải dài ít nhất 16 ký tự")
+		}
+		paymentWebhookKey = []byte(raw)
+	} else {
+		log.Warn("thiếu PAYMENT_WEBHOOK_KEY — webhook cổng thanh toán bị tắt")
+	}
 	if raw := os.Getenv("STORAGE_SECRET_KEY"); raw != "" {
 		c, err := secrets.FromEnv("STORAGE_SECRET_KEY")
 		if err != nil {
@@ -566,6 +576,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 			TraceKey:       traceKey,
 			ReceiptKey:     receiptKey,
 			ReceiptOldKeys: receiptOldKeys,
+			WebhookKey:     paymentWebhookKey,
 			Now:            time.Now,
 			ClientIP:       fromHeader,
 		}

@@ -1826,6 +1826,8 @@ async function photoOrderTests() {
     pdfBuf.subarray(0, 8).toString('latin1') === '%PDF-1.4' && pdfLooksValid(pdfBuf) && pdfBuf.length > 2000,
     `HTTP ${pdfRes.status} ${pdfBuf.length} byte`);
 
+  await photoPaymentTests(owner, other, base, share.id, imageId);
+
   await api.revokeShare(share.id);
   const deadQuote = await postJson('/orders/quote', { items });
   const deadCreate = await postJson('/orders', payload);
@@ -1833,7 +1835,159 @@ async function photoOrderTests() {
   check('link thu hồi: khách không đặt/tra đơn được nữa',
     deadQuote.status === 404 && deadCreate.status === 404 && deadGet.status === 404,
     `HTTP ${deadQuote.status}, ${deadCreate.status}, ${deadGet.status}`);
-  check('link thu hồi: chủ vẫn đọc được đơn đã có', (await api.listSharePhotoOrders(share.id)).length === 1);
+  // Gồm đơn gốc của TN-18 và ba đơn tạo thêm cho đối soát chuyển khoản.
+  check('link thu hồi: chủ vẫn đọc được đơn đã có', (await api.listSharePhotoOrders(share.id)).length === 4);
+}
+
+// Dùng lại chủ + người ngoài + link đặt ảnh của photoOrderTests để không thêm tài
+// khoản đăng ký (hạn mức đăng ký theo địa chỉ tính trong RAM của máy chủ).
+async function photoPaymentTests(owner: ApiClient, other: ApiClient, base: string, shareId: string, imageId: string) {
+  console.log('\nĐối soát chuyển khoản');
+  const api = createFeaturesApi((m, p, b) => owner.request(m, p, b));
+  const otherApi = createFeaturesApi((m, p, b) => other.request(m, p, b));
+  const me = await owner.me();
+  const postJson = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const mkOrder = async (key: string, items: { imageId: string; kind: 'print' | 'digital'; sizeKey?: string; quantity: number }[]) => {
+    const res = await postJson('/orders', { idempotencyKey: key, customer: { name: 'Khách Đối Soát', phone: '0900000002' }, items });
+    const json = await res.json();
+    return json.order as { id: string; code: string; total: number; status: string; paid: boolean };
+  };
+  const orderA = await mkOrder('itest-payment-order-A', [
+    { imageId, kind: 'print', sizeKey: '10x15', quantity: 2 }, { imageId, kind: 'digital', quantity: 1 },
+  ]);
+  const orderB = await mkOrder('itest-payment-order-B', [{ imageId, kind: 'digital', quantity: 1 }]);
+  const orderC = await mkOrder('itest-payment-order-C', [{ imageId, kind: 'digital', quantity: 1 }]);
+  check('tạo ba đơn TN-18 để đối soát', orderA.total === 80000 && orderB.total === 50000 && orderC.total === 50000,
+    JSON.stringify([orderA.total, orderB.total, orderC.total]));
+  // Phản hồi cho khách không kèm id nội bộ; lấy id từ danh sách phía chủ.
+  const createdOrders = await api.listSharePhotoOrders(shareId);
+  const orderIdOf = (code: string) => createdOrders.find(o => o.code === code)!.id;
+  const idA = orderIdOf(orderA.code);
+  const idB = orderIdOf(orderB.code);
+  const idC = orderIdOf(orderC.code);
+
+  // CSV UTF-8 có BOM, tiêu đề tiếng Việt, dấu chấm phẩy, số tiền có dấu/đơn vị,
+  // mã đơn viết thường có khoảng trắng quanh gạch ngang; chuyển dư (100.000 > 80.000)
+  // vẫn khớp và ghi số tiền thực nhận.
+  const codeA = orderA.code.toLowerCase();
+  const csv = '\uFEFF' + 'Ngày giao dịch;Số tiền;Nội dung chuyển khoản;Mã giao dịch\r\n' +
+    `02/01/2026 09:00:00;100.000 đ;"Chuyen khoan dh - ${codeA.slice(3)} cam on";FT-IT-001\r\n` +
+    `02/01/2026 09:01:00;25000;${orderB.code} chuyen thieu;FT-IT-002\r\n` +
+    `02/01/2026 09:02:00;30000;khong co ma;FT-IT-003\r\n` +
+    `02/01/2026 09:03:00;abc;${orderC.code};FT-IT-BAD\r\n`;
+
+  // Xem trước: không ghi gì, không đánh dấu đơn.
+  const prev = await api.importPhotoPayments(csv, false);
+  check('xem trước CSV: khớp/lệch thiếu/không mã/dòng lỗi',
+    prev.dryRun && !prev.applied && prev.total === 4 && prev.matched === 1 && prev.underpaid === 1 &&
+      prev.notFound === 1 && prev.invalid === 1 && prev.imported === 0 &&
+      prev.rows[0]?.status === 'matched' && prev.rows[0]?.orderCode === orderA.code &&
+      prev.rows[1]?.reason === 'amount_short' && prev.rows[3]?.reason === 'bad_amount' &&
+      prev.rows[0]?.wouldImport === true && prev.rows[3]?.wouldImport !== true,
+    JSON.stringify(prev));
+  const before = (await api.listSharePhotoOrders(shareId)).find(o => o.code === orderA.code)!;
+  check('xem trước không đổi đơn', before.paid === false && before.status === 'pending');
+
+  // Áp dụng: đơn A đủ tiền tự đánh dấu đã nhận tiền + số tiền thực nhận + confirmed.
+  const app = await api.importPhotoPayments(csv, true);
+  check('áp dụng CSV ghi 3 giao dịch hợp lệ', app.applied && app.dryRun === false && app.imported === 3 && app.matched === 1 && app.invalid === 1,
+    JSON.stringify(app));
+  const orders = await api.listSharePhotoOrders(shareId);
+  const aAfter = orders.find(o => o.code === orderA.code)!;
+  const bAfter = orders.find(o => o.code === orderB.code)!;
+  const cAfter = orders.find(o => o.code === orderC.code)!;
+  check('đơn A tự khớp: đã nhận tiền, đúng số tiền thực nhận, chuyển confirmed, có lịch sử',
+    aAfter.paid === true && aAfter.paidAmount === 100000 && aAfter.status === 'confirmed' &&
+      aAfter.history.length === 2 && aAfter.history[1]?.status === 'confirmed' && !!aAfter.paidAt,
+    JSON.stringify(aAfter));
+  check('đơn B lệch thiếu và đơn C không mã không tự xác nhận',
+    bAfter.paid === false && bAfter.status === 'pending' && bAfter.paidAmount === undefined &&
+      cAfter.paid === false && cAfter.status === 'pending', JSON.stringify([bAfter, cAfter]));
+
+  // Nhập lại cùng tệp: idempotent, không nhân bản, không đổi đơn.
+  const again = await api.importPhotoPayments(csv, true);
+  check('nhập lại idempotent: trùng bỏ qua, không ghi thêm',
+    again.imported === 0 && again.duplicate === 3 && again.skipped === 3 && again.matched === 0 && again.invalid === 1,
+    JSON.stringify(again));
+  const aAgain = (await api.listSharePhotoOrders(shareId)).find(o => o.code === orderA.code)!;
+  check('nhập lại không đổi đơn A', aAgain.history.length === 2 && aAgain.paidAt === aAfter.paidAt);
+
+  const matchedList = await api.listPhotoPayments('matched');
+  const unmatchedList = await api.listPhotoPayments('unmatched');
+  check('danh sách giao dịch lọc đúng',
+    matchedList.length === 1 && matchedList[0]?.externalId === 'FT-IT-001' && matchedList[0]?.matchMethod === 'auto' &&
+      matchedList[0]?.orderCode === orderA.code &&
+      unmatchedList.length === 2 && unmatchedList.some(p => p.externalId === 'FT-IT-002' && p.matchStatus === 'underpaid') &&
+      unmatchedList.some(p => p.externalId === 'FT-IT-003' && p.matchStatus === 'unmatched'),
+    JSON.stringify({ matchedList, unmatchedList }));
+
+  // Gắn thủ công giao dịch lệch thiếu vào đơn B.
+  const ft2 = unmatchedList.find(p => p.externalId === 'FT-IT-002')!;
+  const awaiting = await api.listPhotoPaymentOrders();
+  check('danh sách đơn chờ gồm B và C, không gồm A', awaiting.length === 2 &&
+    awaiting.every(o => o.id !== idA) && awaiting.some(o => o.id === idB) && awaiting.some(o => o.id === idC),
+    JSON.stringify(awaiting));
+  const matched = await api.matchPhotoPayment(ft2.id, idB);
+  check('gắn thủ công vào đơn B ghi số tiền thực nhận 25.000',
+    matched.payment.matchStatus === 'matched' && matched.payment.matchMethod === 'manual' &&
+      matched.order.paid === true && matched.order.paidAmount === 25000 && matched.order.status === 'confirmed',
+    JSON.stringify(matched));
+  await expectError('gắn lại giao dịch đã khớp bị chặn',
+    () => api.matchPhotoPayment(ft2.id, idC), 'payment_state');
+
+  // Người ngoài studio: không thấy giao dịch/đơn, không gắn được (404).
+  check('người ngoài không thấy giao dịch studio', (await otherApi.listPhotoPayments('all')).length === 0);
+  await expectError('người ngoài không gắn được giao dịch studio',
+    () => otherApi.matchPhotoPayment(ft2.id, idC), 'not_found');
+
+  // Webhook cổng thanh toán: cần PAYMENT_WEBHOOK_KEY ở cả máy chủ lẫn itest.
+  const hookKey = process.env.PAYMENT_WEBHOOK_KEY ?? '';
+  if (!hookKey) {
+    const probe = await fetch(`${BASE}/v1/payment-webhook`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    if (probe.status === 501) {
+      const err = await probe.json();
+      check('thiếu khoá webhook trả 501 not_configured', err?.code === 'not_configured');
+    } else {
+      check('webhook không nhận yêu cầu chưa ký', probe.status === 401, `HTTP ${probe.status}`);
+    }
+    skip('webhook thanh toán: thiếu PAYMENT_WEBHOOK_KEY trong môi trường itest');
+    return;
+  }
+  const hookBody = JSON.stringify({
+    studioId: me.id,
+    transactionId: `WH-IT-${Date.now()}`,
+    amount: 50000,
+    content: `Thanh toan ${orderC.code}`,
+    occurredAt: '2026-12-30T09:00:00Z',
+  });
+  const sign = (body: string) => createHmac('sha256', hookKey).update(body).digest('hex');
+  const hookPost = (body: string, sig: string) => fetch(`${BASE}/v1/payment-webhook`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Payment-Signature': sig },
+    body,
+  });
+  const badSig = await hookPost(hookBody, sign(hookBody + ' '));
+  check('webhook sai chữ ký bị từ chối 401', badSig.status === 401 && (await badSig.json())?.code === 'invalid_signature',
+    `HTTP ${badSig.status}`);
+  const hookRes = await hookPost(hookBody, `sha256=${sign(hookBody)}`);
+  const hookJson = await hookRes.json();
+  check('webhook chữ ký đúng khớp đơn C',
+    hookRes.status === 201 && hookJson?.duplicate === false && hookJson?.status === 'matched' && hookJson?.orderCode === orderC.code,
+    `HTTP ${hookRes.status} ${JSON.stringify(hookJson)}`);
+  const cHook = (await api.listSharePhotoOrders(shareId)).find(o => o.code === orderC.code)!;
+  check('webhook đánh dấu đơn C đã nhận tiền, chuyển confirmed',
+    cHook.paid === true && cHook.paidAmount === 50000 && cHook.status === 'confirmed' && cHook.history.length === 2 &&
+      cHook.history[1]?.status === 'confirmed', JSON.stringify(cHook));
+  const replayRes = await hookPost(hookBody, sign(hookBody));
+  const replayJson = await replayRes.json();
+  check('webhook phát lại idempotent: 200 duplicate, không đổi đơn',
+    replayRes.status === 200 && replayJson?.duplicate === true && replayJson?.reason === 'already_imported',
+    `HTTP ${replayRes.status} ${JSON.stringify(replayJson)}`);
+  const cAgain = (await api.listSharePhotoOrders(shareId)).find(o => o.code === orderC.code)!;
+  check('webhook phát lại không thêm lịch sử', cAgain.history.length === 2 && cAgain.paidAt === cHook.paidAt);
 }
 
 async function main() {

@@ -170,6 +170,8 @@ func TestActionConstantsStable(t *testing.T) {
 		audit.ActionPresetCreate:      "preset.create",
 		audit.ActionPresetDelete:      "preset.delete",
 		audit.ActionStorageSelect:     "storage.select",
+		audit.ActionPaymentImport:     "payment.import",
+		audit.ActionPaymentMatch:      "payment.match",
 	}
 	for got, expected := range want {
 		if string(got) != expected {

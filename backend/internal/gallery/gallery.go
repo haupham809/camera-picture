@@ -312,8 +312,23 @@ type Repo interface {
 	PhotoOrder(ctx context.Context, ownerID, shareID, orderID string) (PhotoOrder, error)
 	// SetPhotoOrderStatus chuyển trạng thái hợp lệ; cùng trạng thái là idempotent.
 	SetPhotoOrderStatus(ctx context.Context, ownerID, shareID, orderID string, to OrderStatus, at time.Time) (PhotoOrder, error)
-	// SetPhotoOrderPaid xác nhận đã nhận tiền THỦ CÔNG; idempotent.
+	// SetPhotoOrderPaid xác nhận đã nhận tiền THỦ CÔNG; idempotent. Bỏ xác nhận sẽ
+	// gỡ luôn giao dịch đối soát đã gắn (nếu có) để hai phía không lệch nhau.
 	SetPhotoOrderPaid(ctx context.Context, ownerID, shareID, orderID string, paid bool, at time.Time) (PhotoOrder, error)
+
+	// ReconcilePayments xem trước (apply=false, không ghi gì) hoặc nhập thật các dòng
+	// giao dịch của studio trong một giao dịch. Idempotent theo (nguồn, mã giao dịch);
+	// dòng khớp đơn chờ đủ tiền thì đánh dấu đơn đã nhận tiền (ghi số tiền thực nhận)
+	// và chuyển đơn pending → confirmed.
+	ReconcilePayments(ctx context.Context, ownerID string, source PaymentSource, rows []PaymentRowInput, apply bool, now time.Time) (PaymentReconcileResult, error)
+	// PaymentTransactions liệt kê giao dịch của studio, mới nhất theo thời điểm giao
+	// dịch trước; lọc theo trạng thái. Người ngoài không có đường đọc (ownerID lọc).
+	PaymentTransactions(ctx context.Context, ownerID string, filter PaymentFilter, limit int) ([]PaymentTransaction, error)
+	// MatchPaymentManual gắn thủ công giao dịch chưa khớp vào một đơn đang chờ của
+	// cùng studio và đánh dấu đơn đã nhận tiền. Giao dịch/đơn của người khác ErrNotFound.
+	MatchPaymentManual(ctx context.Context, ownerID, paymentID, orderID string, now time.Time) (PaymentTransaction, PhotoOrder, error)
+	// PhotoOrdersAwaitingPayment trả đơn còn chờ thanh toán của studio, mới nhất trước.
+	PhotoOrdersAwaitingPayment(ctx context.Context, ownerID string, limit int) ([]PhotoOrder, error)
 
 	CreateViewerSession(ctx context.Context, shareID string, tokenHash []byte, expiresAt time.Time) error
 	ViewerSessionValid(ctx context.Context, shareID string, tokenHash []byte, now time.Time) (bool, error)

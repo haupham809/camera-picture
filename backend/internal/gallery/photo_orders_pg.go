@@ -15,12 +15,12 @@ import (
 
 const orderCols = `o.id, o.code, o.share_id, s.owner_id, s.session_id, o.idempotency_key,
 	o.customer_name, o.customer_phone, o.customer_email, o.customer_note, o.total, o.status,
-	o.paid, o.paid_at, o.history, o.created_at, o.updated_at`
+	o.paid, o.paid_at, o.paid_amount, o.history, o.created_at, o.updated_at`
 
 func orderDest(o *PhotoOrder, history *[]byte) []any {
 	return []any{&o.ID, &o.Code, &o.ShareID, &o.OwnerID, &o.SessionID, &o.IdempotencyKey,
 		&o.CustomerName, &o.CustomerPhone, &o.CustomerEmail, &o.CustomerNote, &o.Total, &o.Status,
-		&o.Paid, &o.PaidAt, history, &o.CreatedAt, &o.UpdatedAt}
+		&o.Paid, &o.PaidAt, &o.PaidAmount, history, &o.CreatedAt, &o.UpdatedAt}
 }
 
 func scanOrder(row interface{ Scan(...any) error }) (PhotoOrder, error) {
@@ -366,8 +366,15 @@ func (r *PGRepo) SetPhotoOrderPaid(ctx context.Context, ownerID, shareID, orderI
 					UPDATE photo_orders SET paid = true, paid_at = COALESCE(paid_at, $2), updated_at = $2 WHERE id = $1`,
 					orderID, at)
 			} else {
+				// Bỏ xác nhận thủ công thì gỡ luôn giao dịch đối soát đã gắn, nếu không
+				// giao dịch vẫn báo "đã khớp" trong khi đơn chưa nhận tiền.
 				_, err = tx.Exec(ctx, `
-					UPDATE photo_orders SET paid = false, paid_at = NULL, updated_at = $2 WHERE id = $1`, orderID, at)
+					UPDATE photo_orders SET paid = false, paid_at = NULL, paid_amount = NULL, updated_at = $2 WHERE id = $1`, orderID, at)
+				if err == nil {
+					_, err = tx.Exec(ctx, `
+						UPDATE photo_payments SET match_status = 'unmatched', order_id = NULL, match_method = '', matched_at = NULL
+						WHERE order_id = $1 AND owner_id = $2`, orderID, ownerID)
+				}
 			}
 			if err != nil {
 				return fmt.Errorf("cập nhật thanh toán đơn: %w", err)
