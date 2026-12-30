@@ -56,11 +56,16 @@ type Hub struct {
 	mu       sync.Mutex
 	sessions map[string]map[*Sub]struct{}
 	users    map[string][]*Sub // cũ nhất trước
+	studios  map[string]map[*Sub]struct{}
 	closed   bool
 }
 
 func NewHub() *Hub {
-	return &Hub{sessions: map[string]map[*Sub]struct{}{}, users: map[string][]*Sub{}}
+	return &Hub{
+		sessions: map[string]map[*Sub]struct{}{},
+		users:    map[string][]*Sub{},
+		studios:  map[string]map[*Sub]struct{}{},
+	}
 }
 
 // Sub là một kết nối đang nghe một buổi chụp.
@@ -68,8 +73,9 @@ func NewHub() *Hub {
 // Lời nhắc được GỘP vào một trạng thái cỡ cố định chứ không xếp hàng: client chậm chỉ
 // nhận ít lời nhắc hơn, không giữ thêm bộ nhớ và không làm ai phải chờ.
 type Sub struct {
-	hub               *Hub
-	userID, sessionID string
+	hub                   *Hub
+	userID, studioOwnerID string
+	sessionID             string
 
 	wake chan struct{}
 	done chan struct{}
@@ -85,6 +91,13 @@ type Sub struct {
 // đổi từ Wi-Fi sang 4G để lại kết nối chết mà server chưa biết, và từ chối nghĩa là chính
 // những kết nối chết đó khoá người dùng ở ngoài.
 func (h *Hub) Subscribe(userID, sessionID string) (*Sub, error) {
+	return h.SubscribeStudio(userID, userID, sessionID)
+}
+
+// SubscribeStudio như Subscribe nhưng ghi rõ chủ studio của buổi chụp. Kênh của
+// thành viên phải bị cắt khi họ bị gỡ khỏi studio, và hạn mức kết nối vẫn tính
+// theo NGƯỜI đang mở, không theo chủ studio.
+func (h *Hub) SubscribeStudio(userID, studioOwnerID, sessionID string) (*Sub, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -94,13 +107,17 @@ func (h *Hub) Subscribe(userID, sessionID string) (*Sub, error) {
 		h.drop(h.users[userID][0], true)
 	}
 	s := &Sub{
-		hub: h, userID: userID, sessionID: sessionID,
+		hub: h, userID: userID, studioOwnerID: studioOwnerID, sessionID: sessionID,
 		wake: make(chan struct{}, 1), done: make(chan struct{}),
 	}
 	if h.sessions[sessionID] == nil {
 		h.sessions[sessionID] = map[*Sub]struct{}{}
 	}
 	h.sessions[sessionID][s] = struct{}{}
+	if h.studios[studioOwnerID] == nil {
+		h.studios[studioOwnerID] = map[*Sub]struct{}{}
+	}
+	h.studios[studioOwnerID][s] = struct{}{}
 	h.users[userID] = append(h.users[userID], s)
 	return s, nil
 }
@@ -114,6 +131,12 @@ func (h *Hub) drop(s *Sub, evicted bool) {
 	delete(subs, s)
 	if len(subs) == 0 {
 		delete(h.sessions, s.sessionID)
+	}
+	if studio := h.studios[s.studioOwnerID]; studio != nil {
+		delete(studio, s)
+		if len(studio) == 0 {
+			delete(h.studios, s.studioOwnerID)
+		}
 	}
 	rest := slices.DeleteFunc(h.users[s.userID], func(x *Sub) bool { return x == s })
 	if len(rest) == 0 {
@@ -136,11 +159,37 @@ func (h *Hub) Publish(e Event) {
 		for _, s := range slices.Clone(h.users[e.UserID]) {
 			h.drop(s, false)
 		}
+		// Studio của tài khoản bị xoá cũng biến mất, nên thành viên đang xem buổi
+		// chụp của studio đó không còn gì để đọc.
+		for _, s := range cloneSubs(h.studios[e.UserID]) {
+			h.drop(s, false)
+		}
 		return
 	}
 	for s := range h.sessions[e.SessionID] {
 		s.add(e)
 	}
+}
+
+// RevokeMember cắt mọi kênh của userID đang mở trên buổi chụp của studioOwnerID.
+// Gọi ngay khi gỡ thành viên: kênh đang mở phải tắt trước khi request trả về, lượt
+// kiểm quyền định kỳ chỉ còn là lưới an toàn khi có nhiều tiến trình.
+func (h *Hub) RevokeMember(studioOwnerID, userID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range cloneSubs(h.studios[studioOwnerID]) {
+		if s.userID == userID {
+			h.drop(s, false)
+		}
+	}
+}
+
+func cloneSubs(m map[*Sub]struct{}) []*Sub {
+	out := make([]*Sub, 0, len(m))
+	for s := range m {
+		out = append(out, s)
+	}
+	return out
 }
 
 // Resync nhắc mọi kết nối kiểm tra lại từ đầu, sau một quãng có thể đã lỡ thông báo.

@@ -285,9 +285,14 @@ func (s *Server) removeStudioMember(w http.ResponseWriter, r *http.Request) {
 		s.failAuthz(w, err, "AuthorizeActive")
 		return
 	}
-	if err := s.store.RemoveStudioMember(r.Context(), ownerID, actor, r.PathValue("userID")); err != nil {
+	targetID := r.PathValue("userID")
+	if err := s.store.RemoveStudioMember(r.Context(), ownerID, actor, targetID); err != nil {
 		s.failStore(w, err, "RemoveStudioMember")
 		return
+	}
+	// Cắt kênh đang mở của người vừa bị gỡ ngay, không đợi lượt kiểm quyền định kỳ.
+	if s.events != nil {
+		s.events.RevokeMember(ownerID, targetID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

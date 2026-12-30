@@ -92,6 +92,7 @@ export function TetherScreen({
   tether,
   tools,
   updates,
+  readOnly = false,
 }: {
   title: string;
   shots: ShotView[];
@@ -115,6 +116,8 @@ export function TetherScreen({
   tools?: GridTools;
   /** Trạng thái luồng cập nhật trực tiếp của buổi chụp; thiếu thì không hiện. */
   updates?: FeedStatus;
+  /** Thành viên chỉ xem: chỉ xem lưới, không có công cụ sửa hay điều khiển máy ảnh. */
+  readOnly?: boolean;
 }) {
   const [panel, setPanel] = useState<'filter' | 'menu' | null>(null);
   const { width } = useWindowDimensions();
@@ -172,7 +175,7 @@ export function TetherScreen({
             {t('p0_photos_simple', { p0: tiles.length })}
           </Text>
         </View>
-        {tools && !selecting ? (
+        {tools && !readOnly && !selecting ? (
           <View style={s.tools}>
             <IconButton
               icon="⧩"
@@ -261,7 +264,9 @@ export function TetherScreen({
       {/* Cho xuống dòng thay vì đẩy bằng spacer: trên màn hình hẹp, spacer sẽ
           đẩy nhãn cuối ra ngoài khung và người dùng không bao giờ thấy nó. */}
       <View style={s.status}>
-        {cam ? (
+        {readOnly ? (
+          <Pill label={t('view_only')} />
+        ) : cam ? (
           <>
             <Pill label={cam.model} tone="success" dot />
             <Pill label={cam.transport === 'wifi' ? 'Wi-Fi' : 'USB-C'} />
@@ -273,7 +278,7 @@ export function TetherScreen({
         ) : (
           <Pill label={disconnectedLabel(tether)} tone="warning" dot />
         )}
-        {tether ? <SyncPills tether={tether} /> : null}
+        {!readOnly && tether ? <SyncPills tether={tether} /> : null}
         {updates ? <UpdatesPill status={updates} /> : null}
       </View>
 
@@ -284,7 +289,7 @@ export function TetherScreen({
         </View>
       ) : null}
 
-      {newShotsLook && !selecting ? (
+      {newShotsLook && !selecting && !readOnly ? (
         <NewShotsBar
           look={newShotsLook}
           presetMissing={newShotsPresetMissing}
@@ -293,7 +298,7 @@ export function TetherScreen({
         />
       ) : null}
 
-      {tether && !selecting ? <TetherPanel tether={tether} /> : null}
+      {tether && !selecting && !readOnly ? <TetherPanel tether={tether} /> : null}
 
       <FlatList
         data={visible}
@@ -411,7 +416,7 @@ export function TetherScreen({
       ) : null}
 
       {/* Chỉ hiện khi máy THẬT SỰ bấm được từ xa — theo khả năng, không theo hãng. */}
-      {!selecting && tether?.camera && can(tether.camera, 'remoteShutter') ? (
+      {!selecting && !readOnly && tether?.camera && can(tether.camera, 'remoteShutter') ? (
         <View style={s.shutterBar}>
           <Pressable
             onPress={() => void tether.triggerShutter()}
@@ -508,6 +513,7 @@ function disconnectedLabel(tether: Tether | undefined): string {
 /** Báo nhẹ rằng app đang nhận thay đổi ngay hay phải chờ lượt hỏi định kỳ. */
 function UpdatesPill({ status }: { status: FeedStatus }) {
   if (status === 'live') return <Pill label={t('live')} tone="success" dot />;
+  if (status === 'connecting') return <Pill label={t('connecting_live_updates')} />;
   if (status === 'retrying') return <Pill label={t('reconnecting_updates')} tone="warning" dot />;
   if (status === 'off') return <Pill label={t('updates_every_20_seconds')} />;
   return null;

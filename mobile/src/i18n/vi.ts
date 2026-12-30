@@ -1195,4 +1195,6 @@ export const vi = {
   provenance_pick_jpeg_only: 'Ảnh cần kiểm tra phải là JPEG đúng định dạng đã xuất.',
   provenance_pick_too_large: 'Ảnh lớn hơn 32 MB. Hãy chọn ảnh nhỏ hơn.',
   provenance_pick_read_error: 'Không đọc được file ảnh.',
+  connecting_live_updates: "Đang kết nối trực tiếp…",
+  view_only: "Chỉ xem",
 } as const;

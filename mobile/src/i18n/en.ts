@@ -1197,4 +1197,6 @@ export const en = {
   provenance_pick_jpeg_only: 'The photo to check must be a JPEG in its exported format.',
   provenance_pick_too_large: 'The photo is larger than 32 MB. Pick a smaller one.',
   provenance_pick_read_error: 'Could not read the image file.',
+  connecting_live_updates: "Connecting live updates…",
+  view_only: "View only",
 } satisfies Record<keyof typeof vi, string>;
