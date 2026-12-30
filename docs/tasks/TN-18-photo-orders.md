@@ -7,7 +7,7 @@
 | Đợt | 6 — thương mại hoá trực tiếp |
 | Migration được cấp | `0049_photo_orders.sql` |
 | Vùng file chính | backend/internal/gallery (Go + web), store/pg + memory, api, mobile màn hình chia sẻ, preview tests |
-| Pull request | — |
+| Pull request | #53 |
 
 ## Vì sao
 
@@ -117,8 +117,12 @@ khác.
 **Đã thử (trong worktree)**
 
 - `bash .claude/skills/camera-code-check/scripts/check.sh --full` — xem kết quả cuối.
-- Go: `gofmt -l .` rỗng, `go vet ./...` sạch, `go test -p 2 -count=1 -race -timeout 20m -v ./...`
-  với Postgres `cam_31` + MinIO `127.0.0.1:9110`: không có `--- SKIP`; log ở scratch.
+- Go: `gofmt -l .` rỗng, `go vet ./...` sạch. `go test -p 2 -count=1 -race -timeout 20m -v ./...`
+  với Postgres `cam_31` + MinIO `127.0.0.1:9110`: 44 package ok, 0 SKIP; duy nhất
+  `TestPageLanguageVariants` đỏ vì token `{{ord.lookupPh}}` có chữ hoa (regex token chỉ nhận
+  chữ thường) — đã hạ chữ token trong `index.html`/`page.go`, test trang xanh. Sau khi gộp
+  `origin/develop` (studio-live) chạy lại `-race` cho `internal/gallery`, `internal/api`,
+  `internal/events`, `internal/legal`, `internal/store/pg`: 5/5 ok, 0 FAIL, 0 SKIP.
 - Test mới Go: `TestValidateOrderSettings`, `TestCleanCustomer`, `TestPriceOrderServerSide`,
   `TestCRC16CCITT`, `TestVietQRPayload`, `TestQRCodeBasic`, `TestUnsignedOrderState`,
   `TestRepoPhotoOrders` (memory + pg), `TestPhotoOrdersHTTP` (memory + pg: authz/404, cờ orders,
@@ -128,10 +132,15 @@ khác.
   `TestExportCoversEveryTable`, `TestExportIsOwnCompleteAndHasNoSecrets`.
 - Preview: `npm test` (gồm `photo-orders-test.ts` nối cuối `scripts.test`), `npm run typecheck`,
   `npx vite build` (đã xoá `preview/dist`); mobile `npx tsc --noEmit`.
-- Itest thật: build `backend/cmd/api`, chạy cổng 8471 với DB `cam_31`, bucket `cam-31`,
-  `ITEST_STRICT=1 API_BASE=http://127.0.0.1:8471 npx tsx itest.ts`: 423 đạt, 0 hỏng, 0 bỏ qua
-  (gồm tạo link đặt ảnh → khách quote/đặt → VietQR/CRC → chủ thấy đơn → trạng thái → xác nhận
-  nhận tiền → tải gói lab ZIP + CSV/PDF → người ngoài 404 → thu hồi 404).
+- Khởi động lại server (rate limit đăng ký tính trong RAM) giữa các lượt itest; build
+  `backend/cmd/api`, chạy cổng 8471 với DB `cam_31`, bucket `cam-31`,
+  `ITEST_STRICT=1 API_BASE=http://127.0.0.1:8471 npx tsx itest.ts`: trước gộp 423 đạt/0 hỏng/
+  0 bỏ qua; sau gộp develop (có cả studio-live) 440 đạt, 0 hỏng, 0 bỏ qua (gồm tạo link đặt ảnh →
+  khách quote/đặt → VietQR/CRC → chủ thấy đơn → trạng thái → xác nhận nhận tiền → tải gói lab ZIP +
+  CSV/PDF → người ngoài 404 → thu hồi 404). Server đã tắt sau khi chạy.
+- Gộp `origin/develop` (e90800e, feature/studio-live): xung đột README, `i18n/vi.ts`,
+  `i18n/en.ts`, `preview/package.json` — giữ cả hai phía; chuỗi `scripts.test` có cả
+  `studio-live-test.ts` rồi `photo-orders-test.ts` ở cuối.
 
 **CHƯA kiểm chứng**
 
