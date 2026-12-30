@@ -55,7 +55,7 @@ import {
 } from './state/look';
 import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
-import { IDLE_STUDIO, parseStudioInviteToken, StudioController } from './state/studio';
+import { canEditStudio, IDLE_STUDIO, parseStudioInviteToken, StudioController } from './state/studio';
 import { AlbumBrandingStore, IDLE_ALBUM_BRANDING } from './state/albumBranding';
 import { previewFiles } from './platform/previewFiles';
 import { platformQueueStorage } from './platform/queueStorage';
@@ -275,7 +275,11 @@ function Shell({
     albumBranding.reset();
   }, [studio, albumBranding, user?.id]);
   useEffect(() => {
-    if (user && route.name === 'storage') void studio.reload();
+    // Cần vai trò studio khi vào danh sách/buổi chụp để giao diện không mời
+    // thành viên chỉ xem bấm các thao tác ghi.
+    if (user && (route.name === 'storage' || route.name === 'sessions' || 'sessionId' in route)) {
+      void studio.reload();
+    }
   }, [studio, user, route.name]);
   useEffect(() => {
     if (user && route.name === 'storage') void albumBranding.reload();
@@ -322,6 +326,9 @@ function Shell({
 
   const active = user ? client : null;
   const sessionId = sessionIdOf(route);
+  // Chưa tải xong vai trò thì giữ nguyên hành vi cũ; đã biết là chỉ xem thì khoá
+  // công cụ sửa (máy chủ vẫn từ chối 403 nếu cố gọi).
+  const editable = !studioState.loaded || canEditStudio(studioState.role);
 
   const totpActions = useMemo<TotpActions | null>(
     () =>
@@ -866,10 +873,10 @@ function Shell({
             onLoadMore={sessions.loadMore}
             query={sessions.query}
             onSearch={sessions.search}
-            onRename={sessions.rename}
-            onDelete={sessions.remove}
+            onRename={editable ? sessions.rename : undefined}
+            onDelete={editable ? sessions.remove : undefined}
             onOpenSession={openSession}
-            onCreateSession={createSession}
+            onCreateSession={editable ? createSession : undefined}
             clients={clientViews}
             onCreateClient={
               clientsBook.book
@@ -990,15 +997,16 @@ function Shell({
             <TetherScreen
               title={route.title}
               shots={shots}
-              camera={camera}
+              camera={editable ? camera : null}
               demo={demo?.on}
-              tether={tether}
+              tether={editable ? tether : undefined}
               presets={[...presets.presets]}
-              newShotsLook={newShotsLook}
-              newShotsPresetMissing={!!newShotsLook && missing(newShotsLook.presetId)}
-              onSetNewShotsLook={setNewShotsLook}
+              newShotsLook={editable ? newShotsLook : null}
+              newShotsPresetMissing={editable && !!newShotsLook && missing(newShotsLook.presetId)}
+              onSetNewShotsLook={editable ? setNewShotsLook : undefined}
               updates={sync.feed}
-              tools={{
+              readOnly={!editable}
+              tools={editable ? {
                 filter,
                 onFilterChange: setFilter,
                 selection,
@@ -1020,7 +1028,7 @@ function Shell({
                 submitted: inbox.shares?.filter(x => x.submission).length,
                 off: tools.off,
                 sidecars: !!deviceExporter,
-              }}
+              } : undefined}
               onOpenShot={opened => {
                 // Ảnh vừa chụp mà máy chủ chưa nhận thì chưa có id để lưu chỉnh sửa.
                 const known = shots.find(
@@ -1064,30 +1072,31 @@ function Shell({
             presets={[...presets.presets]}
             look={look}
             presetMissing={missing(look.presetId)}
+            readOnly={!editable}
             onLookChange={saveLook}
-            newShotsLook={newShotsLook}
-            onSetNewShotsLook={setNewShotsLook}
+            newShotsLook={editable ? newShotsLook : null}
+            onSetNewShotsLook={editable ? setNewShotsLook : undefined}
             copied={copied}
-            onCopyLook={setCopied}
+            onCopyLook={editable ? setCopied : undefined}
             error={editError}
             onDismissError={dismissEditError}
-            onCull={action => cullShot(shot.id, action)}
-            onTagsChange={tags => void sync.putEdit(shot.id, { tags })}
+            onCull={editable ? action => cullShot(shot.id, action) : undefined}
+            onTagsChange={editable ? tags => void sync.putEdit(shot.id, { tags }) : undefined}
             position={position(order, shot.id)}
             onPrevious={goTo(previousId(order, shot.id))}
             onNext={goTo(nextId(order, shot.id))}
             autoAdvance={autoAdvance}
-            onAutoAdvanceChange={setAutoAdvance}
+            onAutoAdvanceChange={editable ? setAutoAdvance : undefined}
             onExport={
-              tools.off.export && !deviceExporter
+              !editable || (tools.off.export && !deviceExporter)
                 ? undefined
                 : () => setRoute({ ...route, name: 'export', ids: [shot.id], imageId: shot.id })
             }
-            onManagePresets={() => setRoute({ ...route, name: 'presets' })}
-            onSavePreset={presets.store ? (name, a) => presets.store!.createFrom(name, a) : undefined}
+            onManagePresets={editable ? () => setRoute({ ...route, name: 'presets' }) : undefined}
+            onSavePreset={editable && presets.store ? (name, a) => presets.store!.createFrom(name, a) : undefined}
             onBack={back}
             onClientMode={() => setRoute({ ...route, name: 'client' })}
-            history={{
+            history={editable ? {
               available: editHistory.available,
               entries: editHistory.entries,
               loading: editHistory.loading,
@@ -1097,7 +1106,7 @@ function Shell({
               onOpen: editHistory.reload,
               onRetry: editHistory.reload,
               onRestore: editHistory.restore,
-            }}
+            } : null}
           />
         )}
 

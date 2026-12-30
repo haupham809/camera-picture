@@ -42,7 +42,8 @@ const evictedRetry = "retry: 60000\n\n"
 // SetEvents bật GET /v1/sessions/{id}/events. Người gọi tự đóng hub khi tắt server.
 func (s *Server) SetEvents(hub *events.Hub) { s.events, s.eventTimings = hub, defaultEventTimings }
 
-// sessionEvents giữ kết nối và gửi lời nhắc dạng server-sent events cho chủ buổi chụp.
+// sessionEvents giữ kết nối và gửi lời nhắc dạng server-sent events cho người có
+// quyền đọc buổi chụp (chủ studio hoặc thành viên owner/editor/viewer).
 //
 // Token chỉ nằm trong header như mọi route khác. EventSource của trình duyệt không gửi
 // được header, nhưng đưa token vào URL là ghi nó vào log của mọi proxy trên đường.
@@ -61,7 +62,7 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request) {
 		s.failAuthz(w, err, "AuthorizeSession")
 		return
 	}
-	sub, err := s.events.Subscribe(sess.UserID, sess.ID)
+	sub, err := s.events.SubscribeStudio(actor, sess.UserID, sess.ID)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, protocol.ErrCodeInternal, err.Error())
 		return
