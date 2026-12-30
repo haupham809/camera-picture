@@ -1226,3 +1226,94 @@ func TestStudioBrandingScope(t *testing.T) {
 		t.Errorf("link khách thiếu thương hiệu studio: %d %s", info.Code, info.Body)
 	}
 }
+
+// TestPhotoPaymentRouteRoles: đối soát chuyển khoản đi qua lớp authz studio —
+// owner/editor thao tác, viewer chỉ đọc (ghi 403), người ngoài 404 trên tài nguyên
+// có id và chỉ thấy studio của chính họ ở route /v1/me.
+func TestPhotoPaymentRouteRoles(t *testing.T) {
+	env := newStudioEnv(t)
+	roles := env.withRoles(t)
+	ownerID := userID(t, roles.owner)
+	sid := studioSession(t, roles.owner, "Đối soát")
+	now := time.Now().UTC()
+	sh := gallery.Share{
+		ID: ids.New(), OwnerID: ownerID, SessionID: sid, Title: "Đặt ảnh",
+		TokenHash: []byte("token-bat-ky"), Orders: true,
+		CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour),
+	}
+	if err := env.galleryRepo.CreateShare(context.Background(), sh, 10); err != nil {
+		t.Fatal(err)
+	}
+	order := gallery.PhotoOrder{
+		ID: ids.New(), Code: "DH-PAY12345", IdempotencyKey: "idem-pay-1",
+		CustomerName: "Khách", CustomerPhone: "0900000001", Total: 50000, Status: gallery.OrderPending,
+		Items: []gallery.PhotoOrderItem{{
+			ID: ids.New(), ImageID: ids.New(), Filename: "A.NEF", Kind: gallery.OrderKindDigital,
+			Quantity: 1, UnitPrice: 50000, LineTotal: 50000,
+		}},
+		History:   []gallery.OrderHistoryEntry{{Status: gallery.OrderPending, At: now}},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if _, err := env.galleryRepo.CreatePhotoOrder(context.Background(), sh, &order, 10); err != nil {
+		t.Fatal(err)
+	}
+	csv := "Ngày,Số tiền,Nội dung,Mã giao dịch\n02/01/2026,50000,DH-PAY12345,FT-ROLE-1\n"
+	importBody := map[string]any{"csv": csv, "apply": false}
+	applyBody := map[string]any{"csv": csv, "apply": true}
+
+	// Đọc danh sách: mọi vai trò trong studio, kể cả viewer; người ngoài chỉ thấy
+	// studio rỗng của họ, không lộ dữ liệu studio khác.
+	for name, tc := range map[string]*testClient{"owner": roles.owner, "editor": roles.editor, "viewer": roles.viewer} {
+		if rec := tc.do(t, "GET", "/v1/me/photo-payments", nil); rec.Code != 200 {
+			t.Errorf("%s đọc danh sách: %d %s", name, rec.Code, rec.Body)
+		}
+		if rec := tc.do(t, "GET", "/v1/me/photo-payments/orders", nil); rec.Code != 200 ||
+			!strings.Contains(rec.Body.String(), order.ID) {
+			t.Errorf("%s đọc đơn chờ thanh toán: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	// Xem trước là thao tác nhập (ghi): viewer 403; editor chạy được vào studio chủ.
+	if rec := roles.viewer.do(t, "POST", "/v1/me/photo-payments/import", importBody); rec.Code != http.StatusForbidden {
+		wantForbidden(t, rec)
+	}
+	if rec := roles.editor.do(t, "POST", "/v1/me/photo-payments/import", importBody); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"status":"matched"`) {
+		t.Errorf("editor xem trước: %d %s", rec.Code, rec.Body)
+	}
+	// Editor áp dụng: giao dịch vào studio chủ, đơn của chủ được đánh dấu đã trả.
+	if rec := roles.editor.do(t, "POST", "/v1/me/photo-payments/import", applyBody); rec.Code != 200 {
+		t.Fatalf("editor áp dụng: %d %s", rec.Code, rec.Body)
+	}
+	rec := roles.owner.do(t, "GET", "/v1/me/photo-payments?status=matched", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "FT-ROLE-1") {
+		t.Fatalf("chủ không thấy giao dịch editor nhập: %d %s", rec.Code, rec.Body)
+	}
+	var listed struct {
+		Payments []struct {
+			ID string `json:"id"`
+		} `json:"payments"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed.Payments) != 1 {
+		t.Fatalf("decode danh sách: %v %s", err, rec.Body)
+	}
+	paymentID := listed.Payments[0].ID
+	// Người ngoài không thấy giao dịch của studio khác.
+	if rec := roles.outsider.do(t, "GET", "/v1/me/photo-payments", nil); strings.Contains(rec.Body.String(), "FT-ROLE-1") {
+		t.Errorf("người ngoài thấy giao dịch studio khác: %s", rec.Body)
+	}
+	// Gắn thủ công: viewer 403; người ngoài 404 (không lộ giao dịch có tồn tại).
+	otherOrderID := ids.New()
+	if rec := roles.viewer.do(t, "POST", "/v1/me/photo-payments/"+paymentID+"/match", map[string]any{"orderId": otherOrderID}); rec.Code != http.StatusForbidden {
+		wantForbidden(t, rec)
+	}
+	if rec := roles.outsider.do(t, "POST", "/v1/me/photo-payments/"+paymentID+"/match", map[string]any{"orderId": otherOrderID}); rec.Code != 404 {
+		wantNotFound(t, rec)
+	}
+	if rec := roles.outsider.do(t, "POST", "/v1/me/photo-payments/"+ids.New()+"/match", map[string]any{"orderId": order.ID}); rec.Code != 404 {
+		wantNotFound(t, rec)
+	}
+	// Khách của link tạo đơn (nếu bật bán) vẫn không gọi được route chủ.
+	if rec := do(t, env.h, "GET", "/v1/me/photo-payments", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("chưa đăng nhập: %d", rec.Code)
+	}
+}

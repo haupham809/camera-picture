@@ -226,26 +226,27 @@ type orderCustomerPayload struct {
 }
 
 type ownerOrderPayload struct {
-	ID        string                `json:"id"`
-	Code      string                `json:"code"`
-	ShareID   string                `json:"shareId"`
-	SessionID string                `json:"sessionId"`
-	Status    OrderStatus           `json:"status"`
-	Paid      bool                  `json:"paid"`
-	PaidAt    *time.Time            `json:"paidAt,omitempty"`
-	Total     int64                 `json:"total"`
-	Currency  string                `json:"currency"`
-	Customer  orderCustomerPayload  `json:"customer"`
-	Items     []orderItemPayload    `json:"items"`
-	History   []orderHistoryPayload `json:"history"`
-	CreatedAt time.Time             `json:"createdAt"`
-	UpdatedAt time.Time             `json:"updatedAt"`
+	ID         string                `json:"id"`
+	Code       string                `json:"code"`
+	ShareID    string                `json:"shareId"`
+	SessionID  string                `json:"sessionId"`
+	Status     OrderStatus           `json:"status"`
+	Paid       bool                  `json:"paid"`
+	PaidAt     *time.Time            `json:"paidAt,omitempty"`
+	PaidAmount *int64                `json:"paidAmount,omitempty"`
+	Total      int64                 `json:"total"`
+	Currency   string                `json:"currency"`
+	Customer   orderCustomerPayload  `json:"customer"`
+	Items      []orderItemPayload    `json:"items"`
+	History    []orderHistoryPayload `json:"history"`
+	CreatedAt  time.Time             `json:"createdAt"`
+	UpdatedAt  time.Time             `json:"updatedAt"`
 }
 
 func toOwnerOrderPayload(o PhotoOrder) ownerOrderPayload {
 	return ownerOrderPayload{
 		ID: o.ID, Code: o.Code, ShareID: o.ShareID, SessionID: o.SessionID, Status: o.Status,
-		Paid: o.Paid, PaidAt: o.PaidAt, Total: o.Total, Currency: CurrencyVND,
+		Paid: o.Paid, PaidAt: o.PaidAt, PaidAmount: o.PaidAmount, Total: o.Total, Currency: CurrencyVND,
 		Customer: orderCustomerPayload{Name: o.CustomerName, Phone: o.CustomerPhone, Email: o.CustomerEmail, Note: o.CustomerNote},
 		Items:    toOrderItemPayloads(o.Items), History: toOrderHistory(o.History),
 		CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt,

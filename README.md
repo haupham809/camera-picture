@@ -108,6 +108,7 @@ docs/offline-durable.md Hàng đợi đồng bộ bền trên đĩa, chống m�
 docs/english.md         Giao diện tiếng Anh: bảng chữ có kiểu, ngôn ngữ máy, trang album theo trình duyệt
 docs/delivery-receipt.md Biên nhận giao ảnh có chữ ký khách: snapshot, HMAC, PDF A4, giới hạn pháp lý
 docs/photo-orders.md    Bán ảnh & đặt in: giỏ khách, giá studio tự đặt, VietQR, gói lab ZIP, phiếu đơn
+docs/photo-payments.md  Đối soát chuyển khoản đơn ảnh: CSV dry-run/áp dụng, khớp mã đơn DH-xxxxxxxx, lệch tiền, webhook HMAC, giới hạn
 docs/studio-live.md     Thành viên studio theo dõi buổi chụp trực tiếp: kênh SSE, quyền, giới hạn
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song

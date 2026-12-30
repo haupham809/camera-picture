@@ -28,6 +28,8 @@ export const AUDIT_LABELS: Record<AuditAction, string> = {
   get 'preset.create'() { return t('created_color_preset'); },
   get 'preset.delete'() { return t('deleted_color_preset'); },
   get 'storage.select'() { return t('changed_photo_storage'); },
+  get 'payment.import'() { return t('payment_audit_import'); },
+  get 'payment.match'() { return t('payment_audit_match'); },
 };
 
 const PROVIDER_LABELS: Record<string, string> = {

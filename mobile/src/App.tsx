@@ -60,7 +60,9 @@ import { basicAdjustments } from './state/presets';
 import { mergePresetViews } from './state/studioPresets';
 import { AlbumBrandingStore, IDLE_ALBUM_BRANDING } from './state/albumBranding';
 import { IDLE_PHOTO_ORDER_SETTINGS, PhotoOrderSettingsStore } from './state/photoOrders';
+import { IDLE_PHOTO_PAYMENTS, PhotoPaymentsController } from './state/photoPayments';
 import type { PhotoOrderSettingsActions } from './screens/PhotoOrderSettingsSection';
+import type { PhotoPaymentsSectionActions } from './screens/PhotoPaymentsSection';
 import { createFeaturesApi } from './features/api';
 import { previewFiles } from './platform/previewFiles';
 import { platformQueueStorage } from './platform/queueStorage';
@@ -278,12 +280,20 @@ function Shell({
   const orderSettingsApi = useMemo(() => createFeaturesApi((m, p, b) => client.request(m, p, b)), [client]);
   const photoOrderSettings = useMemo(() => new PhotoOrderSettingsStore(orderSettingsApi), [orderSettingsApi]);
   const photoOrderSettingsState = useObservable(photoOrderSettings, IDLE_PHOTO_ORDER_SETTINGS);
+  const photoPayments = useMemo(() => new PhotoPaymentsController({
+    list: filter => orderSettingsApi.listPhotoPayments(filter),
+    importCsv: (csv, apply) => orderSettingsApi.importPhotoPayments(csv, apply),
+    match: (paymentId, orderId) => orderSettingsApi.matchPhotoPayment(paymentId, orderId),
+    awaitingOrders: () => orderSettingsApi.listPhotoPaymentOrders(),
+  }), [orderSettingsApi]);
+  const photoPaymentsState = useObservable(photoPayments, IDLE_PHOTO_PAYMENTS);
   const [pendingInvite, setPendingInvite] = useState<string | null>(null);
   useEffect(() => {
     studio.reset();
     albumBranding.reset();
     photoOrderSettings.reset();
-  }, [studio, albumBranding, photoOrderSettings, user?.id]);
+    photoPayments.reset();
+  }, [studio, albumBranding, photoOrderSettings, photoPayments, user?.id]);
   useEffect(() => {
     // Cần vai trò studio khi vào danh sách/buổi chụp để giao diện không mời
     // thành viên chỉ xem bấm các thao tác ghi.
@@ -297,6 +307,9 @@ function Shell({
   useEffect(() => {
     if (user && route.name === 'storage') void photoOrderSettings.reload();
   }, [photoOrderSettings, user, route.name]);
+  useEffect(() => {
+    if (user && route.name === 'storage') void photoPayments.reload();
+  }, [photoPayments, user, route.name]);
 
   const enter = useCallback((next: User) => {
     setUser(next);
@@ -820,6 +833,33 @@ function Shell({
     save: async input => {
       await photoOrderSettings.save(input);
     },
+  };
+
+  const photoPaymentsActions: PhotoPaymentsSectionActions = {
+    transactions: photoPaymentsState.transactions,
+    filter: photoPaymentsState.filter,
+    loading: photoPaymentsState.loading,
+    loaded: photoPaymentsState.loaded,
+    loadError: photoPaymentsState.loadError,
+    csv: photoPaymentsState.csv,
+    preview: photoPaymentsState.preview,
+    previewing: photoPaymentsState.previewing,
+    applying: photoPaymentsState.applying,
+    error: photoPaymentsState.error,
+    lastApplied: photoPaymentsState.lastApplied,
+    awaitingOrders: photoPaymentsState.awaitingOrders,
+    awaitingLoading: photoPaymentsState.awaitingLoading,
+    awaitingLoaded: photoPaymentsState.awaitingLoaded,
+    awaitingError: photoPaymentsState.awaitingError,
+    busyPaymentId: photoPaymentsState.busyPaymentId,
+    matchError: photoPaymentsState.matchError,
+    onReload: () => void photoPayments.reload(),
+    onSetFilter: filter => void photoPayments.setFilter(filter),
+    onSetCsv: csv => photoPayments.setCsv(csv),
+    onPreview: () => void photoPayments.preview(),
+    onApply: () => void photoPayments.apply(),
+    onLoadAwaitingOrders: () => void photoPayments.loadAwaitingOrders(),
+    onMatch: (paymentId, orderId) => void photoPayments.matchPayment(paymentId, orderId),
   };
 
   const studioActions: StudioActions = {
@@ -1477,6 +1517,7 @@ function Shell({
             studio={studioActions}
             branding={brandingState.enabled ? brandingActions : undefined}
             photoOrders={photoOrderSettingsActions}
+            photoPayments={photoPaymentsActions}
             audit={{
               events: auditLog.events,
               loading: auditLog.loading,

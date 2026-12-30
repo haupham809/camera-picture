@@ -8,10 +8,10 @@ chuyển trạng thái, tự xác nhận đã nhận tiền, rồi tải **gói 
 hoặc **phiếu đơn** CSV/PDF để gửi lab/khách.
 
 > **Giới hạn trung thực.** Đây không phải cổng thanh toán. App chỉ ghi nhận đơn, in
-> thông tin chuyển khoản và mã VietQR; app **không tự đối soát giao dịch ngân hàng**,
-> **không xử lý hoàn tiền tự động**, **chưa tích hợp cổng thanh toán** nào. Studio tự
-> chịu trách nhiệm thu tiền, đối chiếu và giao hàng. Xác nhận “đã nhận tiền” là thao
-> tác thủ công của studio.
+> thông tin chuyển khoản và mã VietQR; studio có thể đối soát sao kê CSV hoặc webhook
+> có chữ ký theo cách tuỳ chọn ([docs/photo-payments.md](photo-payments.md)), app
+> **không tự kết nối ngân hàng**, **không xử lý hoàn tiền tự động**, **chưa tích hợp
+> cổng thanh toán** nào. Studio tự chịu trách nhiệm thu tiền, đối chiếu và giao hàng.
 
 ## Cấu hình bán hàng (theo studio)
 
@@ -38,8 +38,10 @@ chỉ xem đọc được, ghi nhận `403 forbidden`; không có dữ liệu c�
 - `photo_orders`: `id`, `code` (`DH-XXXXXXXX`, duy nhất), `share_id`, khoá
   `idempotency_key` (duy nhất trong một link), tên/SĐT/email/ghi chú khách, `total`,
   `status` (`pending` → `confirmed` → `preparing` → `delivered`; huỷ được từ
-  `pending`/`confirmed`/`preparing`), `paid`/`paid_at` (thủ công), `history` JSONB
-  các lần đổi trạng thái, `created_at`, `updated_at`. **Không lưu IP.**
+  `pending`/`confirmed`/`preparing`), `paid`/`paid_at` (thủ công hoặc từ đối soát),
+  `paid_amount` (số tiền thực nhận ghi từ đối soát, xem
+  [photo-payments.md](photo-payments.md)), `history` JSONB các lần đổi trạng thái,
+  `created_at`, `updated_at`. **Không lưu IP.**
 - `photo_order_items`: bản chụp `image_id`, `filename`, `kind` (`print`/`digital`),
   `size_key`, `size_label`, `width_mm`, `height_mm`, `quantity`, `unit_price`,
   `line_total` (= `quantity × unit_price`). Không có khoá ngoại tới `images`: ảnh
@@ -166,8 +168,9 @@ chịu trách nhiệm thu tiền/giao hàng và app không đối soát ngân h�
 
 ## Giới hạn đã biết
 
-- Không tự đối soát ngân hàng, không xác nhận thanh toán tự động bằng webhook ngân
-  hàng, không hoàn tiền tự động, chưa có cổng thanh toán (thẻ/ví).
+- Không tự kết nối ngân hàng và không xác minh số dư; đối soát chuyển khoản là tuỳ
+  chọn qua CSV/webhook có chữ ký (xem [docs/photo-payments.md](photo-payments.md)),
+  không hoàn tiền tự động, chưa có cổng thanh toán (thẻ/ví).
 - VietQR chỉ chuyển khoản vào tài khoản nội địa theo BIN Napas 6 chữ số studio nhập;
   chưa hỗ trợ QR thẻ/ví khác.
 - Bản số chỉ ghi nhận đơn: chưa có cơ chế tự giao file bản số cho khách sau khi

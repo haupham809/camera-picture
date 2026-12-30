@@ -60,7 +60,7 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 	t.Helper()
 	ctx := context.Background()
 	id := map[string]string{}
-	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission", "invite", "order", "item"} {
+	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission", "invite", "order", "item", "payment"} {
 		id[k] = ids.New()
 	}
 	for _, q := range []string{
@@ -133,6 +133,10 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		`INSERT INTO photo_order_items (id, order_id, position, image_id, filename, kind, size_key, size_label,
 		     width_mm, height_mm, quantity, unit_price, line_total)
 		 VALUES (:item, :order, 0, :image, 'NAME-dat-in.jpg', 'print', '10x15', '10×15 cm', 100, 150, 2, 15000, 30000)`,
+		`INSERT INTO photo_payments (id, owner_id, source, external_id, amount, content, occurred_at,
+		     match_status, order_id, match_method, matched_at, created_at)
+		 VALUES (:payment, :user, 'csv', 'FT-NAME', 30000, 'khach NAME chuyen tien', now(),
+		     'matched', :order, 'auto', now(), now())`,
 		`INSERT INTO audit_events (id, user_id, action, target_kind, target_id, metadata, created_at)
 		 VALUES (:row, :user, 'auth.signin', 'user', :user, '{}'::jsonb, now())`,
 		`INSERT INTO studio_members (studio_owner_id, user_id, role) VALUES (:user, :user, 'owner')`,
@@ -330,7 +334,8 @@ func TestExportIsOwnCompleteAndHasNoSecrets(t *testing.T) {
 	}
 	for _, want := range []string{"an@example.test", "an.NEF", "Đẹp quá", "drive-an", "tx-an", `"rating":5`, "Studio an", "Chào an",
 		`"receiptEnabled":true`, "Khách an", "Đã nhận an", "signaturePngBase64", "keyId",
-		"photoOrderSettings", "photoOrders", "photoOrderItems", "Khách đặt an", "an-dat-in.jpg", "10×15 cm", "970436"} {
+		"photoOrderSettings", "photoOrders", "photoOrderItems", "Khách đặt an", "an-dat-in.jpg", "10×15 cm", "970436",
+		"photoPayments", "FT-an", "khach an chuyen tien"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("file tải về thiếu %q", want)
 		}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hauph/camera/backend/internal/albumlayout"
+	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/authz"
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/delivery"
@@ -82,7 +83,12 @@ func (s *Server) featureRoutes(mux *http.ServeMux) {
 			"GET /v1/shares/{shareID}/photo-orders/{orderID}/lab.zip",
 			"GET /v1/shares/{shareID}/photo-orders/{orderID}/sheet.csv",
 			"GET /v1/shares/{shareID}/photo-orders/{orderID}/sheet.pdf",
+			"GET /v1/me/photo-payments", "GET /v1/me/photo-payments/orders",
+			"POST /v1/me/photo-payments/import", "POST /v1/me/photo-payments/{paymentID}/match",
 			"POST /v1/leak-trace")
+		mux.HandleFunc("POST /v1/payment-webhook", func(w http.ResponseWriter, _ *http.Request) {
+			s.notConfigured(w, "webhook thanh toán")
+		})
 	}
 	if s.albumLayout != nil {
 		s.albumLayout.Register(mux)
@@ -356,6 +362,9 @@ func (l exportLogos) WatermarkLogo(ctx context.Context, userID string) ([]byte, 
 func (s *Server) SetGallery(d gallery.Deps, objects ObjectStore) error {
 	d.RequireAuth, d.UserID, d.Log = s.requireAuth, currentUserID, s.log
 	d.DownloadURL = s.galleryURL
+	d.RecordAudit = func(ctx context.Context, actorID, action, targetKind, targetID string) {
+		s.record(ctx, actorID, audit.Action(action), targetKind, targetID, nil)
+	}
 	d.Resolve = func(ctx context.Context, actorID, sessionID, shareID, action string) (string, error) {
 		act := authz.ActionRead
 		if action == gallery.AccessManage {

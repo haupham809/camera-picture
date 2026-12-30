@@ -389,7 +389,9 @@ export type AuditAction =
   | 'image.delete'
   | 'preset.create'
   | 'preset.delete'
-  | 'storage.select';
+  | 'storage.select'
+  | 'payment.import'
+  | 'payment.match';
 
 /** Một hoạt động tài khoản. Metadata chỉ gồm các khoá an toàn (provider/factor/kind). */
 export interface AuditEvent {
@@ -503,6 +505,9 @@ export type ApiErrorCode =
   | 'receipt_invalid'
   | 'order_state'
   | 'orders_closed'
+  | 'payment_state'
+  | 'invalid_signature'
+  | 'payload_too_large'
   | 'receipt_exists';
 
 /**
