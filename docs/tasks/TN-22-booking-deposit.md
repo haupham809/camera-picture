@@ -66,6 +66,32 @@ buổi chụp. Đây là nguồn thu đầu tiên của quy trình, bổ trợ T
 
 ## Nhật ký
 
+### 2026-12-30 — gộp origin/develop (TN-20 đối soát, TN-21 preset studio)
+
+- Gộp `origin/develop` (63d1b4f: PR #57 `photo_payments` 0050, PR #55 `studio_presets` 0051, sửa
+  `recovery_http_test.go` dùng bcrypt MinCost). Giữ nguyên migration đặt lịch `0052_booking_deposit.sql`
+  sau 0050/0051.
+- Đã giải xung đột giữ cả hai phía: `README.md` (đường dẫn + mô tả tính năng), `privacy.html`/`legal_test.go`
+  (bảng booking* + đối soát chuyển khoản + preset studio; dòng “Xoá preset” theo bản develop và thêm
+  hai dòng thu hồi/huỷ đặt lịch), `store/pg/account_export.go` + `account_test.go` (mục xuất và dữ liệu
+  mẫu đủ booking* lẫn photo_payments), `mobile/src/api/client.ts` (mã lỗi `booking_state` + payment/
+  webhook), `features/api.ts` (kiểu đặt lịch + đối soát), `i18n/{vi,en}.ts` (đủ khoá cả hai), `App.tsx`
+  (controller/actions/effect/props của cả đặt lịch lẫn đối soát), `StorageScreen.tsx` (render cả
+  `BookingSection` và `PhotoPaymentsSection`), `preview/package.json` (scripts.test giữ toàn bộ chuỗi cũ
+  + `photo-payments-test.ts`, `studio-presets-test.ts`, rồi `booking-test.ts` cuối).
+- Đã chạy lại trên cây đã gộp:
+  - `bash .claude/skills/camera-code-check/scripts/check.sh --full` → **ĐẠT** (mục migration từ 0052
+    nay đúng số liên tục; 4 commit trước gộp + merge hợp lệ).
+  - `go test -p 2 -count=1 -race -timeout 20m -v ./...` với `cam_36` + MinIO 9110 → **47 package ok,
+    0 FAIL, 0 SKIP, 0 DATA RACE**, exit 0 (`r3/t36/test-merged.log`).
+  - `mobile npx tsc --noEmit` sạch; `preview npm test` đạt toàn bộ (gồm booking-test 105 đạt),
+    `npm run typecheck` sạch, `npx vite build` OK rồi xoá `preview/dist`.
+  - Server sạch cổng 8476 (DB `cam_36`, bucket `cam-36`, thêm `RECEIPT_KEY` + `PAYMENT_WEBHOOK_KEY`
+    giả cho itest): `ITEST_STRICT=1 ... npx tsx itest.ts` → **529 đạt, 0 hỏng, 0 bỏ qua**
+    (`r3/t36/itest-merged.log`); server đã tắt theo pid.
+- Phần chưa kiểm chứng vẫn như mục dưới (chưa quét VietQR bằng app ngân hàng, chưa bấm tay trang
+  `/book` trên trình duyệt/điện thoại, chưa chạy app thật).
+
 ### 2026-12-30
 
 - **Quyết định**
