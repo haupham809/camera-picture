@@ -501,6 +501,7 @@ export type ApiErrorCode =
   | 'receipt_invalid'
   | 'order_state'
   | 'orders_closed'
+  | 'booking_state'
   | 'receipt_exists';
 
 /**

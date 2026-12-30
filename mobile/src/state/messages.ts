@@ -70,6 +70,8 @@ export function errorText(e: unknown, context: Context = 'general'): string {
       return t('the_server_is_busy_try_again_in_a_few_seconds');
     case 'not_found':
       return t('this_item_no_longer_exists');
+    case 'booking_state':
+      return t('booking_state_invalid');
     case 'forbidden':
       return t('your_studio_role_is_not_sufficient_for_this_acti');
     case 'invalid_input':

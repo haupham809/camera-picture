@@ -59,6 +59,8 @@ import { canEditStudio, IDLE_STUDIO, parseStudioInviteToken, StudioController } 
 import { AlbumBrandingStore, IDLE_ALBUM_BRANDING } from './state/albumBranding';
 import { IDLE_PHOTO_ORDER_SETTINGS, PhotoOrderSettingsStore } from './state/photoOrders';
 import type { PhotoOrderSettingsActions } from './screens/PhotoOrderSettingsSection';
+import { BookingController, IDLE_BOOKING } from './state/booking';
+import type { BookingActions } from './screens/BookingSection';
 import { createFeaturesApi } from './features/api';
 import { previewFiles } from './platform/previewFiles';
 import { platformQueueStorage } from './platform/queueStorage';
@@ -275,12 +277,15 @@ function Shell({
   const orderSettingsApi = useMemo(() => createFeaturesApi((m, p, b) => client.request(m, p, b)), [client]);
   const photoOrderSettings = useMemo(() => new PhotoOrderSettingsStore(orderSettingsApi), [orderSettingsApi]);
   const photoOrderSettingsState = useObservable(photoOrderSettings, IDLE_PHOTO_ORDER_SETTINGS);
+  const bookingController = useMemo(() => new BookingController(orderSettingsApi), [orderSettingsApi]);
+  const bookingState = useObservable(bookingController, IDLE_BOOKING);
   const [pendingInvite, setPendingInvite] = useState<string | null>(null);
   useEffect(() => {
     studio.reset();
     albumBranding.reset();
     photoOrderSettings.reset();
-  }, [studio, albumBranding, photoOrderSettings, user?.id]);
+    bookingController.reset();
+  }, [studio, albumBranding, photoOrderSettings, bookingController, user?.id]);
   useEffect(() => {
     // Cần vai trò studio khi vào danh sách/buổi chụp để giao diện không mời
     // thành viên chỉ xem bấm các thao tác ghi.
@@ -294,6 +299,9 @@ function Shell({
   useEffect(() => {
     if (user && route.name === 'storage') void photoOrderSettings.reload();
   }, [photoOrderSettings, user, route.name]);
+  useEffect(() => {
+    if (user && route.name === 'storage') void bookingController.reload();
+  }, [bookingController, user, route.name]);
 
   const enter = useCallback((next: User) => {
     setUser(next);
@@ -806,6 +814,53 @@ function Shell({
     save: async input => {
       await photoOrderSettings.save(input);
     },
+  };
+
+  const bookingActions: BookingActions = {
+    settings: bookingState.settings,
+    settingsLoading: bookingState.settingsLoading,
+    settingsLoaded: bookingState.settingsLoaded,
+    settingsSaving: bookingState.settingsSaving,
+    packages: bookingState.packages,
+    packagesLoading: bookingState.packagesLoading,
+    packagesLoaded: bookingState.packagesLoaded,
+    links: bookingState.links,
+    linksLoading: bookingState.linksLoading,
+    linkUrl: bookingState.linkUrl,
+    requests: bookingState.requests,
+    requestsLoading: bookingState.requestsLoading,
+    requestsLoaded: bookingState.requestsLoaded,
+    busyKey: bookingState.busyKey,
+    error: bookingState.error,
+    onReload: () => void bookingController.reload(),
+    saveSettings: async input => {
+      await bookingController.saveSettings(input);
+    },
+    savePackage: async (input, id) => {
+      await bookingController.savePackage(input, id);
+    },
+    removePackage: async id => {
+      await bookingController.removePackage(id);
+    },
+    createLink: async (title, days) => {
+      await bookingController.createLink(title, days);
+    },
+    setLinkEnabled: async (link, enabled) => {
+      await bookingController.setLinkEnabled(link, enabled);
+    },
+    revokeLink: async link => {
+      await bookingController.revokeLink(link);
+    },
+    setStatus: async (req, to) => {
+      await bookingController.setStatus(req, to);
+    },
+    setDeposit: async (req, paid, reference) => {
+      await bookingController.setDeposit(req, paid, reference);
+    },
+    convert: async req => {
+      await bookingController.convert(req);
+    },
+    copyText,
   };
 
   const studioActions: StudioActions = {
@@ -1399,6 +1454,7 @@ function Shell({
             studio={studioActions}
             branding={brandingState.enabled ? brandingActions : undefined}
             photoOrders={photoOrderSettingsActions}
+            booking={bookingActions}
             audit={{
               events: auditLog.events,
               loading: auditLog.loading,
