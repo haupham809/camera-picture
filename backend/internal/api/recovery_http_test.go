@@ -63,7 +63,9 @@ func newMailServer(t *testing.T, opts smtptest.Options) *mailEnv {
 		_ = queue.Shutdown(ctx)
 	})
 	repo := memrepo.New(time.Now)
-	svc := auth.NewService(repo, nil, time.Now)
+	// Các test HTTP chạy song song dưới -race: băm cost production làm đầy hashGate và
+	// trả 503 busy trên CI chậm. Chi phí băm production được kiểm riêng ở package auth.
+	svc := auth.NewService(repo, nil, time.Now).WithHashCost(bcrypt.MinCost)
 	svc.SetMailer(queue)
 	srv := New(memory.New(func() string { return "id" }, time.Now), svc, StorageDeps{}, log)
 	srv.SetClientIP(func(r *http.Request) string {
@@ -77,8 +79,8 @@ func newMailServer(t *testing.T, opts smtptest.Options) *mailEnv {
 
 const testPassword = "mat-khau-du-dai-12"
 
-// seedUser tạo tài khoản với mật khẩu băm ở mức rẻ nhất. Các test HTTP ở đây không đo
-// chi phí băm mật khẩu; mã email và mật khẩu mới vẫn được service băm ở mức production.
+// seedUser tạo tài khoản với mật khẩu băm ở mức rẻ nhất; service trong test cũng
+// dùng cùng mức này để tránh làm đầy hashGate khi chạy song song.
 func seedUser(t *testing.T, repo *memrepo.Repo, email string, verified bool) {
 	t.Helper()
 	ctx := context.Background()

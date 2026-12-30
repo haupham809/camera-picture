@@ -29,7 +29,7 @@ import { SessionsScreen } from './screens/SessionsScreen';
 import { ClientDetailScreen, ClientsScreen } from './screens/ClientsScreen';
 import { TetherScreen } from './screens/TetherScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
-import { PresetsScreen, type CubeFile } from './screens/PresetsScreen';
+import { PresetsScreen, type CubeFile, type StudioPresetsActions } from './screens/PresetsScreen';
 import type { ReferenceLookActions } from './features/adjust/ReferenceLookSection';
 import { tracePicker } from './features/share/tracePicker';
 import { IDLE_REFERENCE_LOOK, ReferenceLookController } from './state/referenceLook';
@@ -56,6 +56,8 @@ import {
 import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
 import { canEditStudio, IDLE_STUDIO, parseStudioInviteToken, StudioController } from './state/studio';
+import { basicAdjustments } from './state/presets';
+import { mergePresetViews } from './state/studioPresets';
 import { AlbumBrandingStore, IDLE_ALBUM_BRANDING } from './state/albumBranding';
 import { IDLE_PHOTO_ORDER_SETTINGS, PhotoOrderSettingsStore } from './state/photoOrders';
 import { IDLE_PHOTO_PAYMENTS, PhotoPaymentsController } from './state/photoPayments';
@@ -83,6 +85,7 @@ import {
   useSessionSync,
   useSessionTools,
   useStorage,
+  useStudioPresets,
 } from './state/store';
 import { useDemoMode } from './state/useDemoMode';
 import { useTether } from './state/useTether';
@@ -411,6 +414,16 @@ function Shell({
   const storage = useStorage(route.name === 'storage' || route.name === 'share' ? active : null);
   const auditLog = useAuditLog(active, route.name === 'storage');
   const presets = usePresets(active);
+  const studioPresets = useStudioPresets(active);
+  const allPresets = useMemo(
+    () => mergePresetViews(presets.presets, studioPresets.presets),
+    [presets.presets, studioPresets.presets],
+  );
+  useEffect(() => {
+    // Thư viện studio phụ thuộc studio đang thao tác và vai trò; mở lại màn hình
+    // preset thì đọc lại để thấy thay đổi từ thành viên khác / quyền vừa đổi.
+    if (user && route.name === 'presets') void studioPresets.store?.reload();
+  }, [studioPresets.store, user, route.name]);
   const referenceLook = useMemo(
     () =>
       active
@@ -661,7 +674,8 @@ function Shell({
   );
 
   // Chỉ kết luận "đã xoá" khi danh sách đã về; trước đó mọi preset đều trông như mất.
-  const missing = (id: string) => presets.loaded && !presets.presets.some(p => p.id === id);
+  const missing = (id: string) =>
+    presets.loaded && studioPresets.loaded && !allPresets.some(p => p.id === id);
   const lookOf = (x: ShotView): PhotoLook => ({
     ...DEFAULT_LOOK,
     ...x.adjustments,
@@ -769,7 +783,7 @@ function Shell({
       filename: x.filename,
       uri: x.uri,
       presetId,
-      preset: presets.presets.find(p => p.id === presetId),
+      preset: allPresets.find(p => p.id === presetId),
       amount,
       adjustments: { ...rest, amount },
       crop,
@@ -1062,7 +1076,7 @@ function Shell({
               camera={editable ? camera : null}
               demo={demo?.on}
               tether={editable ? tether : undefined}
-              presets={[...presets.presets]}
+              presets={[...allPresets]}
               newShotsLook={editable ? newShotsLook : null}
               newShotsPresetMissing={editable && !!newShotsLook && missing(newShotsLook.presetId)}
               onSetNewShotsLook={editable ? setNewShotsLook : undefined}
@@ -1131,7 +1145,7 @@ function Shell({
         {route.name === 'photo' && shot && (
           <PhotoScreen
             shot={shot}
-            presets={[...presets.presets]}
+            presets={[...allPresets]}
             look={look}
             presetMissing={missing(look.presetId)}
             readOnly={!editable}
@@ -1175,7 +1189,7 @@ function Shell({
         {route.name === 'client' && shot && (
           <ClientReviewScreen
             shot={shot}
-            presets={[...presets.presets]}
+            presets={[...allPresets]}
             presetId={look.presetId}
             amount={look.amount}
             adjustments={look}
@@ -1366,6 +1380,70 @@ function Shell({
         {route.name === 'presets' && presets.store && (
           <PresetsScreen
             presets={presets.presets}
+            studio={
+              studioPresets.store
+                ? ({
+                    presets: studioPresets.presets,
+                    loading: studioPresets.loading,
+                    loaded: studioPresets.loaded,
+                    error: studioPresets.error ? errorText(studioPresets.error) : null,
+                    canManage: editable,
+                    canApply: editable && !!shot,
+                    canSetNewShots: editable && !!setNewShotsLook,
+                    imagePresetId: shot ? lookOf(shot).presetId : undefined,
+                    newShotsPresetId: newShotsLook?.presetId,
+                    onRetry: () => void studioPresets.store?.reload(),
+                    onCreate: (name, cube) => studioPresets.store!.create(name, cube),
+                    onCreateFromCurrent:
+                      editable && shot
+                        ? async name => {
+                            await studioPresets.store!.createFrom(name, lookOf(shot));
+                          }
+                        : undefined,
+                    onRename: (id, name) => studioPresets.store!.rename(id, name),
+                    onDelete: id => studioPresets.store!.remove(id),
+                    onUnpublish: async id => {
+                      await studioPresets.store!.unpublish(id);
+                      await presets.store?.reload();
+                    },
+                    onPublishPersonal: async id => {
+                      await studioPresets.store!.publish(id);
+                      await presets.store?.reload();
+                    },
+                    onDownloadLut: id => studioPresets.store!.ensureLut(id),
+                    onApplyToImage:
+                      editable && shot
+                        ? async preset => {
+                            const cur = lookOf(shot);
+                            saveLook(
+                              shot.id,
+                              preset.basic
+                                ? {
+                                    ...cur,
+                                    ...basicAdjustments(preset.basic, preset),
+                                    presetId: ORIGINAL_PRESET_ID,
+                                  }
+                                : { ...cur, presetId: preset.id, amount: 1 },
+                            );
+                          }
+                        : undefined,
+                    onUseForNewShots:
+                      editable && shot && setNewShotsLook
+                        ? async preset => {
+                            const cur = lookOf(shot);
+                            const next = preset.basic
+                              ? {
+                                  ...cur,
+                                  ...basicAdjustments(preset.basic, preset),
+                                  presetId: ORIGINAL_PRESET_ID,
+                                }
+                              : { ...cur, presetId: preset.id, amount: 1 };
+                            await setNewShotsLook(toSessionLook(next, allPresets));
+                          }
+                        : undefined,
+                  } satisfies StudioPresetsActions)
+                : undefined
+            }
             loading={presets.loading}
             error={presets.error ? errorText(presets.error) : null}
             onRetry={() => void presets.store?.reload()}
@@ -1395,9 +1473,9 @@ function Shell({
                       shot && setNewShotsLook && referenceLookState.result
                         ? async () => {
                             const res = referenceLookState.result!;
-                            const list = presets.presets.some(p => p.id === res.preset.id)
-                              ? presets.presets
-                              : [...presets.presets, { id: res.preset.id, name: res.preset.name }];
+                            const list = allPresets.some(p => p.id === res.preset.id)
+                              ? allPresets
+                              : [...allPresets, { id: res.preset.id, name: res.preset.name }];
                             const next = { ...lookOf(shot), presetId: res.preset.id, amount: 1 };
                             await setNewShotsLook(toSessionLook(next, list));
                           }

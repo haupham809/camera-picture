@@ -319,6 +319,7 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   danh sách ảnh; server chốt snapshot lúc ký, ký HMAC-SHA256 và xuất PDF A4 có thương
   hiệu studio (bằng chứng nội bộ, không phải chữ ký số hợp pháp): [docs/delivery-receipt.md](docs/delivery-receipt.md).
 - **Bán ảnh & đặt in** — studio tự đặt giá cỡ in/bản số, bật `orders` trên link; khách thêm ảnh vào giỏ, tạm tính do máy chủ tính, nhận mã đơn + VietQR (EMVCo/Napas 247); studio đổi trạng thái, tự xác nhận nhận tiền, tải gói lab ZIP + phiếu CSV/PDF (không tự đối soát ngân hàng, chưa có cổng thanh toán): [docs/photo-orders.md](docs/photo-orders.md).
+- **Thư viện preset/LUT dùng chung của studio** — chủ/editor đăng preset (Basic hoặc LUT), đổi tên, sửa, xoá, ngừng chia sẻ; mọi thành viên xem, tải LUT và áp cho ảnh của studio (kể cả xuất ảnh server), viewer chỉ đọc, người ngoài 404; giới hạn 100 preset/64 MiB LUT: [docs/studio-presets.md](docs/studio-presets.md).
 - **Thành viên studio theo dõi buổi chụp trực tiếp** — kênh sự kiện SSE mở cho chủ/editor/viewer qua `authz`;
   gỡ thành viên hay xoá studio đóng kênh ngay, app tự nối lại và cập nhật lưới, viewer chỉ xem — [docs/studio-live.md](docs/studio-live.md).
 - **Thấu hiểu khách xem** — trang khách đo lượt mở, thời gian dừng (chỉ lúc tab hiện) và xem lại từng ảnh, gửi gộp; chủ album xem ảnh lâu nhất, ảnh bị bỏ qua và "Đang có N khách xem" (presence trong RAM). Chỉ tổng hợp theo link+ảnh, không lưu IP/từng người: [docs/guest-insights.md](docs/guest-insights.md).
