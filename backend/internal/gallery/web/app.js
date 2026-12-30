@@ -17,6 +17,9 @@
     selection: null, submission: null,
     // receipt false: link không bật biên nhận. receiptConfirmed null: chưa ai ký.
     receipt: false, receiptConfirmed: null,
+    // orders null: link không nhận đặt ảnh (hoặc studio đang tắt).
+    orders: null, ordersReady: false, orderCart: [], orderQuote: null, orderItemIndex: -1,
+    orderBusy: false, orderKey: '', orderCode: '', orderPayment: null,
     linkLive: false, expiresAt: '', freshFirstId: '',
   };
 
@@ -110,6 +113,9 @@
       selection_over_limit: 'err.selectionOverLimit',
       receipt_exists: 'err.receiptExists',
       receipt_invalid: 'err.receiptInvalid',
+      order_state: 'err.orderState',
+      orders_closed: 'err.ordersClosed',
+      order_not_found: 'err.orderNotFound',
       download_busy: 'err.downloadBusy',
       storage_offline: 'err.storageOffline',
       forbidden: 'err.forbidden',
@@ -236,6 +242,7 @@
       $('picked').textContent = picks.locked(sub, when);
     }
     applyReceipt(info);
+    applyOrders(info);
     renderCounts();
   }
 
@@ -309,6 +316,15 @@
     heart.addEventListener('click', () => favourite(p));
 
     li.append(open, notes, heart);
+    if (state.orders) {
+      const ord = document.createElement('button');
+      ord.type = 'button';
+      ord.className = 'tile-order';
+      ord.textContent = '+';
+      ord.setAttribute('aria-label', T('orderAddPhoto', { p0: i + 1 }));
+      ord.addEventListener('click', () => openOrderItem(state.photos.indexOf(p)));
+      li.append(ord);
+    }
     const update = () => {
       renderHeart(heart, p);
       notes.hidden = !p.comments;
@@ -694,6 +710,7 @@
     photo.alt = label(p, i);
     loadPhoto(p);
     renderHeart($('fav'), p);
+    $('order-one').hidden = !state.orders;
     $('note-error').textContent = '';
     renderViewerNav();
     renderNotesCount(p);
@@ -1335,6 +1352,261 @@
     }
   });
   $('receipt-download').addEventListener('click', (e) => download(e.currentTarget, '/receipt/pdf', T('receiptDownloadStarted')));
+
+
+  // ---- đặt ảnh in / bản số cho khách ----
+  //
+  // Giá chỉ đến từ máy chủ: giỏ hàng giữ ảnh/cỡ/số lượng, còn từng dòng tiền và
+  // tạm tính lấy từ /orders/quote. Không tự nhân giá ở trình duyệt.
+
+  function orderStorageKey() { return 'hfoto:order:' + location.pathname; }
+  function savedOrderCode() {
+    try { return localStorage.getItem(orderStorageKey()) || ''; } catch { return ''; }
+  }
+  function saveOrderCode(code) {
+    try { if (code) localStorage.setItem(orderStorageKey(), code); else localStorage.removeItem(orderStorageKey()); } catch { /* trình duyệt chặn lưu trữ */ }
+  }
+
+  function orderPhotoLabel(imageId) {
+    const i = state.photos.findIndex(p => p.id === imageId);
+    return i >= 0 ? T('orderPhoto', { p0: i + 1 }) : T('orderPhoto', { p0: '?' });
+  }
+
+  function applyOrders(info) {
+    const cfg = info.orders && (info.orders.sizes && info.orders.sizes.length || info.orders.digitalPrice > 0) ? info.orders : null;
+    state.orders = cfg;
+    $('orders').hidden = !cfg;
+    if (!cfg) return;
+    $('orders-message').textContent = cfg.message || '';
+    $('orders-message').hidden = !cfg.message;
+    if (!state.ordersReady) {
+      state.ordersReady = true;
+      renderOrderCart();
+      const saved = savedOrderCode();
+      if (saved) {
+        $('order-lookup-code').value = saved;
+        loadOrder(saved, true);
+      }
+    }
+  }
+
+  function openOrderItem(index) {
+    const p = state.photos[index];
+    const cfg = state.orders;
+    if (!p || !cfg) return;
+    state.orderItemIndex = index;
+    $('order-item-title').textContent = T('orderItemTitle', { p0: index + 1 });
+    $('order-item-error').textContent = '';
+    const select = $('order-item-kind');
+    const opts = orderRules.options(cfg);
+    select.replaceChildren(...opts.map(opt => {
+      const o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = orderRules.optionLabel(opt, T('orderDigital'));
+      return o;
+    }));
+    $('order-item-qty').value = '1';
+    $('order-item-qty').disabled = select.value === 'digital';
+    $('order-item').showModal();
+    select.focus();
+  }
+
+  $('order-one').addEventListener('click', () => {
+    if (state.index >= 0) openOrderItem(state.index);
+  });
+  $('order-item-cancel').addEventListener('click', () => $('order-item').close());
+  $('order-item-kind').addEventListener('change', () => {
+    const digital = $('order-item-kind').value === 'digital';
+    $('order-item-qty').disabled = digital;
+    if (digital) $('order-item-qty').value = '1';
+  });
+  $('order-item-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const p = state.photos[state.orderItemIndex];
+    if (!p || !state.orders) return;
+    const value = $('order-item-kind').value;
+    const qty = Math.trunc(Number($('order-item-qty').value) || 0);
+    const digital = value === 'digital';
+    if (!digital && (qty < 1 || qty > orderRules.MAX_QTY)) {
+      $('order-item-error').textContent = T('orderQtyHint');
+      return;
+    }
+    const sizeKey = digital ? '' : value.slice('print:'.length);
+    state.orderCart = orderRules.addItem(state.orderCart, { imageId: p.id, kind: digital ? 'digital' : 'print', sizeKey, quantity: digital ? 1 : qty });
+    state.orderKey = '';
+    $('order-item').close();
+    $('order-done').hidden = true;
+    $('order-cart-wrap').hidden = false;
+    void refreshOrderQuote();
+    toast(T('orderItemAdd'));
+    $('order-error').textContent = '';
+  });
+
+  function renderOrderCart() {
+    const list = $('order-cart-list');
+    const cart = state.orderCart;
+    const quote = state.orderQuote;
+    $('order-cart-empty').hidden = cart.length > 0;
+    list.replaceChildren(...cart.map((item, i) => {
+      const li = document.createElement('li');
+      const server = quote && quote.items && quote.items[i];
+      const sizeKey = item.sizeKey;
+      let sizeText = T('orderDigital');
+      if (item.kind !== 'digital') {
+        const found = ((state.orders && state.orders.sizes) || []).find(s => s.key === sizeKey);
+        sizeText = found ? found.label : sizeKey;
+      }
+      const text = document.createElement('span');
+      const name = server && server.filename ? `#${item.imageId.slice(-4)} ${server.filename}` : `${orderPhotoLabel(item.imageId)} · ${sizeText}`;
+      text.textContent = server
+        ? T('orderLine', { p0: name, p1: sizeText, p2: item.quantity, p3: orderRules.formatVnd(server.lineTotal) })
+        : `${name} × ${item.quantity}`;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn';
+      rm.textContent = T('orderRemove');
+      rm.addEventListener('click', () => {
+        state.orderCart = orderRules.removeItem(state.orderCart, i);
+        state.orderKey = '';
+        state.orderQuote = null;
+        $('order-error').textContent = '';
+        void refreshOrderQuote();
+      });
+      li.append(text, rm);
+      return li;
+    }));
+    $('order-total').textContent = quote && cart.length ? T('orderTotal', { p0: orderRules.formatVnd(quote.total) }) : '';
+  }
+
+  let orderQuoteSeq = 0;
+  async function refreshOrderQuote() {
+    const seq = ++orderQuoteSeq;
+    const items = orderRules.quoteItems(state.orderCart);
+    if (!items.length) { state.orderQuote = null; renderOrderCart(); return; }
+    renderOrderCart();
+    try {
+      const q = await api('/orders/quote', { method: 'POST', body: { items } });
+      if (seq !== orderQuoteSeq) return;
+      state.orderQuote = q;
+    } catch (err) {
+      if (seq !== orderQuoteSeq) return;
+      state.orderQuote = null;
+      if (!handled(err)) $('order-error').textContent = explain(err);
+    }
+    renderOrderCart();
+  }
+
+  function renderOrderStatus(order) {
+    const text = `${T(orderRules.statusKey(order.status))} · ${T(order.paid ? 'orderPaid' : 'orderUnpaid')}`;
+    $('order-status').textContent = T('orderStatusLine', { p0: order.code, p1: text });
+  }
+
+  function showOrderDone(order, payment) {
+    state.orderCode = order.code;
+    state.orderPayment = payment || null;
+    $('order-cart-wrap').hidden = true;
+    $('order-done').hidden = false;
+    $('order-done-text').textContent = T('orderDone');
+    $('order-code').textContent = T('orderCodeLabel', { p0: order.code });
+    const dl = $('order-payment');
+    const rows = orderRules.paymentLines(payment);
+    dl.replaceChildren(...rows.flatMap(line => {
+      const dt = document.createElement('dt');
+      dt.textContent = T(line.key);
+      const dd = document.createElement('dd');
+      dd.textContent = line.value;
+      dd.selectable = true;
+      return [dt, dd];
+    }));
+    const canvas = $('order-qr');
+    const ctx = canvas.getContext('2d');
+    const ok = payment && orderRules.drawQr(ctx, payment.qr, 4);
+    canvas.hidden = !ok;
+    canvas.setAttribute('aria-label', T('orderQrAlt', { p0: order.code }));
+    $('order-qr-failed').hidden = ok;
+    if (!ok) $('order-qr-failed').textContent = T('orderQrFailed');
+    renderOrderStatus(order);
+  }
+
+  function showOrderCart() {
+    $('order-done').hidden = true;
+    $('order-cart-wrap').hidden = false;
+    renderOrderCart();
+  }
+
+  async function loadOrder(code, quiet) {
+    const errEl = quiet ? $('order-lookup-error') : $('order-lookup-error');
+    try {
+      const res = await api(`/orders/${encodeURIComponent(code)}`);
+      saveOrderCode(res.order.code);
+      $('order-lookup-error').textContent = '';
+      showOrderDone(res.order, res.payment);
+      return true;
+    } catch (err) {
+      if (err.status === 404) {
+        if (quiet) saveOrderCode('');
+        else errEl.textContent = T('err.orderNotFound');
+      } else if (!handled(err)) {
+        errEl.textContent = explain(err);
+      }
+      return false;
+    }
+  }
+
+  $('order-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (state.orderBusy) return;
+    const errEl = $('order-error');
+    if (!state.orderCart.length) { errEl.textContent = T('orderCartRequired'); return; }
+    const customer = { name: $('order-name').value, phone: $('order-phone').value, email: $('order-email').value, note: $('order-note').value };
+    const check = orderRules.validateCustomer(customer);
+    if (!check.ok) { errEl.textContent = T(check.errorKey); return; }
+    if (!state.orderKey) state.orderKey = orderRules.newKey(typeof crypto !== 'undefined' ? crypto : null);
+    const button = $('order-submit');
+    state.orderBusy = true;
+    button.disabled = true;
+    button.textContent = T('orderSending');
+    errEl.textContent = '';
+    try {
+      const res = await api('/orders', { method: 'POST', body: orderRules.payload(state.orderCart, customer, state.orderKey) });
+      saveOrderCode(res.order.code);
+      state.orderKey = '';
+      state.orderCart = [];
+      state.orderQuote = null;
+      state.orderBusy = false;
+      $('order-lookup-code').value = res.order.code;
+      showOrderDone(res.order, res.payment);
+      renderOrderCart();
+      toast(T('orderLookupSaved'));
+    } catch (err) {
+      if (!handled(err)) errEl.textContent = explain(err);
+    } finally {
+      state.orderBusy = false;
+      button.disabled = false;
+      button.textContent = T('ord.submit');
+    }
+  });
+
+  $('order-status-refresh').addEventListener('click', () => {
+    if (state.orderCode) void loadOrder(state.orderCode, false);
+  });
+  $('order-new').addEventListener('click', () => {
+    state.orderCode = '';
+    state.orderPayment = null;
+    state.orderCart = [];
+    state.orderQuote = null;
+    state.orderKey = '';
+    saveOrderCode('');
+    $('order-lookup-code').value = '';
+    $('order-lookup-error').textContent = '';
+    showOrderCart();
+  });
+  $('order-lookup-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = $('order-lookup-code').value.trim().toUpperCase();
+    if (!code) { $('order-lookup-error').textContent = T('orderLookupMissing'); return; }
+    void loadOrder(code, false);
+  });
 
   setInterval(touchPresence, insights.PRESENCE_EVERY);
 

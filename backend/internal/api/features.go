@@ -74,6 +74,14 @@ func (s *Server) featureRoutes(mux *http.ServeMux) {
 			"PUT /v1/me/album-branding/cover", "DELETE /v1/me/album-branding/cover",
 			"GET /v1/shares/{shareID}/receipts", "POST /v1/shares/{shareID}/receipts/{receiptID}/reopen",
 			"GET /v1/shares/{shareID}/receipt/pdf",
+			"GET /v1/me/photo-orders", "PUT /v1/me/photo-orders",
+			"GET /v1/sessions/{sessionID}/photo-orders",
+			"GET /v1/shares/{shareID}/photo-orders", "GET /v1/shares/{shareID}/photo-orders/{orderID}",
+			"POST /v1/shares/{shareID}/photo-orders/{orderID}/status",
+			"PUT /v1/shares/{shareID}/photo-orders/{orderID}/paid",
+			"GET /v1/shares/{shareID}/photo-orders/{orderID}/lab.zip",
+			"GET /v1/shares/{shareID}/photo-orders/{orderID}/sheet.csv",
+			"GET /v1/shares/{shareID}/photo-orders/{orderID}/sheet.pdf",
 			"POST /v1/leak-trace")
 	}
 	if s.albumLayout != nil {
@@ -387,6 +395,7 @@ func (s *Server) SetGallery(d gallery.Deps, objects ObjectStore) error {
 		}
 		d.Render, d.Fetch = g.render, g.fetch
 		d.Open = s.galleryOpener(files)
+		d.Print = newGalleryPrinter(s.store, files.Ref, files, exportLUTs{s.presets}).print
 	}
 	h, err := gallery.New(d)
 	if err != nil {

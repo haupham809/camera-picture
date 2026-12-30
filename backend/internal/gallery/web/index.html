@@ -90,6 +90,51 @@
 <p id="receipt-error" class="error" role="alert"></p>
 </form>
 </section>
+<section id="orders" class="orders" aria-labelledby="orders-title" hidden>
+<h2 id="orders-title">{{ord.title}}</h2>
+<p id="orders-intro">{{ord.intro}}</p>
+<p id="orders-message" class="hint" hidden></p>
+<div id="order-cart-wrap">
+<h3>{{ord.cartTitle}}</h3>
+<ul id="order-cart-list"></ul>
+<p id="order-cart-empty" class="hint">{{ord.cartEmpty}}</p>
+<p id="order-total" class="order-total" role="status"></p>
+<form id="order-form" novalidate>
+<label for="order-name">{{ord.name}}</label>
+<input id="order-name" type="text" maxlength="60" autocomplete="name">
+<label for="order-phone">{{ord.phone}}</label>
+<input id="order-phone" type="tel" maxlength="20" autocomplete="tel">
+<label for="order-email">{{ord.email}}</label>
+<input id="order-email" type="email" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false">
+<label for="order-note">{{ord.note}}</label>
+<textarea id="order-note" rows="2" maxlength="500"></textarea>
+<p id="order-contact-hint" class="hint">{{ord.contactHint}}</p>
+<p id="order-error" class="error" role="alert"></p>
+<button id="order-submit" class="btn primary" type="submit">{{ord.submit}}</button>
+</form>
+</div>
+<div id="order-done" hidden>
+<p id="order-done-text" role="status"></p>
+<p id="order-code" class="order-code"></p>
+<dl id="order-payment" class="order-payment"></dl>
+<canvas id="order-qr" class="order-qr" width="260" height="260" role="img" aria-label="{{ord.qrLabel}}"></canvas>
+<p id="order-qr-failed" class="hint" hidden></p>
+<p id="order-bank-hint" class="hint">{{ord.bankHint}}</p>
+<p id="order-status" role="status"></p>
+<div class="receipt-actions">
+<button id="order-status-refresh" class="btn" type="button">{{ord.refreshStatus}}</button>
+<button id="order-new" class="btn" type="button">{{ord.newOrder}}</button>
+</div>
+</div>
+<form id="order-lookup-form" novalidate>
+<label for="order-lookup-code">{{ord.lookupLabel}}</label>
+<div class="order-lookup-row">
+<input id="order-lookup-code" type="text" maxlength="12" autocapitalize="characters" spellcheck="false" placeholder="{{ord.lookupPh}}">
+<button id="order-lookup" class="btn" type="submit">{{ord.lookupBtn}}</button>
+</div>
+<p id="order-lookup-error" class="error" role="alert"></p>
+</form>
+</section>
 <button id="live-new" class="live-new" type="button" role="status" aria-live="polite" hidden></button>
 <main>
 <ul id="grid" aria-label="{{grid.label}}"></ul>
@@ -119,6 +164,7 @@
 <button id="prev" class="icon" type="button" aria-label="{{viewer.prev}}"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
 <button id="fav" class="btn heart" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-heart"/></svg>{{viewer.fav}}</button>
 <button id="notes-toggle" class="btn" type="button" aria-expanded="false" aria-controls="notes"><svg aria-hidden="true"><use href="#i-note"/></svg>{{viewer.notes}} <span id="notes-count"></span></button>
+<button id="order-one" class="btn" type="button" hidden>{{viewer.order}}</button>
 <button id="next" class="icon" type="button" aria-label="{{viewer.next}}"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
 </div>
 <section id="notes" aria-labelledby="notes-title">
@@ -162,6 +208,21 @@
 <p id="present-status" role="status"></p>
 <button id="present-next" class="icon" type="button" aria-label="{{present.next}}"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
 </div>
+</dialog>
+<dialog id="order-item" aria-labelledby="order-item-title">
+<form id="order-item-form">
+<h2 id="order-item-title" tabindex="-1">{{ord.addTitle}}</h2>
+<p id="order-item-photo"></p>
+<label for="order-item-kind">{{ord.kind}}</label>
+<select id="order-item-kind"></select>
+<label for="order-item-qty">{{ord.qty}}</label>
+<input id="order-item-qty" type="number" min="1" max="50" value="1" inputmode="numeric">
+<p id="order-item-error" class="error" role="alert"></p>
+<div class="confirm-actions">
+<button id="order-item-cancel" class="btn" type="button">{{ord.cancel}}</button>
+<button id="order-item-add" class="btn primary" type="submit">{{ord.add}}</button>
+</div>
+</form>
 </dialog>
 <p id="toast" class="toast" role="status"></p>
 <script>/*APP_JS*/</script>

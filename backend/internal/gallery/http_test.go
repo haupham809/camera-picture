@@ -57,6 +57,7 @@ type env struct {
 	opens     int
 	h         *Handler
 	fetch     func() ([]byte, error)
+	printFn   func(PrintRequest) ([]byte, error)
 }
 
 // newEnv dựng server HTTP thật. Danh tính chủ album lấy từ header X-User: việc xác
@@ -103,6 +104,15 @@ func newEnvWithKeys(t *testing.T, f fixture, receiptKey []byte, oldKeys [][]byte
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			return e.fetch()
+		},
+		Print: func(_ context.Context, req PrintRequest) ([]byte, error) {
+			e.mu.Lock()
+			fn := e.printFn
+			e.mu.Unlock()
+			if fn == nil {
+				return nil, errors.New("chưa nối đường dựng ảnh in")
+			}
+			return fn(req)
 		},
 		Render: func(ctx context.Context, req RenderRequest) ([]byte, error) {
 			if e.renderCtx != nil {

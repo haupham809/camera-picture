@@ -55,6 +55,10 @@ type Deps struct {
 	// đó. Hàm này là nil thì link cho tải ảnh bị từ chối lúc tạo.
 	Open func(ctx context.Context, ownerID, imageID string, tier protocol.AssetTier) (io.ReadCloser, error)
 
+	// Print dựng một ảnh in cho gói lab: đúng tỉ lệ cỡ in, không đóng dấu. Nil thì
+	// gói lab trả 501 not_configured.
+	Print func(ctx context.Context, req PrintRequest) ([]byte, error)
+
 	// TraceKey là khoá HMAC để suy ra mã truy vết vô hình cho từng link. Rỗng là tắt
 	// nhúng dấu và tắt luôn endpoint xác minh. Đặt tối thiểu 16 byte.
 	TraceKey []byte
@@ -94,6 +98,12 @@ const (
 	AccessManage = "manage"
 )
 
+// PrintRequest là một ảnh trong gói lab: cắt về đúng tỉ lệ cỡ in, không đóng dấu.
+type PrintRequest struct {
+	OwnerID, ImageID  string
+	WidthMM, HeightMM int
+}
+
 type RenderRequest struct {
 	OwnerID, ImageID string
 	Tier             protocol.AssetTier
@@ -126,6 +136,8 @@ type Handler struct {
 	traceSlots chan struct{}
 	// "Khách đang xem" sống trong RAM của tiến trình, không ghi DB.
 	presence *presenceBoard
+	// Gói lab: giới hạn số ZIP cùng lúc theo tiến trình và theo đơn (như ZIP album).
+	lab labSlots
 }
 
 // New kiểm tra cấu hình ngay lúc khởi động: một origin sai chính tả sẽ chỉ hiện ra
@@ -153,7 +165,7 @@ func New(d Deps) (*Handler, error) {
 	h := &Handler{d: d, base: base, origins: map[string]bool{}, csrf: http.NewCrossOriginProtection(),
 		zips: zipSlots{byShare: map[string]int{}}, stall: writeStall,
 		trace: traceLimiter{hits: map[string]traceHit{}}, traceSlots: make(chan struct{}, traceConcurrency),
-		presence: newPresenceBoard()}
+		presence: newPresenceBoard(), lab: newLabSlots()}
 	var list []string
 	for _, o := range d.ImageOrigins {
 		n, err := normalizeOrigin(o)
@@ -213,6 +225,16 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/shares/{shareID}/receipts", h.owner(AccessRead, h.receipts))
 	mux.HandleFunc("POST /v1/shares/{shareID}/receipts/{receiptID}/reopen", h.owner(AccessManage, h.reopenReceipt))
 	mux.HandleFunc("GET /v1/shares/{shareID}/receipt/pdf", h.owner(AccessRead, h.ownerReceiptPDF))
+	mux.HandleFunc("GET /v1/me/photo-orders", h.owner(AccessRead, h.getOrderSettings))
+	mux.HandleFunc("PUT /v1/me/photo-orders", h.owner(AccessManage, h.putOrderSettings))
+	mux.HandleFunc("GET /v1/sessions/{sessionID}/photo-orders", h.owner(AccessRead, h.sessionOrders))
+	mux.HandleFunc("GET /v1/shares/{shareID}/photo-orders", h.owner(AccessRead, h.shareOrders))
+	mux.HandleFunc("GET /v1/shares/{shareID}/photo-orders/{orderID}", h.owner(AccessRead, h.orderDetail))
+	mux.HandleFunc("POST /v1/shares/{shareID}/photo-orders/{orderID}/status", h.owner(AccessManage, h.setOrderStatus))
+	mux.HandleFunc("PUT /v1/shares/{shareID}/photo-orders/{orderID}/paid", h.owner(AccessManage, h.setOrderPaid))
+	mux.HandleFunc("GET /v1/shares/{shareID}/photo-orders/{orderID}/lab.zip", h.owner(AccessRead, h.orderLabZip))
+	mux.HandleFunc("GET /v1/shares/{shareID}/photo-orders/{orderID}/sheet.csv", h.owner(AccessRead, h.orderSheetCSV))
+	mux.HandleFunc("GET /v1/shares/{shareID}/photo-orders/{orderID}/sheet.pdf", h.owner(AccessRead, h.orderSheetPDF))
 	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(AccessRead, h.getLogo))
 	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(AccessManage, h.putLogo))
 	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(AccessManage, h.deleteLogo))
@@ -242,6 +264,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /g/{token}/submission", h.public(h.submit))
 	mux.HandleFunc("POST /g/{token}/receipt", h.public(h.confirmReceipt))
 	mux.HandleFunc("GET /g/{token}/receipt/pdf", h.public(h.guestReceiptPDF))
+	mux.HandleFunc("POST /g/{token}/orders/quote", h.public(h.quoteOrder))
+	mux.HandleFunc("POST /g/{token}/orders", h.public(h.createOrder))
+	mux.HandleFunc("GET /g/{token}/orders/{code}", h.public(h.guestOrder))
 	mux.HandleFunc("POST /g/{token}/insights", h.public(h.recordInsights))
 	mux.HandleFunc("POST /g/{token}/presence", h.public(h.presencePing))
 	// Bắt mọi thứ còn lại dưới /g/, nếu không 404 mặc định của mux sẽ thiếu các header
@@ -288,6 +313,7 @@ type createRequest struct {
 	Selection     *selectionRequest     `json:"selection"`
 	Live          bool                  `json:"live"`
 	Receipt       bool                  `json:"receipt"`
+	Orders        bool                  `json:"orders"`
 }
 
 type createResponse struct {
@@ -336,6 +362,7 @@ type sharePayload struct {
 
 	Receipt        bool            `json:"receipt,omitempty"`
 	ReceiptSummary *receiptSummary `json:"receiptSummary,omitempty"`
+	Orders         bool            `json:"orders,omitempty"`
 
 	Selection  *selectionPayload  `json:"selection,omitempty"`
 	Submission *submissionSummary `json:"submission,omitempty"`
@@ -354,6 +381,7 @@ func (h *Handler) listShares(w http.ResponseWriter, r *http.Request, uid string)
 			MinRating: s.MinRating, FlaggedOnly: s.FlaggedOnly, ShowFilenames: s.ShowFilenames,
 			Graded: s.Graded, Watermark: s.Watermark, HasLogo: s.Logo != nil, WatermarkLogo: toLogoPayload(s.Logo),
 			AllowDownload: s.AllowDownload, Live: s.Live, Receipt: s.Receipt, ReceiptSummary: toReceiptSummary(s.ReceiptSummary),
+			Orders:     s.Orders,
 			PhotoCount: s.Photos, FavouriteCount: s.Favourites, CommentCount: s.Comments,
 			Selection: toSelectionPayload(s.Share), Submission: toSubmissionSummary(s.Submission),
 		})
@@ -484,6 +512,9 @@ func (h *Handler) info(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if err := h.receiptInfo(r.Context(), sh, out); err != nil {
+		return err
+	}
+	if err := h.ordersInfo(r.Context(), sh, out); err != nil {
 		return err
 	}
 	respond(w, http.StatusOK, out)
@@ -868,7 +899,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 	case errors.Is(err, ErrStorageOffline):
 		fail(w, http.StatusServiceUnavailable, codeStorageOffline, ErrStorageOffline.Error())
-	case errors.Is(err, errTraceOff), errors.Is(err, errReceiptKeyMiss):
+	case errors.Is(err, errTraceOff), errors.Is(err, errReceiptKeyMiss), errors.Is(err, errOrderPrintOff):
 		fail(w, http.StatusNotImplemented, protocol.ErrCodeNotConfigured, err.Error())
 	case errors.Is(err, ErrLocked):
 		fail(w, http.StatusUnauthorized, codePasswordRequired, ErrLocked.Error())
@@ -878,6 +909,10 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, err.Error())
 	case errors.Is(err, errDownloadOff), errors.Is(err, ErrSelectionOff):
 		fail(w, http.StatusForbidden, protocol.ErrCodeForbidden, err.Error())
+	case errors.Is(err, ErrOrdersClosed):
+		fail(w, http.StatusConflict, codePhotoOrdersClosed, ErrOrdersClosed.Error())
+	case errors.Is(err, ErrOrderState):
+		fail(w, http.StatusConflict, codePhotoOrderState, ErrOrderState.Error())
 	case errors.Is(err, ErrSelectionLocked):
 		fail(w, http.StatusConflict, codeSelectionLocked, ErrSelectionLocked.Error())
 	case errors.Is(err, ErrReceiptExists):

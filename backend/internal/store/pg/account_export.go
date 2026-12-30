@@ -138,6 +138,26 @@ var exportSections = []exportSection{
 		SELECT gi.share_id AS "shareId", gi.image_id AS "imageId", gi.opens, gi.reopen,
 		       gi.dwell_ms AS "dwellMs", gi.updated_at AS "updatedAt"
 		FROM gallery_insights gi JOIN gallery_shares g ON g.id = gi.share_id WHERE g.owner_id = $1`)},
+	{"photoOrderSettings", true, exportRow(`
+		SELECT enabled, sizes, digital_price AS "digitalPrice", bank_bin AS "bankBin",
+		       bank_account AS "bankAccount", bank_account_name AS "bankAccountName", message,
+		       updated_at AS "updatedAt"
+		FROM photo_order_settings WHERE user_id = $1`)},
+	{"photoOrders", false, exportRow(`
+		SELECT o.id, o.code, o.share_id AS "shareId", o.customer_name AS "customerName",
+		       o.customer_phone AS "customerPhone", o.customer_email AS "customerEmail",
+		       o.customer_note AS "customerNote", o.total, o.status, o.paid, o.paid_at AS "paidAt",
+		       o.history, o.created_at AS "createdAt", o.updated_at AS "updatedAt"
+		FROM photo_orders o JOIN gallery_shares g ON g.id = o.share_id
+		WHERE g.owner_id = $1 ORDER BY o.created_at, o.id`)},
+	{"photoOrderItems", false, exportRow(`
+		SELECT i.order_id AS "orderId", i.position, i.image_id AS "imageId", i.filename, i.kind,
+		       i.size_key AS "sizeKey", i.size_label AS "sizeLabel", i.width_mm AS "widthMm",
+		       i.height_mm AS "heightMm", i.quantity, i.unit_price AS "unitPrice", i.line_total AS "lineTotal"
+		FROM photo_order_items i
+		JOIN photo_orders o ON o.id = i.order_id
+		JOIN gallery_shares g ON g.id = o.share_id
+		WHERE g.owner_id = $1 ORDER BY i.order_id, i.position`)},
 	{"clientReceipts", false, exportRow(`
 		SELECT r.id, r.share_id AS "shareId", r.name, r.note, r.confirmed_at AS "confirmedAt",
 		       r.reopened_at AS "reopenedAt", r.photo_count AS "photoCount", r.photos,
