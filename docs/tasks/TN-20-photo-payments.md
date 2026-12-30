@@ -7,7 +7,7 @@
 | Đợt | 7 — thương mại hoá trực tiếp |
 | Migration được cấp | `0050_photo_payments.sql` |
 | Vùng file chính | backend/internal/gallery (orders) + gói đối soát mới, api, mobile khu đơn ảnh, preview tests |
-| Pull request | — |
+| Pull request | #57 |
 
 ## Vì sao
 
