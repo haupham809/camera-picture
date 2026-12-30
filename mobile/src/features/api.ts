@@ -349,6 +349,8 @@ export interface PhotoOrder {
   status: PhotoOrderStatus;
   paid: boolean;
   paidAt?: string;
+  /** Số tiền thực nhận ghi từ đối soát chuyển khoản; vắng khi chưa có hoặc xác nhận tay. */
+  paidAmount?: number;
   total: number;
   currency: string;
   customer: PhotoOrderCustomer;
@@ -442,6 +444,72 @@ export interface BookingConvertResult {
   client: Client;
   session: Session;
   created: boolean;
+}
+
+// --- đối soát chuyển khoản (TN-20) ---
+
+export type PaymentSource = 'csv' | 'webhook';
+export type PaymentMatchStatus = 'unmatched' | 'ambiguous' | 'underpaid' | 'matched' | 'duplicate';
+export type PaymentImportOutcome = 'matched' | 'underpaid' | 'ambiguous' | 'not_found' | 'duplicate' | 'invalid';
+export type PaymentListFilter = 'all' | 'unmatched' | 'matched' | 'duplicate';
+
+export interface PaymentTransaction {
+  id: string;
+  source: PaymentSource;
+  externalId: string;
+  amount: number;
+  content: string;
+  occurredAt: string;
+  matchStatus: PaymentMatchStatus;
+  orderId?: string;
+  orderCode?: string;
+  matchMethod?: 'auto' | 'manual' | '';
+  matchedAt?: string;
+  createdAt: string;
+}
+
+export interface PaymentImportRow {
+  line: number;
+  status: PaymentImportOutcome;
+  reason?: string;
+  externalId?: string;
+  amount?: number;
+  occurredAt?: string;
+  content?: string;
+  orderId?: string;
+  orderCode?: string;
+  orderTotal?: number;
+  paymentId?: string;
+  message?: string;
+  /** Xem trước: sẽ ghi mới; áp dụng: đã ghi mới. */
+  wouldImport?: boolean;
+}
+
+export interface PaymentImportResult {
+  dryRun: boolean;
+  applied: boolean;
+  rows: PaymentImportRow[];
+  total: number;
+  matched: number;
+  underpaid: number;
+  ambiguous: number;
+  notFound: number;
+  duplicate: number;
+  invalid: number;
+  imported: number;
+  skipped: number;
+}
+
+/** Đơn còn chờ thanh toán của studio, dùng khi gắn thủ công. */
+export interface PaymentAwaitingOrder {
+  id: string;
+  code: string;
+  shareId: string;
+  total: number;
+  status: PhotoOrderStatus;
+  paid: boolean;
+  customerName: string;
+  createdAt: string;
 }
 
 export interface ReceiptSummary {
@@ -717,6 +785,44 @@ export function createFeaturesApi(request: FeatureRequest) {
     /** Xác nhận đã nhận tiền THỦ CÔNG; app không tự đối soát ngân hàng. */
     setPhotoOrderPaid: (shareId: string, orderId: string, paid: boolean) =>
       request<PhotoOrder>('PUT', `/v1/shares/${seg(shareId)}/photo-orders/${seg(orderId)}/paid`, { paid }),
+
+    /** Giao dịch đã nhập của studio, mới nhất theo thời điểm giao dịch trước. */
+    listPhotoPayments: async (filter: PaymentListFilter = 'all'): Promise<PaymentTransaction[]> => {
+      const q = filter && filter !== 'all' ? `?status=${encodeURIComponent(filter)}` : '';
+      const res = await request<{ payments?: PaymentTransaction[] | null }>('GET', `/v1/me/photo-payments${q}`);
+      return res.payments ?? [];
+    },
+
+    /** Nhập sao kê CSV: apply=false là xem trước, apply=true mới ghi và khớp đơn. */
+    importPhotoPayments: async (csv: string, apply: boolean): Promise<PaymentImportResult> => {
+      const res = await request<Partial<PaymentImportResult> | null>('POST', '/v1/me/photo-payments/import', { csv, apply });
+      return {
+        dryRun: res?.dryRun ?? !apply,
+        applied: res?.applied ?? apply,
+        rows: res?.rows ?? [],
+        total: Number(res?.total) || 0,
+        matched: Number(res?.matched) || 0,
+        underpaid: Number(res?.underpaid) || 0,
+        ambiguous: Number(res?.ambiguous) || 0,
+        notFound: Number(res?.notFound) || 0,
+        duplicate: Number(res?.duplicate) || 0,
+        invalid: Number(res?.invalid) || 0,
+        imported: Number(res?.imported) || 0,
+        skipped: Number(res?.skipped) || 0,
+      };
+    },
+
+    /** Gắn thủ công giao dịch vào đơn đang chờ của studio. */
+    matchPhotoPayment: (paymentId: string, orderId: string) =>
+      request<{ payment: PaymentTransaction; order: PhotoOrder }>(
+        'POST', `/v1/me/photo-payments/${seg(paymentId)}/match`, { orderId },
+      ),
+
+    /** Đơn còn chờ thanh toán của studio (chọn khi gắn thủ công). */
+    listPhotoPaymentOrders: async (): Promise<PaymentAwaitingOrder[]> => {
+      const res = await request<{ orders?: PaymentAwaitingOrder[] | null }>('GET', '/v1/me/photo-payments/orders');
+      return res.orders ?? [];
+    },
 
     /** Logo studio hiện tại của tài khoản, `null` khi chưa tải lên. */
     getWatermarkLogo: async (): Promise<WatermarkLogoInfo | null> => {

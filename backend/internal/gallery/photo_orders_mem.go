@@ -15,6 +15,10 @@ func cloneOrder(o PhotoOrder) PhotoOrder {
 		t := *o.PaidAt
 		c.PaidAt = &t
 	}
+	if o.PaidAmount != nil {
+		v := *o.PaidAmount
+		c.PaidAmount = &v
+	}
 	return c
 }
 
@@ -213,6 +217,16 @@ func (m *MemRepo) SetPhotoOrderPaid(_ context.Context, ownerID, shareID, orderID
 				}
 			} else {
 				o.PaidAt = nil
+				o.PaidAmount = nil
+				// Gỡ luôn giao dịch đối soát đã gắn để hai phía không lệch nhau.
+				for i := range m.payments[ownerID] {
+					p := &m.payments[ownerID][i]
+					if p.OrderID == orderID {
+						p.MatchStatus = PaymentUnmatched
+						p.OrderID, p.OrderCode, p.MatchMethod = "", "", ""
+						p.MatchedAt = nil
+					}
+				}
 			}
 			o.UpdatedAt = at
 		}

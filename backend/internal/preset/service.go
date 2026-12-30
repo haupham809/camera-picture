@@ -58,6 +58,10 @@ func (s *Service) List(ctx context.Context, userID string) ([]Preset, error) {
 	return s.repo.List(ctx, userID)
 }
 
+func (s *Service) ListStudio(ctx context.Context, ownerID string) ([]Preset, error) {
+	return s.repo.ListStudio(ctx, ownerID)
+}
+
 func (s *Service) Create(ctx context.Context, userID, name, cube string) (Preset, error) {
 	l, err := Convert(cube)
 	if err != nil {
@@ -81,19 +85,26 @@ func (s *Service) CreateBasic(ctx context.Context, userID, name string, basic ma
 // overrides: giá trị lạ bị từ chối thay vì kẹp êm, để app và server không hiểu
 // khác nhau về cái người dùng tưởng đã lưu.
 func (s *Service) CreateLook(ctx context.Context, userID, name string, basic map[string]float64, curves ToneCurves) (Preset, error) {
+	if err := validateLook(basic, curves); err != nil {
+		return Preset{}, err
+	}
+	return s.create(ctx, userID, name, maps.Clone(basic), cloneCurves(curves), LUT{})
+}
+
+func validateLook(basic map[string]float64, curves ToneCurves) error {
 	if len(basic) == 0 && len(curves.Master) == 0 && len(curves.Red) == 0 &&
 		len(curves.Green) == 0 && len(curves.Blue) == 0 {
-		return Preset{}, fmt.Errorf("%w: chưa có chỉnh màu nào để lưu", ErrInvalid)
+		return fmt.Errorf("%w: chưa có chỉnh màu nào để lưu", ErrInvalid)
 	}
 	for k, v := range basic {
 		// Từ chối thay vì bỏ qua: khoá lạ nghĩa là app và server hiểu khác nhau, và
 		// lưu êm một nửa thì người dùng chỉ thấy preset "ra màu khác".
 		lo, hi, ok := adjust.Range(k)
 		if !ok {
-			return Preset{}, fmt.Errorf("%w: không có thanh chỉnh %q", ErrInvalid, k)
+			return fmt.Errorf("%w: không có thanh chỉnh %q", ErrInvalid, k)
 		}
 		if math.IsNaN(v) || v < lo || v > hi {
-			return Preset{}, fmt.Errorf("%w: %s phải nằm trong khoảng %g..%g", ErrInvalid, k, lo, hi)
+			return fmt.Errorf("%w: %s phải nằm trong khoảng %g..%g", ErrInvalid, k, lo, hi)
 		}
 	}
 	for label, pts := range map[string][][2]float64{
@@ -101,14 +112,18 @@ func (s *Service) CreateLook(ctx context.Context, userID, name string, basic map
 		"toneCurveGreen": curves.Green, "toneCurveBlue": curves.Blue,
 	} {
 		if err := adjust.ValidateToneCurve(pts); err != nil {
-			return Preset{}, fmt.Errorf("%w: %s không hợp lệ (cần 2..%d điểm trong [0,1], x tăng dần)",
+			return fmt.Errorf("%w: %s không hợp lệ (cần 2..%d điểm trong [0,1], x tăng dần)",
 				ErrInvalid, label, adjust.MaxToneCurvePoints)
 		}
 	}
-	return s.create(ctx, userID, name, maps.Clone(basic), ToneCurves{
-		Master: slices.Clone(curves.Master), Red: slices.Clone(curves.Red),
-		Green: slices.Clone(curves.Green), Blue: slices.Clone(curves.Blue),
-	}, LUT{})
+	return nil
+}
+
+func cloneCurves(c ToneCurves) ToneCurves {
+	return ToneCurves{
+		Master: slices.Clone(c.Master), Red: slices.Clone(c.Red),
+		Green: slices.Clone(c.Green), Blue: slices.Clone(c.Blue),
+	}
 }
 
 func (s *Service) create(ctx context.Context, userID, name string, basic map[string]float64, c ToneCurves, l LUT) (Preset, error) {
@@ -118,7 +133,7 @@ func (s *Service) create(ctx context.Context, userID, name string, basic map[str
 	}
 	now := s.clock()
 	p := Preset{
-		ID: ids.New(), UserID: userID, Name: name, Basic: basic,
+		ID: ids.New(), UserID: userID, Scope: ScopePersonal, Name: name, Basic: basic,
 		ToneCurve: c.Master, ToneCurveRed: c.Red, ToneCurveGreen: c.Green, ToneCurveBlue: c.Blue,
 		Version: protocol.PresetVersion, CreatedAt: now, UpdatedAt: now,
 	}
@@ -126,6 +141,101 @@ func (s *Service) create(ctx context.Context, userID, name string, basic map[str
 		return Preset{}, err
 	}
 	return p, nil
+}
+
+// CreateStudio tạo preset LUT trong thư viện studio (đăng ngay, không có trạng thái nháp).
+func (s *Service) CreateStudio(ctx context.Context, ownerID, name, cube string) (Preset, error) {
+	l, err := Convert(cube)
+	if err != nil {
+		return Preset{}, err
+	}
+	return s.createStudio(ctx, ownerID, name, nil, ToneCurves{}, l)
+}
+
+// CreateStudioLook tạo preset chỉnh màu (thanh và/hoặc đường cong) trong thư viện studio.
+func (s *Service) CreateStudioLook(ctx context.Context, ownerID, name string, basic map[string]float64, curves ToneCurves) (Preset, error) {
+	if err := validateLook(basic, curves); err != nil {
+		return Preset{}, err
+	}
+	return s.createStudio(ctx, ownerID, name, maps.Clone(basic), cloneCurves(curves), LUT{})
+}
+
+func (s *Service) createStudio(ctx context.Context, ownerID, name string, basic map[string]float64, c ToneCurves, l LUT) (Preset, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return Preset{}, err
+	}
+	now := s.clock()
+	p := Preset{
+		ID: ids.New(), UserID: ownerID, Scope: ScopeStudio, Name: name, Basic: basic,
+		ToneCurve: c.Master, ToneCurveRed: c.Red, ToneCurveGreen: c.Green, ToneCurveBlue: c.Blue,
+		Version: protocol.PresetVersion, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateStudio(ctx, p, l, MaxStudioPresets, MaxStudioLUTBytes); err != nil {
+		return Preset{}, err
+	}
+	return p, nil
+}
+
+func (s *Service) RenameStudio(ctx context.Context, ownerID, id, name string) (Preset, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return Preset{}, err
+	}
+	return s.repo.UpdateStudio(ctx, ownerID, id, name, Preset{}, LUT{}, false, MaxStudioLUTBytes, s.clock())
+}
+
+// ReplaceStudio thay tên và nội dung LUT của preset studio.
+func (s *Service) ReplaceStudio(ctx context.Context, ownerID, id, name, cube string) (Preset, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return Preset{}, err
+	}
+	l, err := Convert(cube)
+	if err != nil {
+		return Preset{}, err
+	}
+	return s.replaceStudio(ctx, ownerID, id, name, nil, ToneCurves{}, l)
+}
+
+// ReplaceStudioLook thay tên và bộ chỉnh màu của preset studio.
+func (s *Service) ReplaceStudioLook(ctx context.Context, ownerID, id, name string, basic map[string]float64, curves ToneCurves) (Preset, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return Preset{}, err
+	}
+	if err := validateLook(basic, curves); err != nil {
+		return Preset{}, err
+	}
+	return s.replaceStudio(ctx, ownerID, id, name, maps.Clone(basic), cloneCurves(curves), LUT{})
+}
+
+func (s *Service) replaceStudio(ctx context.Context, ownerID, id, name string, basic map[string]float64, c ToneCurves, l LUT) (Preset, error) {
+	p := Preset{
+		Basic: basic, ToneCurve: c.Master, ToneCurveRed: c.Red,
+		ToneCurveGreen: c.Green, ToneCurveBlue: c.Blue, Version: protocol.PresetVersion,
+	}
+	return s.repo.UpdateStudio(ctx, ownerID, id, name, p, l, true, MaxStudioLUTBytes, s.clock())
+}
+
+func (s *Service) DeleteStudio(ctx context.Context, ownerID, id string) error {
+	return s.repo.DeleteStudio(ctx, ownerID, id, s.clock())
+}
+
+func (s *Service) Publish(ctx context.Context, ownerID, id string) (Preset, error) {
+	return s.repo.Publish(ctx, ownerID, id, s.clock(), MaxStudioPresets, MaxStudioLUTBytes)
+}
+
+func (s *Service) Unpublish(ctx context.Context, ownerID, id string) (Preset, error) {
+	return s.repo.Unpublish(ctx, ownerID, id, s.clock())
+}
+
+func (s *Service) LUTStudioTag(ctx context.Context, ownerID, id string) (string, error) {
+	return s.repo.LUTStudioTag(ctx, ownerID, id)
+}
+
+func (s *Service) LUTStudio(ctx context.Context, ownerID, id string) (LUT, error) {
+	return s.repo.LUTStudio(ctx, ownerID, id)
 }
 
 func (s *Service) Rename(ctx context.Context, userID, id, name string) (Preset, error) {

@@ -67,7 +67,7 @@ var exportSections = []exportSection{
 		SELECT id, manufacturer, model, firmware, transport, capabilities, last_seen_at AS "lastSeenAt"
 		FROM cameras WHERE user_id = $1 ORDER BY id`)},
 	{"presets", false, exportRow(`
-		SELECT id, name, version, body, hald_png IS NOT NULL AS "hasLut", created_at AS "createdAt",
+		SELECT id, name, scope, version, body, hald_png IS NOT NULL AS "hasLut", created_at AS "createdAt",
 		       updated_at AS "updatedAt", deleted_at AS "deletedAt"
 		FROM presets WHERE user_id = $1 ORDER BY created_at, id`)},
 	{"clients", false, exportRow(`
@@ -147,7 +147,7 @@ var exportSections = []exportSection{
 		SELECT o.id, o.code, o.share_id AS "shareId", o.customer_name AS "customerName",
 		       o.customer_phone AS "customerPhone", o.customer_email AS "customerEmail",
 		       o.customer_note AS "customerNote", o.total, o.status, o.paid, o.paid_at AS "paidAt",
-		       o.history, o.created_at AS "createdAt", o.updated_at AS "updatedAt"
+		       o.paid_amount AS "paidAmount", o.history, o.created_at AS "createdAt", o.updated_at AS "updatedAt"
 		FROM photo_orders o JOIN gallery_shares g ON g.id = o.share_id
 		WHERE g.owner_id = $1 ORDER BY o.created_at, o.id`)},
 	{"photoOrderItems", false, exportRow(`
@@ -180,6 +180,13 @@ var exportSections = []exportSection{
 		       deposit_reference AS "depositReference", history, client_id AS "clientId",
 		       session_id AS "sessionId", created_at AS "createdAt", updated_at AS "updatedAt"
 		FROM booking_requests WHERE user_id = $1 ORDER BY created_at, id`)},
+	{"photoPayments", false, exportRow(`
+		SELECT p.id, p.source, p.external_id AS "externalId", p.amount, p.content,
+		       p.occurred_at AS "occurredAt", p.match_status AS "matchStatus",
+		       p.order_id AS "orderId", o.code AS "orderCode", p.match_method AS "matchMethod",
+		       p.matched_at AS "matchedAt", p.created_at AS "createdAt"
+		FROM photo_payments p LEFT JOIN photo_orders o ON o.id = p.order_id
+		WHERE p.owner_id = $1 ORDER BY p.occurred_at, p.id`)},
 	{"clientReceipts", false, exportRow(`
 		SELECT r.id, r.share_id AS "shareId", r.name, r.note, r.confirmed_at AS "confirmedAt",
 		       r.reopened_at AS "reopenedAt", r.photo_count AS "photoCount", r.photos,

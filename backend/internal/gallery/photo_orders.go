@@ -216,9 +216,12 @@ type PhotoOrder struct {
 	Status         OrderStatus
 	Paid           bool
 	PaidAt         *time.Time
-	History        []OrderHistoryEntry
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// PaidAmount là số tiền thực nhận ghi từ đối soát chuyển khoản; nil khi chưa
+	// có hoặc khi studio tự xác nhận nhận tiền bằng tay.
+	PaidAmount *int64
+	History    []OrderHistoryEntry
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // OrderQuote là kết quả tính tiền phía máy chủ.

@@ -65,6 +65,8 @@ const (
 	ActionPresetCreate      Action = "preset.create"
 	ActionPresetDelete      Action = "preset.delete"
 	ActionStorageSelect     Action = "storage.select"
+	ActionPaymentImport     Action = "payment.import"
+	ActionPaymentMatch      Action = "payment.match"
 )
 
 // Event là một dòng nhật ký. TargetKind/TargetID trỏ tới đối tượng bị tác động

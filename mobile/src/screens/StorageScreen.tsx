@@ -25,6 +25,7 @@ import { StudioSection, type StudioActions } from './StudioSection';
 import { AlbumBrandingSection, type BrandingActions } from './AlbumBrandingSection';
 import { PhotoOrderSettingsSection, type PhotoOrderSettingsActions } from './PhotoOrderSettingsSection';
 import { BookingSection, type BookingActions } from './BookingSection';
+import { PhotoPaymentsSection, type PhotoPaymentsSectionActions } from './PhotoPaymentsSection';
 
 export interface DriveActions {
   /** Mở trang cho phép truy cập của Google. */
@@ -100,6 +101,7 @@ export function StorageScreen({
   branding,
   photoOrders,
   booking,
+  photoPayments,
   copyText,
   demo,
   about,
@@ -140,6 +142,8 @@ export function StorageScreen({
   photoOrders?: PhotoOrderSettingsActions;
   /** Khu đặt lịch chụp có cọc; vắng thì ẩn cả phần. */
   booking?: BookingActions;
+  /** Đối soát chuyển khoản (TN-20); vắng thì ẩn phần này. */
+  photoPayments?: PhotoPaymentsSectionActions;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
   copyText?: (text: string) => Promise<void>;
   /** null khi nền tảng không có máy ảnh giả. */
@@ -289,6 +293,7 @@ export function StorageScreen({
         {branding ? <AlbumBrandingSection branding={branding} /> : null}
         {photoOrders ? <PhotoOrderSettingsSection orders={photoOrders} /> : null}
         {booking ? <BookingSection booking={booking} /> : null}
+        {photoPayments ? <PhotoPaymentsSection payments={photoPayments} /> : null}
         {audit ? <AuditSection audit={audit} /> : null}
         {clients ? (
           <Card style={{ gap: spacing.md }}>

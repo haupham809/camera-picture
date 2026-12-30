@@ -23,7 +23,7 @@ type Factory func(t *testing.T) (repo preset.Repo, newUser func() string)
 var base = time.Date(2026, 8, 24, 10, 0, 0, 123456000, time.UTC)
 
 func mk(user, name string, at time.Time) preset.Preset {
-	return preset.Preset{ID: ids.New(), UserID: user, Name: name, Version: 1, CreatedAt: at, UpdatedAt: at}
+	return preset.Preset{ID: ids.New(), UserID: user, Scope: preset.ScopePersonal, Name: name, Version: 1, CreatedAt: at, UpdatedAt: at}
 }
 
 func same(a, b preset.Preset) bool { return reflect.DeepEqual(a, b) }

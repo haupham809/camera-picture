@@ -72,6 +72,9 @@ export function PhotoOrdersBlock({
               </Text>
             ))}
             <Text style={s.total}>{t('order_total_text', { p0: formatVnd(order.total) })}</Text>
+            {order.paidAmount !== undefined ? (
+              <Text style={s.caption}>{t('order_received_text', { p0: formatVnd(order.paidAmount) })}</Text>
+            ) : null}
             <View style={s.actions}>
               {nextOrderStatuses(order.status).map(to => (
                 <Button
