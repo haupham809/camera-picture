@@ -108,6 +108,7 @@ docs/offline-durable.md Hàng đợi đồng bộ bền trên đĩa, chống m�
 docs/english.md         Giao diện tiếng Anh: bảng chữ có kiểu, ngôn ngữ máy, trang album theo trình duyệt
 docs/delivery-receipt.md Biên nhận giao ảnh có chữ ký khách: snapshot, HMAC, PDF A4, giới hạn pháp lý
 docs/photo-orders.md    Bán ảnh & đặt in: giỏ khách, giá studio tự đặt, VietQR, gói lab ZIP, phiếu đơn
+docs/studio-live.md     Thành viên studio theo dõi buổi chụp trực tiếp: kênh SSE, quyền, giới hạn
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
 ```
@@ -317,6 +318,8 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   danh sách ảnh; server chốt snapshot lúc ký, ký HMAC-SHA256 và xuất PDF A4 có thương
   hiệu studio (bằng chứng nội bộ, không phải chữ ký số hợp pháp): [docs/delivery-receipt.md](docs/delivery-receipt.md).
 - **Bán ảnh & đặt in** — studio tự đặt giá cỡ in/bản số, bật `orders` trên link; khách thêm ảnh vào giỏ, tạm tính do máy chủ tính, nhận mã đơn + VietQR (EMVCo/Napas 247); studio đổi trạng thái, tự xác nhận nhận tiền, tải gói lab ZIP + phiếu CSV/PDF (không tự đối soát ngân hàng, chưa có cổng thanh toán): [docs/photo-orders.md](docs/photo-orders.md).
+- **Thành viên studio theo dõi buổi chụp trực tiếp** — kênh sự kiện SSE mở cho chủ/editor/viewer qua `authz`;
+  gỡ thành viên hay xoá studio đóng kênh ngay, app tự nối lại và cập nhật lưới, viewer chỉ xem — [docs/studio-live.md](docs/studio-live.md).
 - **Thấu hiểu khách xem** — trang khách đo lượt mở, thời gian dừng (chỉ lúc tab hiện) và xem lại từng ảnh, gửi gộp; chủ album xem ảnh lâu nhất, ảnh bị bỏ qua và "Đang có N khách xem" (presence trong RAM). Chỉ tổng hợp theo link+ảnh, không lưu IP/từng người: [docs/guest-insights.md](docs/guest-insights.md).
 
 Cả ba cần MinIO; thiếu thì trả 501.

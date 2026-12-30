@@ -1265,4 +1265,6 @@ export const en = {
   sales_message_hint: 'Shown above the photo cart, up to 300 characters.',
   sales_saved: 'Sales settings saved.',
   sales_save: 'Save sales settings',
+  connecting_live_updates: "Connecting live updates…",
+  view_only: "View only",
 } satisfies Record<keyof typeof vi, string>;

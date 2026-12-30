@@ -81,6 +81,7 @@ export function PhotoScreen({
   onBack,
   onClientMode,
   history = null,
+  readOnly = false,
 }: {
   shot: ShotView;
   presets: PresetView[];
@@ -117,6 +118,8 @@ export function PhotoScreen({
   onClientMode: () => void;
   /** Lịch sử chỉnh sửa trên máy chủ. Vắng hoặc `available: false` thì không hiện nút. */
   history?: PhotoHistory | null;
+  /** Thành viên chỉ xem: chỉ xem ảnh và lật ảnh, không có công cụ sửa. */
+  readOnly?: boolean;
 }) {
   const { height: windowHeight } = useWindowDimensions();
   const [tab, setTab] = useState<Tab | null>('preset');
@@ -238,7 +241,7 @@ export function PhotoScreen({
           </Text>
           {exif ? <Text style={s.exif} numberOfLines={1}>{exif}</Text> : null}
         </View>
-        {history?.available ? (
+        {!readOnly && history?.available ? (
           <Pressable
             onPress={() => {
               const next = !historyOpen;
@@ -253,16 +256,18 @@ export function PhotoScreen({
             <Text style={[s.historyText, historyOpen && s.historyTextOn]}>{t('history')}</Text>
           </Pressable>
         ) : null}
-        <Pressable
-          onPress={() => (cropMode ? applyCrop() : enterCrop())}
-          style={[s.iconBtn, cropMode && s.iconBtnOn]}
-          accessibilityRole="button"
-          accessibilityLabel={cropMode ? t('done_cropping_and_rotating') : t('crop_and_rotate')}
-          aria-pressed={cropMode}
-        >
-          <Text style={[s.icon, cropMode && s.iconOn]}>✂</Text>
-        </Pressable>
-        {onExport ? (
+        {!readOnly ? (
+          <Pressable
+            onPress={() => (cropMode ? applyCrop() : enterCrop())}
+            style={[s.iconBtn, cropMode && s.iconBtnOn]}
+            accessibilityRole="button"
+            accessibilityLabel={cropMode ? t('done_cropping_and_rotating') : t('crop_and_rotate')}
+            aria-pressed={cropMode}
+          >
+            <Text style={[s.icon, cropMode && s.iconOn]}>✂</Text>
+          </Pressable>
+        ) : null}
+        {onExport && !readOnly ? (
           <Pressable onPress={onExport} style={s.iconBtn} accessibilityRole="button" accessibilityLabel={t('export_this_photo')}>
             <Text style={s.icon}>⤓</Text>
           </Pressable>
@@ -345,7 +350,7 @@ export function PhotoScreen({
           </View>
         ) : null}
 
-        {cropMode ? (
+        {readOnly ? null : cropMode ? (
           <View style={s.cropPanel}>
             <CropPanel
               value={crop}
@@ -551,7 +556,7 @@ export function PhotoScreen({
         )}
       </View>
 
-      {historyOpen && history?.available ? (
+      {!readOnly && historyOpen && history?.available ? (
         <EditHistorySheet
           entries={history.entries}
           presets={presets}

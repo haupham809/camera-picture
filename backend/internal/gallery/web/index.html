@@ -95,9 +95,9 @@
 <p id="orders-intro">{{ord.intro}}</p>
 <p id="orders-message" class="hint" hidden></p>
 <div id="order-cart-wrap">
-<h3>{{ord.cartTitle}}</h3>
+<h3>{{ord.carttitle}}</h3>
 <ul id="order-cart-list"></ul>
-<p id="order-cart-empty" class="hint">{{ord.cartEmpty}}</p>
+<p id="order-cart-empty" class="hint">{{ord.cartempty}}</p>
 <p id="order-total" class="order-total" role="status"></p>
 <form id="order-form" novalidate>
 <label for="order-name">{{ord.name}}</label>
@@ -108,7 +108,7 @@
 <input id="order-email" type="email" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false">
 <label for="order-note">{{ord.note}}</label>
 <textarea id="order-note" rows="2" maxlength="500"></textarea>
-<p id="order-contact-hint" class="hint">{{ord.contactHint}}</p>
+<p id="order-contact-hint" class="hint">{{ord.contacthint}}</p>
 <p id="order-error" class="error" role="alert"></p>
 <button id="order-submit" class="btn primary" type="submit">{{ord.submit}}</button>
 </form>
@@ -117,20 +117,20 @@
 <p id="order-done-text" role="status"></p>
 <p id="order-code" class="order-code"></p>
 <dl id="order-payment" class="order-payment"></dl>
-<canvas id="order-qr" class="order-qr" width="260" height="260" role="img" aria-label="{{ord.qrLabel}}"></canvas>
+<canvas id="order-qr" class="order-qr" width="260" height="260" role="img" aria-label="{{ord.qrlabel}}"></canvas>
 <p id="order-qr-failed" class="hint" hidden></p>
-<p id="order-bank-hint" class="hint">{{ord.bankHint}}</p>
+<p id="order-bank-hint" class="hint">{{ord.bankhint}}</p>
 <p id="order-status" role="status"></p>
 <div class="receipt-actions">
-<button id="order-status-refresh" class="btn" type="button">{{ord.refreshStatus}}</button>
-<button id="order-new" class="btn" type="button">{{ord.newOrder}}</button>
+<button id="order-status-refresh" class="btn" type="button">{{ord.refreshstatus}}</button>
+<button id="order-new" class="btn" type="button">{{ord.neworder}}</button>
 </div>
 </div>
 <form id="order-lookup-form" novalidate>
-<label for="order-lookup-code">{{ord.lookupLabel}}</label>
+<label for="order-lookup-code">{{ord.lookuplabel}}</label>
 <div class="order-lookup-row">
-<input id="order-lookup-code" type="text" maxlength="12" autocapitalize="characters" spellcheck="false" placeholder="{{ord.lookupPh}}">
-<button id="order-lookup" class="btn" type="submit">{{ord.lookupBtn}}</button>
+<input id="order-lookup-code" type="text" maxlength="12" autocapitalize="characters" spellcheck="false" placeholder="{{ord.lookupph}}">
+<button id="order-lookup" class="btn" type="submit">{{ord.lookupbtn}}</button>
 </div>
 <p id="order-lookup-error" class="error" role="alert"></p>
 </form>
@@ -211,7 +211,7 @@
 </dialog>
 <dialog id="order-item" aria-labelledby="order-item-title">
 <form id="order-item-form">
-<h2 id="order-item-title" tabindex="-1">{{ord.addTitle}}</h2>
+<h2 id="order-item-title" tabindex="-1">{{ord.addtitle}}</h2>
 <p id="order-item-photo"></p>
 <label for="order-item-kind">{{ord.kind}}</label>
 <select id="order-item-kind"></select>

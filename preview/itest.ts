@@ -1353,6 +1353,91 @@ async function studioTests() {
 }
 
 
+/** Hai tài khoản cùng studio theo dõi buổi chụp trực tiếp; người ngoài không nhận. */
+async function studioLiveTests() {
+  console.log('\nStudio trực tiếp');
+  const owner = newClient();
+  const member = newClient();
+  const outsider = newClient();
+  await owner.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  await member.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  await outsider.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const memberId = (await member.me()).id;
+
+  const inv = await owner.createStudioInvite('viewer');
+  const joined = await member.acceptStudioInvite(inv.token);
+  check('thành viên vào studio với vai trò viewer', joined.role === 'viewer');
+  const sess = await owner.createSession('Buổi trực tiếp của studio');
+
+  const ownerHints: HintKind[] = [];
+  const memberHints: HintKind[] = [];
+  const ownerFeed = new EventFeed({
+    endpoint: () => owner.sessionEvents(sess.ID),
+    onHint: k => ownerHints.push(k),
+    makeXhr: nodeXhr,
+  });
+  const memberFeed = new EventFeed({
+    endpoint: () => member.sessionEvents(sess.ID),
+    onHint: k => memberHints.push(k),
+    makeXhr: nodeXhr,
+  });
+  ownerFeed.start();
+  memberFeed.start();
+  await waitFor('chủ mở được kênh trực tiếp', () => ownerFeed.getSnapshot().status === 'live');
+  await waitFor('thành viên mở được kênh trực tiếp', () => memberFeed.getSnapshot().status === 'live');
+  await waitFor('cả hai nhận revision ban đầu', () => ownerHints.includes('revision') && memberHints.includes('revision'));
+
+  const outside = outsider.sessionEvents(sess.ID);
+  const denied = await fetch(outside.url, { headers: outside.headers });
+  check('người ngoài studio nhận 404 khi mở kênh của studio khác', denied.status === 404, `HTTP ${denied.status}`);
+  await denied.body?.cancel();
+
+  // Ảnh mới của chủ studio tới cả người tether lẫn thành viên.
+  const beforeOwner = ownerHints.length;
+  const beforeMember = memberHints.length;
+  const made = await owner.batchImages(sess.ID, shots(79, 1));
+  const imgID = made.ids['S79_00000']!;
+  check('đẩy được ảnh mới vào buổi chụp studio', made.created === 1 && !!imgID);
+  await waitFor('chủ nhận tín hiệu ảnh mới', () => ownerHints.length > beforeOwner);
+  await waitFor('thành viên nhận tín hiệu ảnh mới', () => memberHints.length > beforeMember);
+
+  // Metadata (đánh giá/cờ) cũng tới cả hai.
+  const beforeEditOwner = ownerHints.length;
+  const beforeEditMember = memberHints.length;
+  await owner.putEdit(imgID, { rating: 5, flagged: true, rejected: false });
+  await waitFor('chủ nhận tín hiệu sửa metadata', () => ownerHints.length > beforeEditOwner);
+  await waitFor('thành viên nhận tín hiệu sửa metadata', () => memberHints.length > beforeEditMember);
+
+  // Nâng lên editor: kênh đang mở vẫn sống và member ghi được, chủ nhận sự kiện.
+  await owner.changeStudioMemberRole(memberId, 'editor');
+  const beforeMemberWrite = ownerHints.length;
+  await member.putEdit(imgID, { rating: 4, flagged: true, rejected: false });
+  await waitFor('chủ nhận tín hiệu khi editor sửa ảnh', () => ownerHints.length > beforeMemberWrite);
+
+  // Hạ về viewer: ghi bị từ chối, kênh đọc vẫn mở.
+  await owner.changeStudioMemberRole(memberId, 'viewer');
+  await expectError('viewer không sửa được ảnh', () => member.putEdit(imgID, { rating: 1 }), 'forbidden');
+
+  // Gỡ thành viên: kênh đang mở phải đóng ngay (không đợi kiểm quyền định kỳ 30 giây),
+  // nối lại nhận 404 nên dừng hẳn.
+  const removedAt = Date.now();
+  await owner.removeStudioMember(memberId);
+  await waitFor('gỡ thành viên thì kênh đóng và dừng hẳn', () => memberFeed.getSnapshot().status === 'off', 8_000);
+  check('kênh đóng ngay sau khi gỡ, không đợi 30 giây', Date.now() - removedAt < 8_000, `${Date.now() - removedAt}ms`);
+  const afterRemoval = memberHints.length;
+  const beforeOwnerFinal = ownerHints.length;
+  await owner.batchImages(sess.ID, shots(79, 2));
+  await waitFor('chủ vẫn nhận sự kiện sau khi gỡ thành viên', () => ownerHints.length > beforeOwnerFinal);
+  await new Promise(r => setTimeout(r, 300));
+  check('người bị gỡ không còn nhận tín hiệu nào', memberHints.length === afterRemoval, `${afterRemoval} -> ${memberHints.length}`);
+  const again = await fetch(member.sessionEvents(sess.ID).url, { headers: member.sessionEvents(sess.ID).headers });
+  check('người bị gỡ mở lại kênh nhận 404', again.status === 404, `HTTP ${again.status}`);
+  await again.body?.cancel();
+
+  ownerFeed.stop();
+  memberFeed.stop();
+}
+
 async function brandingTests() {
   console.log('\nThương hiệu album');
   const owner = newClient();
@@ -2473,6 +2558,7 @@ async function main() {
 
   // --- studio / nhóm ---
   await studioTests();
+  await studioLiveTests();
 
   // --- thương hiệu album ---
   await brandingTests();

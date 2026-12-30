@@ -1583,7 +1583,7 @@
     } finally {
       state.orderBusy = false;
       button.disabled = false;
-      button.textContent = T('ord.submit');
+      button.textContent = T('orderSubmit');
     }
   });
 

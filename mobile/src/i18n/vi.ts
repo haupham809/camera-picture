@@ -1263,4 +1263,6 @@ export const vi = {
   sales_message_hint: 'Hiện phía trên giỏ đặt ảnh, tối đa 300 ký tự.',
   sales_saved: 'Đã lưu cấu hình bán hàng.',
   sales_save: 'Lưu cấu hình bán hàng',
+  connecting_live_updates: "Đang kết nối trực tiếp…",
+  view_only: "Chỉ xem",
 } as const;
