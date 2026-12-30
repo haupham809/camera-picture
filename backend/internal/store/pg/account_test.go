@@ -59,7 +59,7 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 	t.Helper()
 	ctx := context.Background()
 	id := map[string]string{}
-	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission", "invite"} {
+	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission", "invite", "order", "item"} {
 		id[k] = ids.New()
 	}
 	for _, q := range []string{
@@ -120,6 +120,18 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		     jsonb_build_array(jsonb_build_object('imageId', :image, 'filename', 'NAME.NEF')), 1,
 		     'BIMAT-chuky-NAME'::bytea, sha256('BIMAT-mac-NAME'::bytea), 'key-NAME',
 		     sha256('BIMAT-code-NAME'::bytea), now())`,
+		`INSERT INTO photo_order_settings (user_id, enabled, sizes, digital_price, bank_bin, bank_account,
+		     bank_account_name, message, updated_at)
+		 VALUES (:user, true, '[{"key":"10x15","label":"10×15 cm","widthMm":100,"heightMm":150,"price":15000}]'::jsonb,
+		     50000, '970436', '0123456789', 'CHU TAI KHOAN NAME', 'Chuyển khoản ghi mã đơn NAME', now())`,
+		`INSERT INTO photo_orders (id, code, share_id, idempotency_key, customer_name, customer_phone,
+		     customer_email, customer_note, total, status, paid, paid_at, history, created_at, updated_at)
+		 VALUES (:order, 'DH-' || upper(substr(md5(:row), 1, 8)), :share, 'idem-NAME',
+		     'Khách đặt NAME', '0900000001', 'dat-NAME@example.test', 'Giao giúp NAME', 30000, 'pending',
+		     false, NULL, '[{"status":"pending","at":"2026-01-01T00:00:00Z"}]'::jsonb, now(), now())`,
+		`INSERT INTO photo_order_items (id, order_id, position, image_id, filename, kind, size_key, size_label,
+		     width_mm, height_mm, quantity, unit_price, line_total)
+		 VALUES (:item, :order, 0, :image, 'NAME-dat-in.jpg', 'print', '10x15', '10×15 cm', 100, 150, 2, 15000, 30000)`,
 		`INSERT INTO audit_events (id, user_id, action, target_kind, target_id, metadata, created_at)
 		 VALUES (:row, :user, 'auth.signin', 'user', :user, '{}'::jsonb, now())`,
 		`INSERT INTO studio_members (studio_owner_id, user_id, role) VALUES (:user, :user, 'owner')`,
@@ -316,7 +328,8 @@ func TestExportIsOwnCompleteAndHasNoSecrets(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"an@example.test", "an.NEF", "Đẹp quá", "drive-an", "tx-an", `"rating":5`, "Studio an", "Chào an",
-		`"receiptEnabled":true`, "Khách an", "Đã nhận an", "signaturePngBase64", "keyId"} {
+		`"receiptEnabled":true`, "Khách an", "Đã nhận an", "signaturePngBase64", "keyId",
+		"photoOrderSettings", "photoOrders", "photoOrderItems", "Khách đặt an", "an-dat-in.jpg", "10×15 cm", "970436"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("file tải về thiếu %q", want)
 		}

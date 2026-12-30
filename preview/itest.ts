@@ -1673,6 +1673,169 @@ async function receiptTests() {
     (await api.listReceipts(share.id)).length === 2 && (await fetch(src.url, { headers: src.headers })).status === 200);
 }
 
+
+async function photoOrderTests() {
+  console.log('\nĐặt ảnh in / bản số');
+  const owner = newClient();
+  const other = newClient();
+  await owner.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  await other.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const api = createFeaturesApi((m, p, b) => owner.request(m, p, b));
+  const otherApi = createFeaturesApi((m, p, b) => other.request(m, p, b));
+
+  await owner.selectStorage('managed');
+  const session = await owner.createSession('Album đặt ảnh');
+  const made = await owner.batchImages(session.ID, shots(19, 2));
+  const imageId = made.ids['S19_00000']!;
+  const imageId2 = made.ids['S19_00001']!;
+  const jpeg = readFileSync(new URL('./public/shot-00.jpg', import.meta.url).pathname);
+  for (const id of [imageId, imageId2]) {
+    const ticket = await owner.requestUpload(id, { tier: 'preview', byteSize: jpeg.length });
+    const put = await fetch(ticket.url, { method: ticket.method, headers: ticket.headers, body: new Uint8Array(jpeg) });
+    if (!put.ok) throw new Error(`tải preview lên hỏng: HTTP ${put.status}`);
+    await owner.confirmAsset(id, { tier: 'preview', storageKey: ticket.storageKey, byteSize: jpeg.length });
+  }
+
+  // Chưa bật bán hàng thì không tạo được link nhận đặt ảnh.
+  await expectError('chưa cấu hình bán hàng thì không bật được link đặt ảnh',
+    () => api.createShare(session.ID, { title: 'Đặt ảnh', orders: true }), 'invalid_input');
+  const def = await api.getPhotoOrderSettings();
+  check('cấu hình bán hàng mặc định tắt', def.enabled === false && def.sizes.length === 0);
+
+  const settings = {
+    enabled: true,
+    sizes: [
+      { key: '10x15', label: '10×15 cm', widthMm: 100, heightMm: 150, price: 15000 },
+      { key: '13x18', label: '13×18 cm', widthMm: 130, heightMm: 180, price: 25000 },
+    ],
+    digitalPrice: 50000,
+    bankBin: '970436',
+    bankAccount: '0123456789',
+    bankAccountName: 'NGUYEN VAN AN',
+    message: 'Ghi mã đơn khi chuyển khoản',
+  };
+  await expectError('cấu hình bán hàng thiếu ngân hàng bị từ chối',
+    () => api.putPhotoOrderSettings({ ...settings, bankBin: '12' }), 'invalid_input');
+  const saved = await api.putPhotoOrderSettings(settings);
+  check('lưu cấu hình bán hàng', saved.enabled === true && saved.sizes.length === 2 && saved.bankBin === '970436' && !!saved.updatedAt);
+
+  const share = await api.createShare(session.ID, { title: 'Đặt ảnh thử', orders: true, showFilenames: true });
+  const listed = (await api.listShares(session.ID)).find(x => x.id === share.id);
+  check('danh sách link có cờ nhận đặt ảnh', listed?.orders === true, JSON.stringify(listed));
+  const base = `${BASE}/g/${share.token}`;
+  const info = await (await fetch(`${base}/info`)).json();
+  check('trang khách nhận cấu hình bán hàng', info.orders?.sizes?.length === 2 && info.orders?.digitalPrice === 50000 &&
+    info.orders?.bank?.bin === '970436' && info.orders?.currency === 'VND', JSON.stringify(info.orders));
+
+  const pageRes = await fetch(base, { headers: { 'Accept-Language': 'en-US,en;q=0.9' } });
+  const html = await pageRes.text();
+  const csp = pageRes.headers.get('content-security-policy') ?? '';
+  check('trang khách có mục đặt ảnh, CSP hash và Trusted Types',
+    pageRes.status === 200 && html.includes('id="orders"') && html.includes('Order prints / digital copies') &&
+      html.includes('id="order-form"') && !/\sstyle=/.test(html) && !html.includes('innerHTML =') &&
+      /script-src 'sha256-/.test(csp) && csp.includes("require-trusted-types-for 'script'") && !csp.includes('unsafe'), csp);
+
+  const postJson = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const items = [
+    { imageId, kind: 'print', sizeKey: '10x15', quantity: 2 },
+    { imageId: imageId2, kind: 'print', sizeKey: '13x18', quantity: 1 },
+    { imageId, kind: 'digital', quantity: 1 },
+  ];
+  const tampered = await postJson('/orders/quote', { items: [{ ...items[0], price: 1 }] });
+  check('giá client gửi kèm bị từ chối', tampered.status === 400 && (await tampered.json()).code === 'invalid_input');
+  const quoteRes = await postJson('/orders/quote', { items });
+  const quote = await quoteRes.json();
+  check('tạm tính do máy chủ tính', quoteRes.status === 200 && quote.total === 2 * 15000 + 25000 + 50000 &&
+    quote.items?.[0]?.lineTotal === 30000 && quote.items?.[2]?.unitPrice === 50000, JSON.stringify(quote));
+
+  const payload = {
+    idempotencyKey: 'itest-photo-order-0001',
+    customer: { name: 'Cô dâu Lan', phone: '0900000001', email: 'lan@example.test', note: 'Giao trước lễ' },
+    items,
+  };
+  const createRes = await postJson('/orders', payload);
+  const created = await createRes.json();
+  const order = created.order;
+  const payment = created.payment;
+  check('khách gửi đơn nhận mã đơn + VietQR',
+    createRes.status === 201 && /^DH-[A-Z0-9]{8}$/.test(order?.code ?? '') && order?.status === 'pending' &&
+      order?.total === 105000 && payment?.amount === 105000 && payment?.content === order?.code &&
+      typeof payment?.vietQr === 'string' && payment.vietQr.startsWith('000201') && payment.vietQr.includes('5303704') &&
+      payment.vietQr.includes('5802VN') && payment.vietQr.includes(`5406105000`) && payment.vietQr.includes(order?.code) &&
+      payment.qr?.size >= 21 && payment.qr?.rows?.length === payment.qr?.size,
+    JSON.stringify({ status: createRes.status, order, payment: { ...payment, qr: payment?.qr?.size } }));
+  const crcBody = String(payment?.vietQr ?? '').slice(0, -4);
+  let crc = 0xffff;
+  for (let i = 0; i < crcBody.length; i++) {
+    crc ^= crcBody.charCodeAt(i) << 8;
+    for (let b = 0; b < 8; b++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  check('CRC16-CCITT trong VietQR khớp', String(payment?.vietQr ?? '').slice(-4) === crc.toString(16).toUpperCase().padStart(4, '0'));
+
+  const replayRes = await postJson('/orders', payload);
+  const replayed = await replayRes.json();
+  check('gửi lại cùng khoá không tạo đơn mới', replayRes.status === 200 && replayed.order?.code === order.code);
+
+  const guestOrder = await (await fetch(`${base}/orders/${order.code}`)).json();
+  check('khách xem lại đơn bằng mã đơn', guestOrder.order?.code === order.code && guestOrder.payment?.content === order.code);
+
+  const orders = await api.listSharePhotoOrders(share.id);
+  const owned = orders[0];
+  check('chủ album thấy đơn kèm liên hệ khách và dòng đơn',
+    orders.length === 1 && owned?.code === order.code && owned?.customer?.name === 'Cô dâu Lan' &&
+      owned?.customer?.phone === '0900000001' && owned?.items?.length === 3 && owned?.items?.[0]?.filename === 'DSC_4000.NEF',
+    JSON.stringify(orders));
+
+  await expectError('người khác không đọc được đơn', () => otherApi.listSharePhotoOrders(share.id), 'not_found');
+  await expectError('người khác không đổi được trạng thái đơn',
+    () => otherApi.setPhotoOrderStatus(share.id, owned!.id, 'confirmed'), 'not_found');
+
+  await expectError('không nhảy cóc pending→delivered',
+    () => api.setPhotoOrderStatus(share.id, owned!.id, 'delivered'), 'order_state');
+  const confirmed = await api.setPhotoOrderStatus(share.id, owned!.id, 'confirmed');
+  const confirmedAgain = await api.setPhotoOrderStatus(share.id, owned!.id, 'confirmed');
+  const preparing = await api.setPhotoOrderStatus(share.id, owned!.id, 'preparing');
+  check('đổi trạng thái hợp lệ và idempotent',
+    confirmed.status === 'confirmed' && confirmedAgain.history.length === confirmed.history.length &&
+      confirmedAgain.updatedAt === confirmed.updatedAt && preparing.status === 'preparing' && preparing.history.length === 3,
+    JSON.stringify([confirmed.status, confirmed.history.length, confirmedAgain.history.length, preparing.status]));
+  const paid = await api.setPhotoOrderPaid(share.id, owned!.id, true);
+  const paidAgain = await api.setPhotoOrderPaid(share.id, owned!.id, true);
+  check('xác nhận đã nhận tiền thủ công, lặp lại giữ thời điểm',
+    paid.paid === true && !!paid.paidAt && paidAgain.paidAt === paid.paidAt, JSON.stringify([paid.paid, paid.paidAt, paidAgain.paidAt]));
+
+  const zipSrc = owner.photoOrderLabZipSource(share.id, owned!.id);
+  const zipRes = await fetch(zipSrc.url, { headers: zipSrc.headers });
+  const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+  check('chủ album tải được gói lab ZIP có ảnh in đúng tên',
+    zipRes.status === 200 && zipRes.headers.get('content-type') === 'application/zip' &&
+      zipBuf[0] === 0x50 && zipBuf[1] === 0x4b && zipBuf.includes(`${order.code}/01-DSC_4000-100x150mm-1.jpg`) &&
+      zipBuf.includes(`${order.code}/01-DSC_4000-100x150mm-2.jpg`) && zipBuf.includes(`${order.code}/02-DSC_4001-130x180mm-1.jpg`),
+    `HTTP ${zipRes.status} ${zipBuf.length} byte`);
+  const csvSrc = owner.photoOrderSheetSource(share.id, owned!.id, 'csv');
+  const csvRes = await fetch(csvSrc.url, { headers: csvSrc.headers });
+  const csv = Buffer.from(await csvRes.arrayBuffer()).toString('utf8');
+  check('phiếu đơn CSV có mã đơn, khách, tổng tiền',
+    csvRes.status === 200 && csv.includes(order.code) && csv.includes('Cô dâu Lan') && csv.includes('TỔNG CỘNG') &&
+      csv.includes('105000') && csv.includes('Đang chuẩn bị'), csv.slice(0, 200));
+  const pdfSrc = owner.photoOrderSheetSource(share.id, owned!.id, 'pdf');
+  const pdfRes = await fetch(pdfSrc.url, { headers: { ...pdfSrc.headers, 'Accept-Language': 'en-US' } });
+  const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+  check('phiếu đơn PDF hợp lệ', pdfRes.status === 200 && pdfRes.headers.get('content-type') === 'application/pdf' &&
+    pdfBuf.subarray(0, 8).toString('latin1') === '%PDF-1.4' && pdfLooksValid(pdfBuf) && pdfBuf.length > 2000,
+    `HTTP ${pdfRes.status} ${pdfBuf.length} byte`);
+
+  await api.revokeShare(share.id);
+  const deadQuote = await postJson('/orders/quote', { items });
+  const deadCreate = await postJson('/orders', payload);
+  const deadGet = await fetch(`${base}/orders/${order.code}`);
+  check('link thu hồi: khách không đặt/tra đơn được nữa',
+    deadQuote.status === 404 && deadCreate.status === 404 && deadGet.status === 404,
+    `HTTP ${deadQuote.status}, ${deadCreate.status}, ${deadGet.status}`);
+  check('link thu hồi: chủ vẫn đọc được đơn đã có', (await api.listSharePhotoOrders(share.id)).length === 1);
+}
+
 async function main() {
   console.log(`Kiểm thử tích hợp ApiClient với ${BASE}\n`);
 
@@ -2402,6 +2565,9 @@ async function main() {
 
   // --- biên nhận giao ảnh ---
   await receiptTests();
+
+  // --- đặt ảnh in / bản số ---
+  await photoOrderTests();
 
   // --- xoá tài khoản ---
   await deletionTests();

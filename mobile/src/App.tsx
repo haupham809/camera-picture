@@ -57,6 +57,9 @@ import { errorText, UserError } from './state/messages';
 import { backFrom, sessionIdOf, type Route } from './state/navigation';
 import { canEditStudio, IDLE_STUDIO, parseStudioInviteToken, StudioController } from './state/studio';
 import { AlbumBrandingStore, IDLE_ALBUM_BRANDING } from './state/albumBranding';
+import { IDLE_PHOTO_ORDER_SETTINGS, PhotoOrderSettingsStore } from './state/photoOrders';
+import type { PhotoOrderSettingsActions } from './screens/PhotoOrderSettingsSection';
+import { createFeaturesApi } from './features/api';
 import { previewFiles } from './platform/previewFiles';
 import { platformQueueStorage } from './platform/queueStorage';
 import type { QueueStorage } from './state/durableStore';
@@ -269,11 +272,15 @@ function Shell({
   const studioState = useObservable(studio, IDLE_STUDIO);
   const albumBranding = useMemo(() => new AlbumBrandingStore(client), [client]);
   const brandingState = useObservable(albumBranding, IDLE_ALBUM_BRANDING);
+  const orderSettingsApi = useMemo(() => createFeaturesApi((m, p, b) => client.request(m, p, b)), [client]);
+  const photoOrderSettings = useMemo(() => new PhotoOrderSettingsStore(orderSettingsApi), [orderSettingsApi]);
+  const photoOrderSettingsState = useObservable(photoOrderSettings, IDLE_PHOTO_ORDER_SETTINGS);
   const [pendingInvite, setPendingInvite] = useState<string | null>(null);
   useEffect(() => {
     studio.reset();
     albumBranding.reset();
-  }, [studio, albumBranding, user?.id]);
+    photoOrderSettings.reset();
+  }, [studio, albumBranding, photoOrderSettings, user?.id]);
   useEffect(() => {
     // Cần vai trò studio khi vào danh sách/buổi chụp để giao diện không mời
     // thành viên chỉ xem bấm các thao tác ghi.
@@ -284,6 +291,9 @@ function Shell({
   useEffect(() => {
     if (user && route.name === 'storage') void albumBranding.reload();
   }, [albumBranding, user, route.name]);
+  useEffect(() => {
+    if (user && route.name === 'storage') void photoOrderSettings.reload();
+  }, [photoOrderSettings, user, route.name]);
 
   const enter = useCallback((next: User) => {
     setUser(next);
@@ -786,6 +796,18 @@ function Shell({
     pickImage: logoPicker,
   };
 
+  const photoOrderSettingsActions: PhotoOrderSettingsActions = {
+    settings: photoOrderSettingsState.settings,
+    loading: photoOrderSettingsState.loading,
+    loaded: photoOrderSettingsState.loaded,
+    error: photoOrderSettingsState.error ? errorText(photoOrderSettingsState.error) : null,
+    saving: photoOrderSettingsState.saving,
+    onRetry: () => void photoOrderSettings.reload(),
+    save: async input => {
+      await photoOrderSettings.save(input);
+    },
+  };
+
   const studioActions: StudioActions = {
     ownerId: studioState.ownerId,
     role: studioState.role,
@@ -1164,6 +1186,23 @@ function Shell({
             }}
             onExport={tools.off.export ? undefined : ids => setRoute({ ...route, name: 'export', ids })}
             onDownloadReceiptPdf={deviceExporter ? saveReceiptPdf : undefined}
+            photoOrders={{
+              orders: {
+                list: shareId => tools.api!.listSharePhotoOrders(shareId),
+                setStatus: (shareId, orderId, status) => tools.api!.setPhotoOrderStatus(shareId, orderId, status),
+                setPaid: (shareId, orderId, paid) => tools.api!.setPhotoOrderPaid(shareId, orderId, paid),
+              },
+              downloads: deviceExporter
+                ? {
+                    labZip: async order => {
+                      await deviceExporter.savePhotoOrderLabZip(order.shareId, order.id, order.code);
+                    },
+                    sheet: async (order, kind) => {
+                      await deviceExporter.savePhotoOrderSheet(order.shareId, order.id, order.code, kind);
+                    },
+                  }
+                : undefined,
+            }}
             footer={batchNotice}
             onBack={back}
           />
@@ -1359,6 +1398,7 @@ function Shell({
             }
             studio={studioActions}
             branding={brandingState.enabled ? brandingActions : undefined}
+            photoOrders={photoOrderSettingsActions}
             audit={{
               events: auditLog.events,
               loading: auditLog.loading,

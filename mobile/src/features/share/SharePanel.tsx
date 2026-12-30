@@ -18,6 +18,7 @@ import {
 } from './insights';
 import { logoPicker } from './logoPicker';
 import { QrBlock } from './ShareQrSection';
+import { PhotoOrdersBlock, type PhotoOrderPanelActions } from './PhotoOrdersBlock';
 import { SubmissionBlock, type SubmissionActions } from './SubmissionBlock';
 import {
   coverageProblem, DEFAULT_LOGO, downloadHint, expiryText, LOGO_OPACITIES, LOGO_POSITIONS, LOGO_SIZES,
@@ -67,6 +68,7 @@ export function SharePanel({
   leakTrace,
   /** Thống kê mức chú ý của khách; vắng là ẩn phần này. */
   insights,
+  photoOrders,
   now = Date.now(),
 }: {
   shares: ShareSummary[];
@@ -88,6 +90,8 @@ export function SharePanel({
   submissions?: SubmissionActions;
   /** Tải PDF và mở lại biên nhận giao ảnh. */
   receipts?: ReceiptActions;
+  /** Đơn khách đặt trên link nhận đặt ảnh (khi studio đã bật bán hàng). */
+  photoOrders?: PhotoOrderPanelActions;
   /** Logo studio đang lưu trên máy chủ; `null` là chưa tải lên. */
   logo?: WatermarkLogoInfo | null;
   logoLoading?: boolean;
@@ -115,6 +119,7 @@ export function SharePanel({
   const [selectionOn, setSelectionOn] = useState(false);
   const [selectionText, setSelectionText] = useState('');
   const [receiptOn, setReceiptOn] = useState(false);
+  const [ordersOn, setOrdersOn] = useState(false);
   const [created, setCreated] = useState<{
     url: string; id: string; locked: boolean; shareTitle?: string;
   } | null>(null);
@@ -141,6 +146,7 @@ export function SharePanel({
       selection: selectionOn ? { limit: selection.limit } : undefined,
       live: liveOn || undefined,
       receipt: receiptOn || undefined,
+      orders: ordersOn || undefined,
     });
     setCreated({
       url: res.url, id: res.id, locked: password !== '', shareTitle: title.trim() || undefined,
@@ -220,6 +226,12 @@ export function SharePanel({
           hint={t('photo_delivery_receipt_hint')}
           value={receiptOn}
           onChange={setReceiptOn}
+        />
+        <ToggleRow
+          label={t('photo_orders_toggle')}
+          hint={t('photo_orders_toggle_hint')}
+          value={ordersOn}
+          onChange={setOrdersOn}
         />
         {selectionOn ? (
           <Field label={t('photo_limit')} hint={t('clients_cannot_finalize_more_than_this_fewer_is')}>
@@ -302,6 +314,7 @@ export function SharePanel({
             onFlagPicks={onFlagPicks}
             submissions={submissions}
             receipts={receipts}
+            photoOrders={photoOrders}
             insights={insights}
           />
         ))}
@@ -493,6 +506,7 @@ function ShareCard({
   onFlagPicks,
   submissions,
   receipts,
+  photoOrders,
   insights,
 }: {
   share: ShareSummary;
@@ -505,6 +519,7 @@ function ShareCard({
   onFlagPicks?: (ids: string[]) => void;
   submissions?: SubmissionActions;
   receipts?: ReceiptActions;
+  photoOrders?: PhotoOrderPanelActions;
   insights?: { load: (shareId: string) => Promise<ShareInsights> };
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -577,6 +592,14 @@ function ShareCard({
           )}
           {receiptState.error?.id === share.id ? <ErrorText>{receiptState.error.message}</ErrorText> : null}
         </View>
+      ) : null}
+
+      {share.orders ? (
+        photoOrders ? (
+          <PhotoOrdersBlock shareId={share.id} actions={photoOrders} />
+        ) : (
+          <Text style={s.caption}>{t('photo_orders_no_actions')}</Text>
+        )
       ) : null}
 
       {share.selection && submissions ? (

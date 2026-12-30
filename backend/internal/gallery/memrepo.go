@@ -32,6 +32,7 @@ type memShare struct {
 	hits     map[string]*memHits
 	subs     []Submission // cũ nhất trước
 	receipts []Receipt    // cũ nhất trước
+	orders   []PhotoOrder // cũ nhất trước
 	insights map[string]*memInsight
 }
 
@@ -69,10 +70,12 @@ type MemRepo struct {
 	shares   map[string]*memShare
 	logos    map[string]WatermarkLogo // theo userID
 	branding map[string]AlbumBranding // theo userID
+	// orderSettings theo userID; không có khoá là chưa đặt.
+	orderSettings map[string]OrderSettings
 }
 
 func NewMemRepo(src ImageSource) *MemRepo {
-	return &MemRepo{src: src, shares: map[string]*memShare{}, logos: map[string]WatermarkLogo{}, branding: map[string]AlbumBranding{}}
+	return &MemRepo{src: src, shares: map[string]*memShare{}, logos: map[string]WatermarkLogo{}, branding: map[string]AlbumBranding{}, orderSettings: map[string]OrderSettings{}}
 }
 
 func cloneShareLogo(l *ShareLogo) *ShareLogo {

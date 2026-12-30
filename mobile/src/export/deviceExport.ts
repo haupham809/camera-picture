@@ -3,6 +3,7 @@ import type { ApiClient } from '../api/client';
 import { contactSheetFileName, type ContactSheetOptions } from '../api/contactSheet';
 import { recipeZipFileName } from '../state/exportRecipes';
 import { albumLayoutFileName } from '../state/albumLayout';
+import { labZipFileName, orderSheetFileName } from '../state/photoOrders';
 import type { Adjustments } from '../color/adjust';
 import type { Crop } from '../color/crop';
 import type { PresetVisual } from '../color/GradedImageProps';
@@ -51,6 +52,8 @@ export interface DeviceExportDeps {
     | 'albumLayoutPdfSource'
     | 'accountExportSource'
     | 'receiptPdfSource'
+    | 'photoOrderLabZipSource'
+    | 'photoOrderSheetSource'
   >;
   /** Đổi `asset://` thành URL tải được. */
   resolveUri(uri: string): Promise<string | null>;
@@ -186,6 +189,33 @@ export class DeviceExporter {
       () => this.deps.files.download(url, headers, filename),
       uri => this.deps.share(uri, filename),
       t('could_not_download_receipt_pdf'),
+    );
+  }
+
+  /** Lấy gói ZIP ảnh in cho lab của một đơn rồi mở bảng chia sẻ. */
+  async savePhotoOrderLabZip(shareId: string, orderId: string, code: string): Promise<void> {
+    const { url, headers } = this.deps.client.photoOrderLabZipSource(shareId, orderId);
+    const name = labZipFileName({ code });
+    await this.withFile(
+      () => this.deps.files.download(url, headers, name),
+      uri => this.deps.share(uri, name),
+      t('could_not_download_lab_zip'),
+    );
+  }
+
+  /** Lấy phiếu đơn CSV/PDF rồi mở bảng chia sẻ. */
+  async savePhotoOrderSheet(
+    shareId: string,
+    orderId: string,
+    code: string,
+    kind: 'csv' | 'pdf',
+  ): Promise<void> {
+    const { url, headers } = this.deps.client.photoOrderSheetSource(shareId, orderId, kind);
+    const name = orderSheetFileName({ code }, kind);
+    await this.withFile(
+      () => this.deps.files.download(url, headers, name),
+      uri => this.deps.share(uri, name),
+      t('could_not_download_order_sheet'),
     );
   }
 

@@ -14,6 +14,7 @@ import type { AlbumLayoutActions } from '../features/export/AlbumLayoutCard';
 import { IDLE_RECIPE_RUN, type RecipeRunTracker } from '../state/exportRecipes';
 import type { TrackedJob } from '../features/export/jobs';
 import { SharePanel } from '../features/share/SharePanel';
+import type { PhotoOrderPanelActions } from '../features/share/PhotoOrdersBlock';
 import { tracePicker } from '../features/share/tracePicker';
 import { LeakTraceController } from '../state/leakTrace';
 import type { CullingWatcher } from '../state/cullingReport';
@@ -142,6 +143,7 @@ export function ShareScreen({
   onShowInGrid,
   onExport,
   onDownloadReceiptPdf,
+  photoOrders,
   footer,
 }: Common & {
   api: FeaturesApi;
@@ -157,6 +159,8 @@ export function ShareScreen({
   onExport?: (ids: string[]) => void;
   /** Tải PDF biên nhận giao ảnh; vắng khi bản build chưa ghi được file. */
   onDownloadReceiptPdf?: (share: ShareSummary) => Promise<void>;
+  /** Đơn đặt ảnh của link (khi máy chủ trả cờ orders). */
+  photoOrders?: PhotoOrderPanelActions;
   footer?: ReactNode;
 }) {
   const { shares, error, arrived } = useObservable(inbox, inbox.getSnapshot());
@@ -242,6 +246,7 @@ export function ShareScreen({
           onExport,
         }}
         receipts={receiptActions}
+        photoOrders={photoOrders}
         logo={logo}
         logoLoading={!logoLoaded}
         logoError={logoError}

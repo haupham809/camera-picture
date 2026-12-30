@@ -246,6 +246,8 @@ export interface CreateShareOptions {
   live?: boolean;
   /** Khách ký xác nhận đã nhận ảnh và tải biên nhận PDF. Mặc định tắt. */
   receipt?: boolean;
+  /** Link nhận đặt ảnh in/bản số; cần bật bán hàng trong Cài đặt trước. Mặc định tắt. */
+  orders?: boolean;
 }
 
 export interface CreatedShare {
@@ -282,6 +284,76 @@ export interface ShareSummary {
   receipt?: boolean;
   /** Biên nhận hiện hành; vắng khi chưa ai xác nhận hoặc đã mở lại. */
   receiptSummary?: ReceiptSummary;
+  /** Link bật nhận đặt ảnh in/bản số. */
+  orders?: boolean;
+}
+
+export interface PrintSize {
+  key: string;
+  label: string;
+  widthMm: number;
+  heightMm: number;
+  /** Giá một bản in, số nguyên VND do studio tự đặt. */
+  price: number;
+}
+
+/** Cấu hình bán hàng của studio. `digitalPrice` = 0 nghĩa là không bán bản số. */
+export interface PhotoOrderSettings {
+  enabled: boolean;
+  sizes: PrintSize[];
+  digitalPrice: number;
+  bankBin: string;
+  bankAccount: string;
+  bankAccountName: string;
+  message: string;
+  updatedAt?: string;
+}
+
+export type PhotoOrderSettingsInput = Omit<PhotoOrderSettings, 'updatedAt'>;
+
+export type PhotoOrderStatus = 'pending' | 'confirmed' | 'preparing' | 'delivered' | 'cancelled';
+
+export interface PhotoOrderItem {
+  imageId: string;
+  filename?: string;
+  kind: 'print' | 'digital';
+  sizeKey?: string;
+  sizeLabel?: string;
+  widthMm?: number;
+  heightMm?: number;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
+export interface PhotoOrderHistoryEntry {
+  status: PhotoOrderStatus;
+  at: string;
+}
+
+export interface PhotoOrderCustomer {
+  name: string;
+  phone?: string;
+  email?: string;
+  note?: string;
+}
+
+/** Đơn khách đặt trên một link album (phía studio). */
+export interface PhotoOrder {
+  id: string;
+  code: string;
+  shareId: string;
+  sessionId: string;
+  status: PhotoOrderStatus;
+  paid: boolean;
+  paidAt?: string;
+  total: number;
+  currency: string;
+  customer: PhotoOrderCustomer;
+  items: PhotoOrderItem[];
+  history: PhotoOrderHistoryEntry[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ReceiptSummary {
@@ -512,6 +584,51 @@ export function createFeaturesApi(request: FeatureRequest) {
     /** Mở lại biên nhận hiện hành để khách xác nhận lần nữa; bản cũ thành lịch sử. */
     reopenReceipt: (shareId: string, receiptId: string) =>
       request<void>('POST', `/v1/shares/${seg(shareId)}/receipts/${seg(receiptId)}/reopen`),
+
+    /** Cấu hình bán hàng của studio. Chưa đặt thì máy chủ trả mặc định (enabled=false). */
+    getPhotoOrderSettings: async (): Promise<PhotoOrderSettings> => {
+      const res = await request<Partial<PhotoOrderSettings> | null>('GET', '/v1/me/photo-orders');
+      return {
+        enabled: !!res?.enabled,
+        sizes: (res?.sizes ?? []).map(x => ({
+          key: String(x.key ?? ''), label: String(x.label ?? ''),
+          widthMm: Number(x.widthMm) || 0, heightMm: Number(x.heightMm) || 0, price: Number(x.price) || 0,
+        })),
+        digitalPrice: Number(res?.digitalPrice) || 0,
+        bankBin: String(res?.bankBin ?? ''),
+        bankAccount: String(res?.bankAccount ?? ''),
+        bankAccountName: String(res?.bankAccountName ?? ''),
+        message: String(res?.message ?? ''),
+        updatedAt: res?.updatedAt,
+      };
+    },
+
+    putPhotoOrderSettings: (input: PhotoOrderSettingsInput) =>
+      request<PhotoOrderSettings>('PUT', '/v1/me/photo-orders', input),
+
+    /** Đơn khách đã đặt trên một link, mới nhất trước. */
+    listSharePhotoOrders: async (shareId: string): Promise<PhotoOrder[]> => {
+      const res = await request<{ orders?: (Omit<PhotoOrder, 'items' | 'history'> & {
+        items?: PhotoOrder['items'] | null; history?: PhotoOrder['history'] | null;
+      })[] | null }>('GET', `/v1/shares/${seg(shareId)}/photo-orders`);
+      return (res.orders ?? []).map(o => ({ ...o, items: o.items ?? [], history: o.history ?? [] }));
+    },
+
+    /** Đơn của mọi link trong một buổi chụp. */
+    listSessionPhotoOrders: async (sessionId: string): Promise<PhotoOrder[]> => {
+      const res = await request<{ orders?: PhotoOrder[] | null }>('GET', `/v1/sessions/${seg(sessionId)}/photo-orders`);
+      return res.orders ?? [];
+    },
+
+    getPhotoOrder: (shareId: string, orderId: string) =>
+      request<PhotoOrder>('GET', `/v1/shares/${seg(shareId)}/photo-orders/${seg(orderId)}`),
+
+    setPhotoOrderStatus: (shareId: string, orderId: string, status: PhotoOrderStatus) =>
+      request<PhotoOrder>('POST', `/v1/shares/${seg(shareId)}/photo-orders/${seg(orderId)}/status`, { status }),
+
+    /** Xác nhận đã nhận tiền THỦ CÔNG; app không tự đối soát ngân hàng. */
+    setPhotoOrderPaid: (shareId: string, orderId: string, paid: boolean) =>
+      request<PhotoOrder>('PUT', `/v1/shares/${seg(shareId)}/photo-orders/${seg(orderId)}/paid`, { paid }),
 
     /** Logo studio hiện tại của tài khoản, `null` khi chưa tải lên. */
     getWatermarkLogo: async (): Promise<WatermarkLogoInfo | null> => {

@@ -95,6 +95,7 @@ type createInput struct {
 	Selection     *selectionRequest
 	Live          bool
 	Receipt       bool
+	Orders        bool
 }
 
 // watermarkLogoRequest là tuỳ chọn đóng logo khi tạo link. Trường con để con trỏ
@@ -168,6 +169,17 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 	if in.Receipt && !s.hasReceiptKey() {
 		return Share{}, "", fmt.Errorf("%w: máy chủ chưa cấu hình khoá biên nhận giao ảnh", ErrInvalid)
 	}
+	if in.Orders {
+		// Chỉ bật được khi studio đã có bảng giá + tài khoản nhận tiền; nếu không
+		// khách mở link sẽ thấy nút đặt nhưng không gửi được.
+		st, err := s.repo.OrderSettings(ctx, ownerID)
+		if errors.Is(err, ErrNotFound) || (err == nil && !st.Enabled) {
+			return Share{}, "", fmt.Errorf("%w: hãy bật nhận đặt ảnh và nhập bảng giá, thông tin chuyển khoản trong Cài đặt trước", ErrInvalid)
+		}
+		if err != nil {
+			return Share{}, "", err
+		}
+	}
 
 	var pwHash []byte
 	if in.Password != "" {
@@ -192,7 +204,7 @@ func (s *service) createShare(ctx context.Context, ownerID, sessionID string, in
 		TokenHash: hashToken(token), PasswordHash: pwHash,
 		MinRating: in.MinRating, FlaggedOnly: in.FlaggedOnly, ShowFilenames: in.ShowFilenames,
 		Graded: in.Graded, Watermark: mark, Logo: logo, AllowDownload: in.AllowDownload,
-		Selection: selection, SelectionLimit: selectionLimit, Live: in.Live, Receipt: in.Receipt,
+		Selection: selection, SelectionLimit: selectionLimit, Live: in.Live, Receipt: in.Receipt, Orders: in.Orders,
 		CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour),
 	}
 	if err := s.repo.CreateShare(ctx, sh, maxActiveShares); err != nil {

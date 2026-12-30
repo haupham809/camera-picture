@@ -21,6 +21,8 @@ const (
 	KindFeedback Kind = "feedback"
 	// KindJob: có việc xuất ảnh vừa kết thúc, xong hoặc hỏng.
 	KindJob Kind = "job"
+	// KindOrder: khách vừa gửi đơn ảnh trên một link album.
+	KindOrder Kind = "order"
 	// KindAccountDeleted: tài khoản vừa bị xoá, ngắt mọi kết nối của người đó.
 	KindAccountDeleted Kind = "account_deleted"
 )
@@ -46,7 +48,9 @@ var ErrClosed = errors.New("máy chủ đang tắt")
 type Pending struct {
 	Revision int64
 	Shares   []string
-	Job      bool
+	// Orders: link có đơn mới; tách khỏi Shares để app hiện thông báo đúng loại.
+	Orders []string
+	Job    bool
 	// Resync: có thể đã lỡ lời nhắc, hãy kiểm tra lại mọi thứ.
 	Resync bool
 }
@@ -260,6 +264,15 @@ func (s *Sub) add(e Event) {
 				return
 			}
 			p.Shares = append(p.Shares, e.ShareID)
+		case KindOrder:
+			if slices.Contains(p.Orders, e.ShareID) {
+				return
+			}
+			if len(p.Orders) >= maxShares {
+				p.Resync = true
+				return
+			}
+			p.Orders = append(p.Orders, e.ShareID)
 		}
 	})
 }

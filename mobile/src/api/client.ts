@@ -499,6 +499,8 @@ export type ApiErrorCode =
   | 'forbidden'
   | 'network'
   | 'receipt_invalid'
+  | 'order_state'
+  | 'orders_closed'
   | 'receipt_exists';
 
 /**
@@ -1327,6 +1329,28 @@ export class ApiClient {
     const token = this.tokens.get();
     return {
       url: `${this.baseUrl}/v1/shares/${encodeURIComponent(shareId)}/receipt/pdf`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
+  /** Gói ZIP ảnh in cho lab của một đơn, để phía native tự tải thành file. */
+  photoOrderLabZipSource(shareId: string, orderId: string): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}/v1/shares/${encodeURIComponent(shareId)}/photo-orders/${encodeURIComponent(orderId)}/lab.zip`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
+  /** Phiếu đơn CSV/PDF để gửi lab hoặc khách. */
+  photoOrderSheetSource(
+    shareId: string,
+    orderId: string,
+    kind: 'csv' | 'pdf',
+  ): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    return {
+      url: `${this.baseUrl}/v1/shares/${encodeURIComponent(shareId)}/photo-orders/${encodeURIComponent(orderId)}/sheet.${kind}`,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     };
   }

@@ -68,7 +68,10 @@ type Share struct {
 	// Live: trang khách tự hỏi ảnh mới và có chế độ trình chiếu. Tắt thì mọi thứ như cũ.
 	Live bool
 	// Receipt: khách ký xác nhận đã nhận ảnh; mặc định tắt.
-	Receipt   bool
+	Receipt bool
+	// Orders: khách đặt mua ảnh in/bản số trên link này; mặc định tắt và chỉ bật
+	// được khi studio đã cấu hình bán hàng.
+	Orders    bool
 	ExpiresAt time.Time
 	CreatedAt time.Time
 	RevokedAt *time.Time
@@ -293,6 +296,24 @@ type Repo interface {
 	// ReopenReceipt đánh dấu biên nhận đã mở lại để khách xác nhận lần nữa; bản cũ
 	// thành lịch sử. Idempotent, không đụng thời điểm mở lại lần đầu.
 	ReopenReceipt(ctx context.Context, ownerID, shareID, receiptID string, at time.Time) error
+
+	// OrderSettings trả cấu hình bán hàng của studio; chưa đặt thì ErrNotFound.
+	OrderSettings(ctx context.Context, ownerID string) (OrderSettings, error)
+	PutOrderSettings(ctx context.Context, ownerID string, s OrderSettings) error
+	// CreatePhotoOrder khoá link, kiểm cờ nhận đặt ảnh và idempotency key rồi
+	// chèn đơn + dòng đơn trong cùng giao dịch. Khoá client đã dùng trả lại đơn cũ
+	// (replayed=true) thay vì tạo đơn trùng.
+	CreatePhotoOrder(ctx context.Context, s Share, o *PhotoOrder, maxPerShare int) (replayed bool, err error)
+	// PhotoOrderByCode tra đơn của khách theo mã trong đúng link đó; sai mã ErrNotFound.
+	PhotoOrderByCode(ctx context.Context, share Share, code string) (PhotoOrder, error)
+	// PhotoOrdersOfShare/OfSession trả đơn của studio, mới nhất trước; người khác ErrNotFound.
+	PhotoOrdersOfShare(ctx context.Context, ownerID, shareID string) ([]PhotoOrder, error)
+	PhotoOrdersOfSession(ctx context.Context, ownerID, sessionID string) ([]PhotoOrder, error)
+	PhotoOrder(ctx context.Context, ownerID, shareID, orderID string) (PhotoOrder, error)
+	// SetPhotoOrderStatus chuyển trạng thái hợp lệ; cùng trạng thái là idempotent.
+	SetPhotoOrderStatus(ctx context.Context, ownerID, shareID, orderID string, to OrderStatus, at time.Time) (PhotoOrder, error)
+	// SetPhotoOrderPaid xác nhận đã nhận tiền THỦ CÔNG; idempotent.
+	SetPhotoOrderPaid(ctx context.Context, ownerID, shareID, orderID string, paid bool, at time.Time) (PhotoOrder, error)
 
 	CreateViewerSession(ctx context.Context, shareID string, tokenHash []byte, expiresAt time.Time) error
 	ViewerSessionValid(ctx context.Context, shareID string, tokenHash []byte, now time.Time) (bool, error)

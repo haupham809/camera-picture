@@ -130,6 +130,9 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request) {
 			for _, id := range p.Shares {
 				msg += event("feedback", map[string]string{"shareId": id})
 			}
+			for _, id := range p.Orders {
+				msg += event("order", map[string]string{"shareId": id})
+			}
 			if p.Job {
 				msg += event("job", struct{}{})
 			}

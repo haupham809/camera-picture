@@ -23,6 +23,7 @@ import { CredentialsSection, type CredentialsActions } from './CredentialsSectio
 import { TotpSection, type TotpActions } from './TotpSection';
 import { StudioSection, type StudioActions } from './StudioSection';
 import { AlbumBrandingSection, type BrandingActions } from './AlbumBrandingSection';
+import { PhotoOrderSettingsSection, type PhotoOrderSettingsActions } from './PhotoOrderSettingsSection';
 
 export interface DriveActions {
   /** Mở trang cho phép truy cập của Google. */
@@ -96,6 +97,7 @@ export function StorageScreen({
   clients,
   studio,
   branding,
+  photoOrders,
   copyText,
   demo,
   about,
@@ -133,6 +135,7 @@ export function StorageScreen({
   studio?: StudioActions | null;
   /** Thương hiệu album khách; vắng thì ẩn phần thương hiệu. */
   branding?: BrandingActions | null;
+  photoOrders?: PhotoOrderSettingsActions;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
   copyText?: (text: string) => Promise<void>;
   /** null khi nền tảng không có máy ảnh giả. */
@@ -280,6 +283,7 @@ export function StorageScreen({
         {totp ? <TotpSection actions={totp} copyText={copyText} /> : null}
         {studio ? <StudioSection studio={studio} copyText={copyText} /> : null}
         {branding ? <AlbumBrandingSection branding={branding} /> : null}
+        {photoOrders ? <PhotoOrderSettingsSection orders={photoOrders} /> : null}
         {audit ? <AuditSection audit={audit} /> : null}
         {clients ? (
           <Card style={{ gap: spacing.md }}>
