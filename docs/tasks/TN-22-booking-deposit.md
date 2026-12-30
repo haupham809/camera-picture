@@ -7,7 +7,7 @@
 | Đợt | 7 — thương mại hoá trực tiếp |
 | Migration được cấp | `0052_booking_deposit.sql` |
 | Vùng file chính | gói mới backend/internal/booking (Go + web), api, mobile Cài đặt/Sessions, preview tests |
-| Pull request | — |
+| Pull request | [#56](https://github.com/haupham809/camera-picture/pull/56) |
 
 ## Vì sao
 
