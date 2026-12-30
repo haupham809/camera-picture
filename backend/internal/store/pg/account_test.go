@@ -60,7 +60,7 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 	t.Helper()
 	ctx := context.Background()
 	id := map[string]string{}
-	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission", "invite", "order", "item", "payment"} {
+	for _, k := range []string{"user", "client", "session", "camera", "image", "preset", "share", "row", "submission", "invite", "order", "item", "bpack", "blink", "breq", "payment"} {
 		id[k] = ids.New()
 	}
 	for _, q := range []string{
@@ -133,6 +133,20 @@ func seedEverything(t *testing.T, pool *pgxpool.Pool, name string) (userID strin
 		`INSERT INTO photo_order_items (id, order_id, position, image_id, filename, kind, size_key, size_label,
 		     width_mm, height_mm, quantity, unit_price, line_total)
 		 VALUES (:item, :order, 0, :image, 'NAME-dat-in.jpg', 'print', '10x15', '10×15 cm', 100, 150, 2, 15000, 30000)`,
+		`INSERT INTO booking_settings (user_id, bank_bin, bank_account, bank_account_name, message, updated_at)
+		 VALUES (:user, '970436', '0123456789', 'CHU TAI KHOAN NAME', 'Lịch NAME', now())`,
+		`INSERT INTO booking_packages (id, user_id, name, description, duration_minutes, price_vnd, deposit_vnd, active, position, created_at, updated_at)
+		 VALUES (:bpack, :user, 'Gói NAME', 'Mô tả NAME', 60, 2000000, 500000, true, 0, now(), now())`,
+		`INSERT INTO booking_links (id, user_id, title, token_hash, enabled, expires_at, created_at, updated_at)
+		 VALUES (:blink, :user, 'Link NAME', sha256('BIMAT-link-dat-NAME'::bytea), true, now() + interval '1 day', now(), now())`,
+		`INSERT INTO booking_requests (id, code, link_id, user_id, idempotency_key, package_id, package_name,
+		     package_description, duration_minutes, price_vnd, deposit_vnd, customer_name, customer_phone,
+		     customer_email, customer_note, desired_date, desired_time, status, deposit_paid, deposit_paid_at,
+		     deposit_reference, history, client_id, session_id, created_at, updated_at)
+		 VALUES (:breq, 'BK-' || upper(substr(md5(:row), 1, 8)), :blink, :user, 'idem-dat-NAME', :bpack,
+		     'Gói NAME', 'Mô tả NAME', 60, 2000000, 500000, 'Khách lịch NAME', '0900000002',
+		     'lich-NAME@example.test', 'Chụp NAME', '2027-01-15', '09:30', 'pending', true, now(),
+		     'FT-NAME', '[{"status":"pending","at":"2026-01-01T00:00:00Z"}]'::jsonb, :client, :session, now(), now())`,
 		`INSERT INTO photo_payments (id, owner_id, source, external_id, amount, content, occurred_at,
 		     match_status, order_id, match_method, matched_at, created_at)
 		 VALUES (:payment, :user, 'csv', 'FT-NAME', 30000, 'khach NAME chuyen tien', now(),
@@ -335,6 +349,8 @@ func TestExportIsOwnCompleteAndHasNoSecrets(t *testing.T) {
 	for _, want := range []string{"an@example.test", "an.NEF", "Đẹp quá", "drive-an", "tx-an", `"rating":5`, "Studio an", "Chào an",
 		`"receiptEnabled":true`, "Khách an", "Đã nhận an", "signaturePngBase64", "keyId",
 		"photoOrderSettings", "photoOrders", "photoOrderItems", "Khách đặt an", "an-dat-in.jpg", "10×15 cm", "970436",
+		"bookingSettings", "bookingPackages", "bookingLinks", "bookingRequests", "Khách lịch an", "Gói an",
+		"Link an", "FT-an", "09:30", "Mô tả an", "2000000", "500000",
 		"photoPayments", "FT-an", "khach an chuyen tien"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("file tải về thiếu %q", want)

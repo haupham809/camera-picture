@@ -50,6 +50,21 @@ func TestDisabledFeaturesReturn501(t *testing.T) {
 		{"PUT", "/v1/me/album-branding/cover"},
 		{"DELETE", "/v1/me/album-branding/cover"},
 		{"GET", "/v1/sessions/" + sid + "/contact-sheet"},
+		{"GET", "/v1/me/booking/settings"},
+		{"PUT", "/v1/me/booking/settings"},
+		{"GET", "/v1/booking/packages"},
+		{"POST", "/v1/booking/packages"},
+		{"PUT", "/v1/booking/packages/x"},
+		{"DELETE", "/v1/booking/packages/x"},
+		{"GET", "/v1/booking/links"},
+		{"POST", "/v1/booking/links"},
+		{"PATCH", "/v1/booking/links/x"},
+		{"DELETE", "/v1/booking/links/x"},
+		{"GET", "/v1/booking/requests"},
+		{"GET", "/v1/booking/requests/x"},
+		{"POST", "/v1/booking/requests/x/status"},
+		{"PUT", "/v1/booking/requests/x/deposit"},
+		{"POST", "/v1/booking/requests/x/convert"},
 	} {
 		if rec := c.do(t, r[0], r[1], map[string]any{}); rec.Code != 501 {
 			t.Errorf("%s %s: %d %s, muốn 501", r[0], r[1], rec.Code, rec.Body.String())

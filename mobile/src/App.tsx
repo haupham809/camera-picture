@@ -62,6 +62,8 @@ import { AlbumBrandingStore, IDLE_ALBUM_BRANDING } from './state/albumBranding';
 import { IDLE_PHOTO_ORDER_SETTINGS, PhotoOrderSettingsStore } from './state/photoOrders';
 import { IDLE_PHOTO_PAYMENTS, PhotoPaymentsController } from './state/photoPayments';
 import type { PhotoOrderSettingsActions } from './screens/PhotoOrderSettingsSection';
+import { BookingController, IDLE_BOOKING } from './state/booking';
+import type { BookingActions } from './screens/BookingSection';
 import type { PhotoPaymentsSectionActions } from './screens/PhotoPaymentsSection';
 import { createFeaturesApi } from './features/api';
 import { previewFiles } from './platform/previewFiles';
@@ -280,6 +282,8 @@ function Shell({
   const orderSettingsApi = useMemo(() => createFeaturesApi((m, p, b) => client.request(m, p, b)), [client]);
   const photoOrderSettings = useMemo(() => new PhotoOrderSettingsStore(orderSettingsApi), [orderSettingsApi]);
   const photoOrderSettingsState = useObservable(photoOrderSettings, IDLE_PHOTO_ORDER_SETTINGS);
+  const bookingController = useMemo(() => new BookingController(orderSettingsApi), [orderSettingsApi]);
+  const bookingState = useObservable(bookingController, IDLE_BOOKING);
   const photoPayments = useMemo(() => new PhotoPaymentsController({
     list: filter => orderSettingsApi.listPhotoPayments(filter),
     importCsv: (csv, apply) => orderSettingsApi.importPhotoPayments(csv, apply),
@@ -292,8 +296,9 @@ function Shell({
     studio.reset();
     albumBranding.reset();
     photoOrderSettings.reset();
+    bookingController.reset();
     photoPayments.reset();
-  }, [studio, albumBranding, photoOrderSettings, photoPayments, user?.id]);
+  }, [studio, albumBranding, photoOrderSettings, bookingController, photoPayments, user?.id]);
   useEffect(() => {
     // Cần vai trò studio khi vào danh sách/buổi chụp để giao diện không mời
     // thành viên chỉ xem bấm các thao tác ghi.
@@ -308,8 +313,11 @@ function Shell({
     if (user && route.name === 'storage') void photoOrderSettings.reload();
   }, [photoOrderSettings, user, route.name]);
   useEffect(() => {
-    if (user && route.name === 'storage') void photoPayments.reload();
-  }, [photoPayments, user, route.name]);
+    if (user && route.name === 'storage') {
+      void bookingController.reload();
+      void photoPayments.reload();
+    }
+  }, [bookingController, photoPayments, user, route.name]);
 
   const enter = useCallback((next: User) => {
     setUser(next);
@@ -833,6 +841,53 @@ function Shell({
     save: async input => {
       await photoOrderSettings.save(input);
     },
+  };
+
+  const bookingActions: BookingActions = {
+    settings: bookingState.settings,
+    settingsLoading: bookingState.settingsLoading,
+    settingsLoaded: bookingState.settingsLoaded,
+    settingsSaving: bookingState.settingsSaving,
+    packages: bookingState.packages,
+    packagesLoading: bookingState.packagesLoading,
+    packagesLoaded: bookingState.packagesLoaded,
+    links: bookingState.links,
+    linksLoading: bookingState.linksLoading,
+    linkUrl: bookingState.linkUrl,
+    requests: bookingState.requests,
+    requestsLoading: bookingState.requestsLoading,
+    requestsLoaded: bookingState.requestsLoaded,
+    busyKey: bookingState.busyKey,
+    error: bookingState.error,
+    onReload: () => void bookingController.reload(),
+    saveSettings: async input => {
+      await bookingController.saveSettings(input);
+    },
+    savePackage: async (input, id) => {
+      await bookingController.savePackage(input, id);
+    },
+    removePackage: async id => {
+      await bookingController.removePackage(id);
+    },
+    createLink: async (title, days) => {
+      await bookingController.createLink(title, days);
+    },
+    setLinkEnabled: async (link, enabled) => {
+      await bookingController.setLinkEnabled(link, enabled);
+    },
+    revokeLink: async link => {
+      await bookingController.revokeLink(link);
+    },
+    setStatus: async (req, to) => {
+      await bookingController.setStatus(req, to);
+    },
+    setDeposit: async (req, paid, reference) => {
+      await bookingController.setDeposit(req, paid, reference);
+    },
+    convert: async req => {
+      await bookingController.convert(req);
+    },
+    copyText,
   };
 
   const photoPaymentsActions: PhotoPaymentsSectionActions = {
@@ -1517,6 +1572,7 @@ function Shell({
             studio={studioActions}
             branding={brandingState.enabled ? brandingActions : undefined}
             photoOrders={photoOrderSettingsActions}
+            booking={bookingActions}
             photoPayments={photoPaymentsActions}
             audit={{
               events: auditLog.events,

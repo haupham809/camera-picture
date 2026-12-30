@@ -24,6 +24,7 @@ import { TotpSection, type TotpActions } from './TotpSection';
 import { StudioSection, type StudioActions } from './StudioSection';
 import { AlbumBrandingSection, type BrandingActions } from './AlbumBrandingSection';
 import { PhotoOrderSettingsSection, type PhotoOrderSettingsActions } from './PhotoOrderSettingsSection';
+import { BookingSection, type BookingActions } from './BookingSection';
 import { PhotoPaymentsSection, type PhotoPaymentsSectionActions } from './PhotoPaymentsSection';
 
 export interface DriveActions {
@@ -99,6 +100,7 @@ export function StorageScreen({
   studio,
   branding,
   photoOrders,
+  booking,
   photoPayments,
   copyText,
   demo,
@@ -138,6 +140,8 @@ export function StorageScreen({
   /** Thương hiệu album khách; vắng thì ẩn phần thương hiệu. */
   branding?: BrandingActions | null;
   photoOrders?: PhotoOrderSettingsActions;
+  /** Khu đặt lịch chụp có cọc; vắng thì ẩn cả phần. */
+  booking?: BookingActions;
   /** Đối soát chuyển khoản (TN-20); vắng thì ẩn phần này. */
   photoPayments?: PhotoPaymentsSectionActions;
   /** Chép chữ vào bộ nhớ tạm; thiếu thì khoá/mã hiện dạng chọn được. */
@@ -288,6 +292,7 @@ export function StorageScreen({
         {studio ? <StudioSection studio={studio} copyText={copyText} /> : null}
         {branding ? <AlbumBrandingSection branding={branding} /> : null}
         {photoOrders ? <PhotoOrderSettingsSection orders={photoOrders} /> : null}
+        {booking ? <BookingSection booking={booking} /> : null}
         {photoPayments ? <PhotoPaymentsSection payments={photoPayments} /> : null}
         {audit ? <AuditSection audit={audit} /> : null}
         {clients ? (

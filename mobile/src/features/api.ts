@@ -8,6 +8,8 @@
  * Các kiểu phải khớp với backend/internal — không có codegen giữa hai bên.
  */
 
+import type { Client, Session } from '../api/client';
+
 /** Ném lỗi mang `code`/`status` ổn định khi server từ chối (xem ApiError). */
 export type FeatureRequest = <T>(method: string, path: string, body?: unknown) => Promise<T>;
 
@@ -356,6 +358,92 @@ export interface PhotoOrder {
   history: PhotoOrderHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+
+
+// --- đặt lịch buổi chụp có cọc ---
+
+/** Thông tin nhận chuyển khoản + lời nhắn của studio cho trang đặt lịch. */
+export interface BookingSettings {
+  bankBin: string;
+  bankAccount: string;
+  bankAccountName: string;
+  message: string;
+  updatedAt?: string;
+}
+
+export type BookingSettingsInput = Omit<BookingSettings, 'updatedAt'>;
+
+export interface BookingPackage {
+  id: string;
+  name: string;
+  description: string;
+  durationMinutes: number;
+  /** Giá và tiền cọc: số nguyên VND; cọc <= giá. */
+  price: number;
+  deposit: number;
+  active: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type BookingPackageInput = Omit<BookingPackage, 'id' | 'createdAt' | 'updatedAt'>;
+
+export interface BookingLink {
+  id: string;
+  title: string;
+  enabled: boolean;
+  active: boolean;
+  expiresAt: string;
+  revokedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** Link vừa tạo: URL và token thô chỉ có đúng một lần trong phản hồi này. */
+export interface CreatedBookingLink extends BookingLink {
+  url: string;
+  token: string;
+}
+
+export type BookingRequestStatus = 'pending' | 'confirmed' | 'cancelled' | 'completed';
+
+export interface BookingRequestHistoryEntry {
+  status: BookingRequestStatus;
+  at: string;
+}
+
+/** Yêu cầu đặt lịch phía studio, kèm bản chụp gói lúc khách gửi. */
+export interface BookingRequest {
+  id: string;
+  code: string;
+  linkId: string;
+  packageId?: string;
+  packageName: string;
+  packageDescription?: string;
+  durationMinutes: number;
+  price: number;
+  deposit: number;
+  customer: { name: string; phone?: string; email?: string; note?: string };
+  desiredDate: string;
+  desiredTime?: string;
+  status: BookingRequestStatus;
+  depositPaid: boolean;
+  depositPaidAt?: string;
+  depositReference?: string;
+  history: BookingRequestHistoryEntry[];
+  clientId?: string;
+  sessionId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Kết quả tạo khách + buổi chụp từ yêu cầu; `created=false` khi đã tạo trước đó. */
+export interface BookingConvertResult {
+  request: BookingRequest;
+  client: Client;
+  session: Session;
+  created: boolean;
 }
 
 // --- đối soát chuyển khoản (TN-20) ---
@@ -814,5 +902,74 @@ export function createFeaturesApi(request: FeatureRequest) {
 
     getAlbumLayoutJob: (jobId: string) =>
       request<AlbumLayoutJob>('GET', `/v1/album-layouts/${seg(jobId)}`),
+
+    /** Cấu hình nhận chuyển khoản + lời nhắn của trang đặt lịch. */
+    getBookingSettings: async (): Promise<BookingSettings> => {
+      const res = await request<Partial<BookingSettings> | null>('GET', '/v1/me/booking/settings');
+      return {
+        bankBin: String(res?.bankBin ?? ''),
+        bankAccount: String(res?.bankAccount ?? ''),
+        bankAccountName: String(res?.bankAccountName ?? ''),
+        message: String(res?.message ?? ''),
+        updatedAt: res?.updatedAt,
+      };
+    },
+
+    putBookingSettings: (input: BookingSettingsInput) =>
+      request<BookingSettings>('PUT', '/v1/me/booking/settings', input),
+
+    listBookingPackages: async (): Promise<BookingPackage[]> => {
+      const res = await request<{ packages?: BookingPackage[] | null }>('GET', '/v1/booking/packages');
+      return (res.packages ?? []).map(p => ({
+        ...p,
+        description: p.description ?? '',
+        active: !!p.active,
+      }));
+    },
+
+    createBookingPackage: (input: BookingPackageInput) =>
+      request<BookingPackage>('POST', '/v1/booking/packages', input),
+
+    updateBookingPackage: (id: string, input: BookingPackageInput) =>
+      request<BookingPackage>('PUT', `/v1/booking/packages/${seg(id)}`, input),
+
+    deleteBookingPackage: (id: string) =>
+      request<void>('DELETE', `/v1/booking/packages/${seg(id)}`),
+
+    listBookingLinks: async (): Promise<BookingLink[]> => {
+      const res = await request<{ links?: BookingLink[] | null }>('GET', '/v1/booking/links');
+      return (res.links ?? []).map(l => ({ ...l, title: l.title ?? '' }));
+    },
+
+    createBookingLink: async (opts: { title?: string; expiresInDays?: number } = {}): Promise<CreatedBookingLink> =>
+      request<CreatedBookingLink>('POST', '/v1/booking/links', compact(opts)),
+
+    updateBookingLink: (id: string, patch: { title?: string; enabled?: boolean }) =>
+      request<BookingLink>('PATCH', `/v1/booking/links/${seg(id)}`, patch),
+
+    revokeBookingLink: (id: string) =>
+      request<void>('DELETE', `/v1/booking/links/${seg(id)}`),
+
+    /** Yêu cầu đặt lịch của studio, mới nhất trước; lọc theo link/khách/buổi chụp. */
+    listBookingRequests: async (filter: { linkId?: string; clientId?: string; sessionId?: string } = {}): Promise<BookingRequest[]> => {
+      const q = Object.entries(compact(filter)).map(([k, v]) => `${k}=${seg(String(v))}`);
+      const res = await request<{ requests?: (Omit<BookingRequest, 'history'> & { history?: BookingRequest['history'] | null })[] | null }>(
+        'GET', `/v1/booking/requests${q.length ? '?' + q.join('&') : ''}`);
+      return (res.requests ?? []).map(r => ({ ...r, history: r.history ?? [], customer: r.customer ?? { name: '' } }));
+    },
+
+    getBookingRequest: (id: string) =>
+      request<BookingRequest>('GET', `/v1/booking/requests/${seg(id)}`),
+
+    setBookingRequestStatus: (id: string, status: BookingRequestStatus) =>
+      request<BookingRequest>('POST', `/v1/booking/requests/${seg(id)}/status`, { status }),
+
+    /** Xác nhận đã nhận cọc THỦ CÔNG; app không tự đối soát ngân hàng. */
+    setBookingRequestDeposit: (id: string, paid: boolean, reference = '') =>
+      request<BookingRequest>('PUT', `/v1/booking/requests/${seg(id)}/deposit`, compact({ paid, reference })),
+
+    /** Tạo khách + buổi chụp từ yêu cầu; gọi lại trả nguyên bản cũ (created=false). */
+    convertBookingRequest: (id: string) =>
+      request<BookingConvertResult>('POST', `/v1/booking/requests/${seg(id)}/convert`),
   };
 }

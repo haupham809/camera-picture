@@ -97,6 +97,19 @@ func (s *Server) featureRoutes(mux *http.ServeMux) {
 			"POST /v1/sessions/{id}/album-layout", "POST /v1/sessions/{id}/album-layout/preview",
 			"GET /v1/album-layouts/{id}", "GET /v1/album-layouts/{id}/pdf")
 	}
+	if s.booking != nil {
+		s.booking.Register(mux)
+	} else {
+		off("đặt lịch chụp",
+			"GET /v1/me/booking/settings", "PUT /v1/me/booking/settings",
+			"GET /v1/booking/packages", "POST /v1/booking/packages",
+			"PUT /v1/booking/packages/{packageID}", "DELETE /v1/booking/packages/{packageID}",
+			"GET /v1/booking/links", "POST /v1/booking/links",
+			"PATCH /v1/booking/links/{linkID}", "DELETE /v1/booking/links/{linkID}",
+			"GET /v1/booking/requests", "GET /v1/booking/requests/{requestID}",
+			"POST /v1/booking/requests/{requestID}/status", "PUT /v1/booking/requests/{requestID}/deposit",
+			"POST /v1/booking/requests/{requestID}/convert")
+	}
 }
 
 // SetCulling bật gợi ý chọn ảnh. Người gọi tự chạy svc.Run.

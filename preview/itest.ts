@@ -2121,6 +2121,179 @@ async function photoPaymentTests(owner: ApiClient, other: ApiClient, base: strin
   check('webhook phát lại không thêm lịch sử', cAgain.history.length === 2 && cAgain.paidAt === cHook.paidAt);
 }
 
+// Dùng tài khoản chính đang đăng nhập (c) làm studio để không tốn thêm lượt đăng ký
+// (hạn 30 signup/15 phút theo IP mà cả bộ itest đã dùng hết). Quyền người ngoài
+// được kiểm riêng trong backend/internal/api/booking_http_test.go.
+async function bookingTests(owner: ApiClient) {
+  console.log('\nĐặt lịch chụp & cọc VietQR');
+  const api = createFeaturesApi((m, p, b) => owner.request(m, p, b));
+
+  const def = await api.getBookingSettings();
+  check('cấu hình đặt lịch mặc định trống', def.bankBin === '' && def.message === '', JSON.stringify(def));
+  const basePkg = { name: 'Cưới căn bản', description: '2 giờ ngoài trời', durationMinutes: 120, price: 3000000, deposit: 500000, active: true };
+  await expectError('gói có cọc chưa có ngân hàng bị từ chối', () => api.createBookingPackage(basePkg), 'invalid_input');
+  const settings = { bankBin: '970436', bankAccount: '0123456789', bankAccountName: 'NGUYEN VAN AN', message: 'Ghi mã yêu cầu khi chuyển khoản' };
+  await expectError('BIN sai bị từ chối', () => api.putBookingSettings({ ...settings, bankBin: '12' }), 'invalid_input');
+  const saved = await api.putBookingSettings(settings);
+  check('lưu cấu hình nhận chuyển khoản', saved.bankBin === '970436' && saved.bankAccount === '0123456789' && !!saved.updatedAt);
+  const pkg = await api.createBookingPackage(basePkg);
+  const pkgFree = await api.createBookingPackage({ name: 'Chụp thử', description: '', durationMinutes: 30, price: 300000, deposit: 0, active: true });
+  check('tạo gói dịch vụ', pkg.id !== '' && pkg.price === 3000000 && pkg.deposit === 500000 && pkgFree.deposit === 0);
+  check('danh sách gói', (await api.listBookingPackages()).length === 2);
+
+  const link = await api.createBookingLink({ title: 'Đặt lịch cưới', expiresInDays: 7 });
+  check('tạo link đặt lịch trả token một lần',
+    /^[A-Za-z0-9_-]{43}$/.test(link.token) && link.url === `${BASE}/book/${link.token}` && link.active && link.enabled,
+    JSON.stringify({ id: link.id, url: link.url, tokenLen: link.token.length }));
+  const links = await api.listBookingLinks();
+  check('danh sách link không lộ token', links.length === 1 && links[0]?.id === link.id && !('token' in (links[0] as object)));
+
+  const pageEn = await fetch(link.url, { headers: { 'Accept-Language': 'en-US,en;q=0.9' } });
+  const htmlEn = await pageEn.text();
+  const csp = pageEn.headers.get('content-security-policy') ?? '';
+  check('trang đặt lịch en có CSP hash + Trusted Types',
+    pageEn.status === 200 && pageEn.headers.get('content-language') === 'en' &&
+      htmlEn.includes('<title>Book a photo session</title>') && htmlEn.includes('id="book-form"') &&
+      /script-src 'sha256-/.test(csp) && csp.includes("require-trusted-types-for 'script'") &&
+      !csp.includes('unsafe') && !/\.innerHTML\s*=/.test(htmlEn), csp);
+  const pageVi = await fetch(link.url);
+  const htmlVi = await pageVi.text();
+  check('trang đặt lịch vi mặc định', pageVi.status === 200 && pageVi.headers.get('content-language') === 'vi' &&
+    htmlVi.includes('<title>Đặt lịch chụp</title>') && htmlVi.includes('id="book-form"'));
+  const infoRes = await fetch(`${link.url}/info`);
+  const info = await infoRes.json();
+  check('trang khách nhận gói đang bật + ngân hàng',
+    infoRes.status === 200 && info.packages?.length === 2 && info.bank?.bin === '970436' && info.currency === 'VND',
+    JSON.stringify(info));
+
+  const desired = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+  const postJson = (path: string, body: unknown) =>
+    fetch(`${link.url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const bad = await postJson('/requests', {
+    idempotencyKey: 'itest-booking-bad', packageId: pkg.id,
+    customer: { name: 'Lan', phone: '123' }, desiredDate: desired,
+  });
+  check('yêu cầu sai bị từ chối', bad.status === 400 && (await bad.json()).code === 'invalid_input');
+  const payload = {
+    idempotencyKey: 'itest-booking-0001', packageId: pkg.id,
+    customer: { name: 'Cô dâu Lan', phone: '0900000001', email: 'lan@example.test', note: 'Chụp buổi sáng' },
+    desiredDate: desired, desiredTime: '09:30',
+  };
+  const createRes = await postJson('/requests', payload);
+  const created = await createRes.json();
+  const reqCode = String(created.request?.code ?? '');
+  const payment = created.payment;
+  check('khách gửi yêu cầu nhận mã + VietQR cọc',
+    createRes.status === 201 && /^BK-[A-Z0-9]{8}$/.test(reqCode) && created.request?.status === 'pending' &&
+      payment?.amount === 500000 && payment?.content === reqCode &&
+      typeof payment?.vietQr === 'string' && payment.vietQr.startsWith('000201') && payment.vietQr.includes('5303704') &&
+      payment.vietQr.includes('5802VN') && payment.vietQr.includes('5406500000') && payment.vietQr.includes(reqCode) &&
+      payment?.qr?.size >= 21 && payment?.qr?.rows?.length === payment?.qr?.size,
+    JSON.stringify({ status: createRes.status, created, payment: { ...payment, qr: payment?.qr?.size } }));
+  const crcBody = String(payment?.vietQr ?? '').slice(0, -4);
+  let crc = 0xffff;
+  for (let i = 0; i < crcBody.length; i++) {
+    crc ^= crcBody.charCodeAt(i) << 8;
+    for (let b = 0; b < 8; b++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  check('CRC16-CCITT trong VietQR khớp', String(payment?.vietQr ?? '').slice(-4) === crc.toString(16).toUpperCase().padStart(4, '0'));
+  const replayRes = await postJson('/requests', payload);
+  const replayed = await replayRes.json();
+  check('gửi lại cùng khoá không tạo yêu cầu mới', replayRes.status === 200 && replayed.request?.code === reqCode);
+  const lookupRes = await fetch(`${link.url}/requests/${reqCode}`);
+  const lookup = await lookupRes.json();
+  check('khách tra cứu trạng thái bằng mã', lookupRes.status === 200 && lookup.request?.code === reqCode && lookup.payment?.amount === 500000);
+  const freeRes = await postJson('/requests', {
+    idempotencyKey: 'itest-booking-free01', packageId: pkgFree.id,
+    customer: { name: 'Minh', phone: '0912345678' }, desiredDate: desired,
+  });
+  const freeBody = await freeRes.json();
+  check('gói không cọc không có VietQR', freeRes.status === 201 && !!freeBody.request?.code && !('payment' in freeBody), JSON.stringify(freeBody));
+
+  const reqs = await api.listBookingRequests();
+  const mine = reqs.find(r => r.code === reqCode);
+  check('studio thấy yêu cầu kèm liên hệ + gói + giờ',
+    reqs.length === 2 && mine?.customer?.name === 'Cô dâu Lan' && mine?.customer?.phone === '0900000001' &&
+      mine?.packageName === 'Cưới căn bản' && mine?.desiredDate === desired && mine?.desiredTime === '09:30' &&
+      mine?.deposit === 500000 && mine?.depositPaid === false,
+    JSON.stringify(reqs));
+  await expectError('không nhảy cóc pending→completed', () => api.setBookingRequestStatus(mine!.id, 'completed'), 'booking_state');
+  const conf = await api.setBookingRequestStatus(mine!.id, 'confirmed');
+  const confAgain = await api.setBookingRequestStatus(mine!.id, 'confirmed');
+  check('xác nhận yêu cầu idempotent', conf.status === 'confirmed' && confAgain.history.length === conf.history.length);
+  const paid = await api.setBookingRequestDeposit(mine!.id, true, 'FT-ITEST-1');
+  const paidAgain = await api.setBookingRequestDeposit(mine!.id, true, 'FT-ITEST-1');
+  check('xác nhận cọc thủ công, giữ thời điểm',
+    paid.depositPaid === true && !!paid.depositPaidAt && paid.depositReference === 'FT-ITEST-1' &&
+      paidAgain.depositPaidAt === paid.depositPaidAt, JSON.stringify([paid.depositPaidAt, paidAgain.depositPaidAt]));
+
+  const conv = await api.convertBookingRequest(mine!.id);
+  check('tạo khách + buổi chụp từ yêu cầu',
+    conv.created === true && conv.client.ID !== '' && conv.session.ID !== '' &&
+      conv.request.clientId === conv.client.ID && conv.request.sessionId === conv.session.ID &&
+      conv.client.Name === 'Cô dâu Lan' && conv.client.Phone === '0900000001' && conv.client.Email === 'lan@example.test' &&
+      conv.session.ClientID === conv.client.ID && conv.session.ClientName === 'Cô dâu Lan' &&
+      new Date(conv.session.StartedAt).toISOString().startsWith(`${desired}T09:30`), JSON.stringify(conv));
+  const conv2 = await api.convertBookingRequest(mine!.id);
+  check('bấm tạo lần hai không nhân bản',
+    conv2.created === false && conv2.client.ID === conv.client.ID && conv2.session.ID === conv.session.ID &&
+      conv2.request.clientId === conv.client.ID, JSON.stringify({ created: conv2.created, client: conv2.client?.ID, session: conv2.session?.ID }));
+
+  const bookClient = await owner.getClient(conv.client.ID);
+  const clientSessions = await owner.listClientSessions(conv.client.ID);
+  const linkedSession = clientSessions.sessions.find(s => s.ID === conv.session.ID);
+  check('sổ khách hàng có khách và buổi chụp liên kết',
+    bookClient.Name === 'Cô dâu Lan' && bookClient.Phone === '0900000001' && bookClient.Email === 'lan@example.test' &&
+      !!linkedSession && linkedSession.ClientID === conv.client.ID && linkedSession.ClientName === 'Cô dâu Lan' &&
+      new Date(linkedSession.StartedAt).toISOString().startsWith(`${desired}T09:30`) && clientSessions.sessions.length === 1,
+    JSON.stringify({ bookClient, clientSessions }));
+  const allSessions = await owner.listSessions();
+  check('danh sách buổi chụp có buổi mới gắn khách',
+    allSessions.sessions.some(s => s.ID === conv.session.ID && s.ClientID === conv.client.ID));
+
+  const cancelled = await api.setBookingRequestStatus(mine!.id, 'cancelled');
+  check('huỷ yêu cầu giữ liên kết khách/buổi',
+    cancelled.status === 'cancelled' && cancelled.clientId === conv.client.ID && cancelled.sessionId === conv.session.ID);
+  const stillSessions = await owner.listClientSessions(conv.client.ID);
+  check('huỷ yêu cầu không xoá khách/buổi',
+    stillSessions.sessions.some(s => s.ID === conv.session.ID) && (await owner.getClient(conv.client.ID)).ID === conv.client.ID);
+  const guestAfterCancel = await (await fetch(`${link.url}/requests/${reqCode}`)).json();
+  check('khách thấy yêu cầu đã huỷ, bỏ mã QR', guestAfterCancel.request?.status === 'cancelled' && !('payment' in guestAfterCancel));
+
+  await api.revokeBookingLink(link.id);
+  const deadPage = await fetch(link.url, { headers: { Accept: 'text/html', 'Accept-Language': 'en-US' } });
+  const deadPageBody = await deadPage.text();
+  const wrongPage = await fetch(`${BASE}/book/rac`, { headers: { Accept: 'text/html', 'Accept-Language': 'en-US' } });
+  const wrongBody = await wrongPage.text();
+  const deadInfo = await fetch(`${link.url}/info`);
+  const wrongInfo = await fetch(`${BASE}/book/rac/info`);
+  const deadInfoBody = await deadInfo.text();
+  const wrongInfoBody = await wrongInfo.text();
+  check('link thu hồi 404 như link sai (trang + API)',
+    deadPage.status === 404 && wrongPage.status === 404 && deadPageBody === wrongBody &&
+      deadInfo.status === 404 && wrongInfo.status === 404 && deadInfoBody === wrongInfoBody,
+    `HTML ${deadPage.status}/${wrongPage.status}, API ${deadInfo.status}/${wrongInfo.status}`);
+  const deadCreate = await postJson('/requests', {
+    idempotencyKey: 'itest-booking-dead', packageId: pkg.id,
+    customer: { name: 'Lan', phone: '0900000001' }, desiredDate: desired,
+  });
+  check('link thu hồi không nhận yêu cầu mới', deadCreate.status === 404);
+  check('chủ vẫn đọc yêu cầu sau khi thu hồi link', (await api.listBookingRequests()).some(r => r.code === reqCode));
+
+  const link2 = await api.createBookingLink({ title: 'Link tắt', expiresInDays: 7 });
+  const off = await api.updateBookingLink(link2.id, { enabled: false });
+  const offInfo = await fetch(`${link2.url}/info`);
+  const offPage = await fetch(link2.url, { headers: { Accept: 'text/html', 'Accept-Language': 'en-US' } });
+  const offBody = await offPage.text();
+  check('link tắt 404 như link sai', off.enabled === false && off.active === false && offInfo.status === 404 && offPage.status === 404 && offBody === wrongBody);
+  const on = await api.updateBookingLink(link2.id, { enabled: true });
+  check('bật lại link hoạt động', on.enabled === true && on.active === true);
+  await api.updateBookingPackage(pkgFree.id, { name: 'Chụp thử', description: '', durationMinutes: 30, price: 300000, deposit: 0, active: false });
+  const info2 = await (await fetch(`${link2.url}/info`)).json();
+  check('gói đang tắt không hiện trên trang khách', info2.packages?.length === 1 && info2.packages[0]?.id === pkg.id, JSON.stringify(info2.packages));
+  await api.revokeBookingLink(link2.id);
+}
+
 async function main() {
   console.log(`Kiểm thử tích hợp ApiClient với ${BASE}\n`);
 
@@ -2854,6 +3027,9 @@ async function main() {
 
   // --- đặt ảnh in / bản số ---
   await photoOrderTests();
+
+  // --- đặt lịch chụp & cọc VietQR ---
+  await bookingTests(c);
 
   // --- xoá tài khoản ---
   await deletionTests();

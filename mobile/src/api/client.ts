@@ -505,6 +505,7 @@ export type ApiErrorCode =
   | 'receipt_invalid'
   | 'order_state'
   | 'orders_closed'
+  | 'booking_state'
   | 'payment_state'
   | 'invalid_signature'
   | 'payload_too_large'

@@ -118,6 +118,10 @@ var disclosed = map[string]string{
 	"gallery_insights":          "tổng số lượt mở, lượt xem lại và tổng thời gian dừng",
 	"storage_gc":                "", // hàng đợi xoá file: chỉ có khoá file và id tài khoản
 	"retired_purchases":         "bản băm của mã giao dịch",
+	"booking_settings":          "Cấu hình đặt lịch:",
+	"booking_packages":          "Gói dịch vụ đặt lịch:",
+	"booking_links":             "Link đặt lịch:",
+	"booking_requests":          "Yêu cầu đặt lịch:",
 }
 
 // Thêm bảng mà quên chính sách là nói sai với người dùng, và không có gì khác nhắc.
