@@ -7,7 +7,7 @@
 | Đợt | 6 — thương mại hoá |
 | Migration được cấp | — |
 | Vùng file chính | backend/internal/events, gallery/api (SSE sự kiện buổi chụp), mobile state/tether, preview tests |
-| Pull request | — |
+| Pull request | #52 |
 
 ## Vì sao
 
@@ -66,4 +66,4 @@ phụ cho phụ tá/trợ lý/bàn tư vấn) là tính năng của gói studio,
   - Tài liệu `docs/studio-live.md`, README 2 dòng, test preview mới `preview/studio-live-test.ts` (đã nối cuối `scripts.test` của `preview/package.json`).
 - **Đã kiểm chứng:** `bash .claude/skills/camera-code-check/scripts/check.sh --full` ĐẠT; `gofmt`/`go vet` sạch; Go test `-p 2 -count=1 -race -timeout 20m` với Postgres `cam_32` + MinIO `9110` (log ở scratch phiên làm, 0 SKIP); `mobile` `tsc --noEmit`; `preview` `npm test` (gồm 24 check mới) + `npm run typecheck` + `vite build` (đã xoá `dist`); itest strict cổng 8472, DB `cam_32`, bucket `cam-32` (416 đạt, 0 hỏng, 0 bỏ qua — lần đầu thiếu `RECEIPT_KEY` nên 1 skip biên nhận, chạy lại với khoá tạm sinh ngẫu nhiên tại chỗ thì 0 skip).
 - **Chưa kiểm chứng:** chưa chạy app iOS thật / build Swift (không sửa Swift); chưa dựng nhiều tiến trình server để đo việc đóng kênh tức thì chéo bản sao (bản sao khác dựa vào `NOTIFY` + kiểm quyền định kỳ 30 giây); chưa xem bố cục giao diện chỉ-xem trên trình duyệt/ thiết bị thật (đã kiểm tra bằng tsc, preview test, vite build).
-- **Việc còn lại:** duyệt PR và ghi số PR vào bảng trên; nếu cần đóng kênh tức thì giữa nhiều bản sao server thì phát sự kiện gỡ thành viên qua Postgres `NOTIFY` thay vì chỉ gọi hub trong tiến trình.
+- **Việc còn lại:** chờ duyệt PR #52; nếu cần đóng kênh tức thì giữa nhiều bản sao server thì phát sự kiện gỡ thành viên qua Postgres `NOTIFY` thay vì chỉ gọi hub trong tiến trình.
