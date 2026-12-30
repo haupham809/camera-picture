@@ -7,7 +7,7 @@
 | Đợt | 7 — thương mại hoá |
 | Migration được cấp | `0051_studio_presets.sql` |
 | Vùng file chính | backend/internal/preset (+ store/pg, authz), api, mobile PresetsScreen, preview tests |
-| Pull request | — |
+| Pull request | #55 |
 
 ## Vì sao
 
