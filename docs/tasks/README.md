@@ -36,7 +36,7 @@ grep -H "^| Trạng thái\|^| Pull request" docs/tasks/T*.md
 | [TN-09](TN-09-offline-durable.md) | Chụp không mạng, không mất gì | `feature/offline-durable` | — |
 | [TN-10](TN-10-share-qr.md) | Mã QR cho link album | `feature/share-qr` | — |
 
-Số `0036`–`0037` để trống (TN-11 đã dùng `0038` trước khi TN-04–07 được nhận). Dãy đã gộp: `0034`–`0035`, `0038`, `0043`–`0049`. Số migration mới tiếp theo là `0050`.
+Số `0036`–`0037` để trống (TN-11 đã dùng `0038` trước khi TN-04–07 được nhận). Dãy đã gộp: `0034`–`0035`, `0038`, `0043`–`0052`. Số migration mới tiếp theo là `0053`.
 
 ## Đợt 3
 
@@ -68,6 +68,14 @@ Số `0036`–`0037` để trống (TN-11 đã dùng `0038` trước khi TN-04�
 |---|---|---|---|
 | [TN-18](TN-18-photo-orders.md) | Bán ảnh & đặt in cho khách | `feature/photo-orders` | 0049 |
 | [TN-19](TN-19-studio-live.md) | Theo dõi buổi chụp trực tiếp cho thành viên studio | `feature/studio-live` | — |
+
+## Đợt 7 — thương mại hoá trực tiếp
+
+| Mã | Việc | Nhánh | Migration |
+|---|---|---|---|
+| [TN-20](TN-20-photo-payments.md) | Đối soát chuyển khoản cho đơn ảnh | `feature/photo-payments` | 0050 |
+| [TN-21](TN-21-studio-presets.md) | Thư viện preset/LUT dùng chung trong studio | `feature/studio-presets` | 0051 |
+| [TN-22](TN-22-booking-deposit.md) | Đặt lịch buổi chụp & cọc VietQR | `feature/booking-deposit` | 0052 |
 
 ## Nhận việc
 
