@@ -1353,6 +1353,137 @@ async function studioTests() {
 }
 
 
+/**
+ * Preset/LUT dùng chung của studio: đăng, thấy, tải, áp vào ảnh và xuất ảnh thật.
+ * Nhận sẵn ba tài khoản đã đăng ký ở main để không vượt hạn tốc độ đăng ký theo địa
+ * chỉ (30 lượt/15 phút) của cả bộ itest; chỉ tạo thêm một studio khác.
+ */
+async function studioPresetTests(owner: ApiClient, editor: ApiClient, viewer: ApiClient) {
+  console.log('\nPreset studio');
+  const outsider = newClient();
+  await outsider.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const editorId = (await editor.me()).id;
+  const viewerId = (await viewer.me()).id;
+  const invite = async (role: 'editor' | 'viewer') =>
+    (await owner.createStudioInvite(role, { maxUses: 1 })).token;
+  await editor.acceptStudioInvite(await invite('editor'));
+  await viewer.acceptStudioInvite(await invite('viewer'));
+
+  const cube = ['LUT_3D_SIZE 2'];
+  for (const b of [0, 1]) for (const g of [0, 1]) for (const r of [0, 1]) cube.push(`${1 - r} ${1 - g} ${1 - b}`);
+  const cubeText = cube.join('\n');
+
+  const lut = await owner.createStudioPreset('Đảo màu studio', cubeText);
+  check('chủ đăng preset LUT studio', !!lut.id && lut.scope === 'studio' && lut.name === 'Đảo màu studio', JSON.stringify(lut));
+  const basic = await owner.createStudioBasicPreset('Ấm studio', { exposure: 0.2, temperature: 0.15 });
+  check('chủ đăng preset Basic studio', !!basic.id && basic.basic?.exposure === 0.2 && basic.scope === 'studio', JSON.stringify(basic));
+
+  const editorList = await editor.listStudioPresets();
+  const viewerList = await viewer.listStudioPresets();
+  check('editor thấy thư viện studio', editorList.some(p => p.id === lut.id) && editorList.some(p => p.id === basic.id));
+  check('viewer thấy thư viện studio', viewerList.some(p => p.id === lut.id) && viewerList.some(p => p.id === basic.id));
+  const outList = await outsider.listStudioPresets();
+  check('người ngoài không thấy thư viện studio khác', outList.every(p => p.id !== lut.id && p.id !== basic.id));
+
+  const viewerLut = await viewer.studioPresetLutDataUri(lut.id);
+  const lutBytes = Buffer.from(viewerLut.split(',')[1] ?? '', 'base64');
+  check('viewer tải được LUT studio', viewerLut.startsWith('data:image/png;base64,') && lutBytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])));
+  await expectError('viewer không tạo được preset studio', () => viewer.createStudioBasicPreset('Không được', { exposure: 0.1 }), 'forbidden');
+  await expectError('viewer không đổi tên preset studio', () => viewer.renameStudioPreset(lut.id, 'x'), 'forbidden');
+  await expectError('viewer không xoá preset studio', () => viewer.deleteStudioPreset(lut.id), 'forbidden');
+  await expectError('viewer không ngừng chia sẻ preset studio', () => viewer.unpublishStudioPreset(lut.id), 'forbidden');
+  await expectError('người ngoài không tải LUT studio', () => outsider.studioPresetLutDataUri(lut.id), 'not_found');
+  await expectError('người ngoài không xoá preset studio', () => outsider.deleteStudioPreset(lut.id), 'not_found');
+
+  // Editor quản lý được: tạo, đổi tên, xoá một preset studio.
+  const byEditor = await editor.createStudioBasicPreset('Editor tạo', { contrast: 0.2 });
+  check('editor tạo được preset studio', byEditor.scope === 'studio' && (await owner.listStudioPresets()).some(p => p.id === byEditor.id));
+  const renamed = await editor.renameStudioPreset(byEditor.id, 'Editor đổi tên');
+  check('editor đổi tên preset studio', renamed.name === 'Editor đổi tên' && (await owner.listStudioPresets()).some(p => p.id === byEditor.id && p.name === 'Editor đổi tên'));
+  await editor.deleteStudioPreset(byEditor.id);
+  check('editor xoá preset studio', (await owner.listStudioPresets()).every(p => p.id !== byEditor.id));
+
+  // Cá nhân → đăng lên studio → ngừng chia sẻ.
+  const personal = await owner.createBasicPreset('Cá nhân đăng', { exposure: -0.2 });
+  const published = await owner.publishStudioPreset(personal.id);
+  check('đăng preset cá nhân thành preset studio', published.id === personal.id && published.scope === 'studio');
+  check('preset đã đăng nằm trong thư viện studio', (await viewer.listStudioPresets()).some(p => p.id === personal.id));
+  await owner.unpublishStudioPreset(personal.id);
+  check('ngừng chia sẻ đưa preset về danh sách cá nhân', (await owner.listStudioPresets()).every(p => p.id !== personal.id) && (await owner.listPresets()).some(p => p.id === personal.id));
+  await owner.deletePreset(personal.id);
+
+  // Studio khác (tài khoản outsider) không lẫn.
+  const otherPreset = await outsider.createStudioPreset('Studio khác', cubeText);
+  check('studio khác có thư viện riêng', (await outsider.listStudioPresets()).some(p => p.id === otherPreset.id) && (await owner.listStudioPresets()).every(p => p.id !== otherPreset.id));
+  await expectError('không lấy được LUT studio khác', () => owner.studioPresetLutDataUri(otherPreset.id), 'not_found');
+
+  // Áp preset studio cho ảnh của buổi chụp trong studio rồi xuất ảnh thật.
+  const managed = await codeOf(owner.selectStorage('managed'));
+  if (managed) {
+    skip(`xuất ảnh dùng preset studio: máy chủ chưa bật lưu trữ managed (${managed})`);
+  } else {
+    const sess = await owner.createSession('Buổi preset studio');
+    const made = await owner.batchImages(sess.ID, shots(41, 1));
+    const imageId = made.ids['S41_00000']!;
+    const jpeg = readFileSync(new URL('./public/shot-00.jpg', import.meta.url).pathname);
+    const ticket = await owner.requestUpload(imageId, { tier: 'preview', byteSize: jpeg.length });
+    const put = await fetch(ticket.url, { method: ticket.method, headers: ticket.headers, body: new Uint8Array(jpeg) });
+    if (!put.ok) throw new Error(`tải preview lên hỏng: HTTP ${put.status}`);
+    const size = jpegSize(jpeg)!;
+    await owner.confirmAsset(imageId, { tier: 'preview', storageKey: ticket.storageKey, byteSize: jpeg.length, ...size });
+    const editorApi = createFeaturesApi((m, p, b) => editor.request(m, p, b));
+    const render = async () => {
+      const { jobId } = await editorApi.exportImage(imageId, { longEdge: 400, quality: 85 });
+      const res = await pollJobs(editorApi.getJob, [jobId], { initialDelayMs: 100, stallTimeoutMs: 20_000 });
+      const job = res.jobs[0]!;
+      if (job.status !== 'done') return { job, bytes: Buffer.alloc(0) };
+      const url = await editor.downloadUrl(imageId, 'export');
+      return { job, bytes: Buffer.from(await (await fetch(url.url, { headers: url.headers })).arrayBuffer()) };
+    };
+    const plain = await render();
+    check('xuất ảnh gốc của buổi studio', plain.job.status === 'done', plain.job.error);
+
+    const sync = new SessionSync(editor, sess.ID);
+    await sync.sync();
+    await expectError('viewer không sửa được ảnh bằng preset studio', () => viewer.putEdit(imageId, photoLookPatch({ ...NEUTRAL, presetId: lut.id })), 'forbidden');
+    await expectError('người ngoài không sửa được ảnh studio', () => outsider.putEdit(imageId, photoLookPatch({ ...NEUTRAL, presetId: lut.id })), 'not_found');
+    const applied = await sync.putEdit(imageId, photoLookPatch({ ...NEUTRAL, presetId: lut.id, amount: 1 }));
+    check('editor áp preset LUT của chủ studio cho ảnh', applied === null, applied?.message);
+    const history = await editor.editHistory(imageId);
+    check('lịch sử chỉnh sửa ghi preset studio', history[0]?.presetId === lut.id);
+    const changes = await pullAllChanges(owner, sess.ID, 0);
+    check('đồng bộ mang preset studio', changes.edits.some(e => e.presetId === lut.id));
+
+    const graded = await render();
+    check('xuất ảnh dùng preset LUT studio', graded.job.status === 'done' && graded.bytes.length > 0 && !graded.bytes.equals(plain.bytes), graded.job.error);
+
+    const basicEdit = await sync.putEdit(imageId, photoLookPatch({ ...NEUTRAL, presetId: basic.id, exposure: -1.5 }));
+    check('áp preset Basic studio', basicEdit === null, basicEdit?.message);
+    const basicOut = await render();
+    check('xuất ảnh dùng preset Basic studio', basicOut.job.status === 'done' && !basicOut.bytes.equals(plain.bytes), basicOut.job.error);
+
+    // Xoá mềm preset studio: ảnh cũ vẫn chấm sao được; xuất báo preset đã xoá như cũ.
+    await owner.deleteStudioPreset(lut.id);
+    const starred = await sync.putEdit(imageId, photoLookPatch({ ...NEUTRAL, presetId: lut.id, amount: 1 }));
+    check('ảnh dùng preset studio đã xoá vẫn lưu chỉnh sửa', starred === null, starred?.message);
+    const gone = await render();
+    check('xuất ảnh báo preset studio đã xoá', gone.job.status === 'failed' && /preset/i.test(gone.job.error ?? ''), JSON.stringify(gone.job));
+  }
+
+  // Gỡ editor: mất quyền thấy thư viện ngay.
+  await owner.removeStudioMember(editorId);
+  check('editor bị gỡ không còn thấy thư viện studio', (await editor.listStudioPresets()).every(p => p.id !== basic.id));
+  await expectError('editor bị gỡ không tải được LUT studio', () => editor.studioPresetLutDataUri(basic.id), 'not_found');
+
+  // Chuyển quyền chủ giữ thư viện; viewer nâng thành editor sửa được.
+  await owner.changeStudioMemberRole(viewerId, 'editor');
+  await owner.transferStudioOwnership(viewerId);
+  check('chuyển quyền chủ giữ thư viện studio', (await viewer.listStudioPresets()).some(p => p.id === basic.id) && (await owner.listStudioPresets()).some(p => p.id === basic.id));
+  const afterTransfer = await viewer.createStudioBasicPreset('Chủ mới tạo', { tint: 0.1 });
+  check('chủ mới quản lý được thư viện studio', (await owner.listStudioPresets()).some(p => p.id === afterTransfer.id));
+  check('chủ cũ (editor) vẫn dùng được thư viện', (await owner.listStudioPresets()).some(p => p.id === basic.id));
+}
+
 /** Hai tài khoản cùng studio theo dõi buổi chụp trực tiếp; người ngoài không nhận. */
 async function studioLiveTests() {
   console.log('\nStudio trực tiếp');
@@ -2559,6 +2690,7 @@ async function main() {
   // --- studio / nhóm ---
   await studioTests();
   await studioLiveTests();
+  await studioPresetTests(c, fresh, attacker);
 
   // --- thương hiệu album ---
   await brandingTests();

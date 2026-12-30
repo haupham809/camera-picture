@@ -297,6 +297,8 @@ export type PresetBasic = Record<string, number>;
 export interface PresetRecord {
   id: string;
   name: string;
+  /** "studio" là preset trong thư viện dùng chung; vắng mặt là preset cá nhân. */
+  scope?: 'personal' | 'studio';
   version: number;
   /** Có khi đây là bộ chỉnh màu người dùng tự lưu; khi đó preset không có LUT. */
   basic?: PresetBasic;
@@ -1278,6 +1280,47 @@ export class ApiClient {
 
   deletePreset(id: string): Promise<void> {
     return this.request<void>('DELETE', `/v1/presets/${encodeURIComponent(id)}`);
+  }
+
+  // --- preset studio: thư viện dùng chung của studio đang thao tác ---
+
+  async listStudioPresets(): Promise<PresetRecord[]> {
+    const res = await this.request<{ presets: PresetRecord[] | null }>('GET', '/v1/studio/presets');
+    return res.presets ?? [];
+  }
+
+  createStudioPreset(name: string, cube: string): Promise<PresetRecord> {
+    return this.request<PresetRecord>('POST', '/v1/studio/presets', { name, cube });
+  }
+
+  createStudioBasicPreset(
+    name: string,
+    basic: PresetBasic,
+    curves: Partial<Record<'toneCurve' | 'toneCurveRed' | 'toneCurveGreen' | 'toneCurveBlue', readonly [number, number][]>> = {},
+  ): Promise<PresetRecord> {
+    return this.request<PresetRecord>('POST', '/v1/studio/presets', { name, basic, ...curves });
+  }
+
+  renameStudioPreset(id: string, name: string): Promise<PresetRecord> {
+    return this.request<PresetRecord>('PUT', `/v1/studio/presets/${encodeURIComponent(id)}`, { name });
+  }
+
+  deleteStudioPreset(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/studio/presets/${encodeURIComponent(id)}`);
+  }
+
+  publishStudioPreset(id: string): Promise<PresetRecord> {
+    return this.request<PresetRecord>('POST', `/v1/studio/presets/${encodeURIComponent(id)}/publish`);
+  }
+
+  unpublishStudioPreset(id: string): Promise<PresetRecord> {
+    return this.request<PresetRecord>('POST', `/v1/studio/presets/${encodeURIComponent(id)}/unpublish`);
+  }
+
+  studioPresetLutDataUri(id: string): Promise<string> {
+    return this.send('GET', `/v1/studio/presets/${encodeURIComponent(id)}/lut`, undefined, {}, async res =>
+      toBase64DataUri(await res.arrayBuffer(), 'image/png'),
+    );
   }
 
   // --- công thức xuất ---

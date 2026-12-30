@@ -23,6 +23,7 @@ import { ExportRecipeStore, IDLE_EXPORT_RECIPES, RecipeRunTracker } from './expo
 import { AlbumLayoutController, IDLE_ALBUM_LAYOUT } from './albumLayout';
 import { probeFeatures, type FeaturesOff } from './features';
 import { ORIGINAL_PRESET, PresetStore, type PresetsState } from './presets';
+import { IDLE_STUDIO_PRESETS, StudioPresetStore } from './studioPresets';
 import { IDLE_PURCHASES, Purchases } from './purchases';
 import { ShareInbox } from './shareInbox';
 import { SessionList, type SessionListState } from './sessionList';
@@ -389,6 +390,16 @@ const IDLE_PRESETS: PresetsState = {
 export function usePresets(client: ApiClient | null) {
   const store = useMemo(() => (client ? new PresetStore(client) : null), [client]);
   const state = useObservable(store, IDLE_PRESETS);
+  useEffect(() => {
+    void store?.reload();
+  }, [store]);
+  return { ...state, store };
+}
+
+/** Thư viện preset/LUT dùng chung của studio đang thao tác. */
+export function useStudioPresets(client: ApiClient | null) {
+  const store = useMemo(() => (client ? new StudioPresetStore(client) : null), [client]);
+  const state = useObservable(store, IDLE_STUDIO_PRESETS);
   useEffect(() => {
     void store?.reload();
   }, [store]);
