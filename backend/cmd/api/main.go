@@ -31,6 +31,7 @@ import (
 	"github.com/hauph/camera/backend/internal/auth/memrepo"
 	"github.com/hauph/camera/backend/internal/billing"
 	"github.com/hauph/camera/backend/internal/billing/appstore"
+	"github.com/hauph/camera/backend/internal/booking"
 	"github.com/hauph/camera/backend/internal/culling"
 	cullingpg "github.com/hauph/camera/backend/internal/culling/pgrepo"
 	"github.com/hauph/camera/backend/internal/delivery"
@@ -574,6 +575,18 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 		}
 	} else if base == "" {
 		log.Warn("thiếu PUBLIC_BASE_URL — chia sẻ album cho khách bị tắt")
+	}
+
+	// --- đặt lịch chụp có cọc (không cần MinIO, chỉ cần Postgres + địa chỉ công khai) ---
+	if base := env("PUBLIC_BASE_URL", ""); base != "" && pool != nil {
+		if err := srv.SetBooking(booking.Deps{
+			Repo:          booking.NewPGRepo(pool),
+			PublicBaseURL: base,
+			Now:           time.Now,
+			ClientIP:      fromHeader,
+		}); err != nil {
+			return a, err
+		}
 	}
 
 	// Khởi động worker SAU CÙNG, khi không còn đường nào trả lỗi. cleanup chạy ngược thứ

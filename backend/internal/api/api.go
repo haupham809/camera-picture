@@ -18,6 +18,7 @@ import (
 	"github.com/hauph/camera/backend/internal/audit"
 	"github.com/hauph/camera/backend/internal/auth"
 	"github.com/hauph/camera/backend/internal/authz"
+	"github.com/hauph/camera/backend/internal/booking"
 	"github.com/hauph/camera/backend/internal/culling"
 	"github.com/hauph/camera/backend/internal/delivery"
 	"github.com/hauph/camera/backend/internal/events"
@@ -72,6 +73,8 @@ type Server struct {
 	logos   export.Logos
 	culling *culling.Handler
 	gallery *gallery.Handler
+	// booking nil thì khu đặt lịch chụp trả 501 not_configured.
+	booking *booking.Handler
 	// contactSheet nil thì route bảng ghép ảnh trả 501 not_configured. Xem SetContactSheet.
 	contactSheet *contactSheetServer
 	// albumLayout nil thì route dàn trang album trả 501 not_configured.

@@ -158,6 +158,28 @@ var exportSections = []exportSection{
 		JOIN photo_orders o ON o.id = i.order_id
 		JOIN gallery_shares g ON g.id = o.share_id
 		WHERE g.owner_id = $1 ORDER BY i.order_id, i.position`)},
+	{"bookingSettings", true, exportRow(`
+		SELECT bank_bin AS "bankBin", bank_account AS "bankAccount",
+		       bank_account_name AS "bankAccountName", message, updated_at AS "updatedAt"
+		FROM booking_settings WHERE user_id = $1`)},
+	{"bookingPackages", false, exportRow(`
+		SELECT id, name, description, duration_minutes AS "durationMinutes", price_vnd AS "price",
+		       deposit_vnd AS "deposit", active, created_at AS "createdAt", updated_at AS "updatedAt"
+		FROM booking_packages WHERE user_id = $1 ORDER BY created_at, id`)},
+	{"bookingLinks", false, exportRow(`
+		SELECT id, title, enabled, expires_at AS "expiresAt", revoked_at AS "revokedAt",
+		       created_at AS "createdAt", updated_at AS "updatedAt"
+		FROM booking_links WHERE user_id = $1 ORDER BY created_at, id`)},
+	{"bookingRequests", false, exportRow(`
+		SELECT id, code, link_id AS "linkId", package_name AS "packageName",
+		       package_description AS "packageDescription", duration_minutes AS "durationMinutes",
+		       price_vnd AS "price", deposit_vnd AS "deposit", customer_name AS "customerName",
+		       customer_phone AS "customerPhone", customer_email AS "customerEmail",
+		       customer_note AS "customerNote", desired_date AS "desiredDate", desired_time AS "desiredTime",
+		       status, deposit_paid AS "depositPaid", deposit_paid_at AS "depositPaidAt",
+		       deposit_reference AS "depositReference", history, client_id AS "clientId",
+		       session_id AS "sessionId", created_at AS "createdAt", updated_at AS "updatedAt"
+		FROM booking_requests WHERE user_id = $1 ORDER BY created_at, id`)},
 	{"clientReceipts", false, exportRow(`
 		SELECT r.id, r.share_id AS "shareId", r.name, r.note, r.confirmed_at AS "confirmedAt",
 		       r.reopened_at AS "reopenedAt", r.photo_count AS "photoCount", r.photos,

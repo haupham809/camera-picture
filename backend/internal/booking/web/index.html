@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0b0d">
+<title>{{title}}</title>
+<style>/*APP_CSS*/</style>
+</head>
+<body>
+<noscript><div class="center"><h1>{{noscript.title}}</h1><p>{{noscript.text}}</p></div></noscript>
+
+<main id="loading" class="center"><p>{{loading}}</p></main>
+
+<main id="notfound" class="center" hidden>
+<h1>{{notfound.title}}</h1>
+<p>{{notfound.text}}</p>
+</main>
+
+<main id="load-error-wrap" class="center" hidden>
+<p id="load-error" class="error" role="alert"></p>
+<button id="retry" class="btn primary" type="button" hidden>{{retry}}</button>
+</main>
+
+<main id="content" class="wrap" hidden>
+<header>
+<h1 id="title">{{title}}</h1>
+<p id="studio-title" class="studio-title" hidden></p>
+<p id="intro" class="hint">{{intro}}</p>
+<p id="studio-message" class="message" hidden></p>
+</header>
+
+<form id="book-form" novalidate>
+<fieldset>
+<legend>{{packages}}</legend>
+<div id="packages" class="packages"></div>
+<p id="packages-empty" class="hint" hidden>{{noPackages}}</p>
+</fieldset>
+<label for="desired-date">{{date}}</label>
+<input id="desired-date" type="date" required>
+<label for="desired-time">{{time}}</label>
+<input id="desired-time" type="time">
+<label for="name">{{name}}</label>
+<input id="name" type="text" maxlength="80" autocomplete="name" required>
+<label for="phone">{{phone}}</label>
+<input id="phone" type="tel" maxlength="24" autocomplete="tel" required>
+<label for="email">{{email}}</label>
+<input id="email" type="email" maxlength="254" autocomplete="email">
+<label for="note">{{note}}</label>
+<textarea id="note" maxlength="500" rows="3"></textarea>
+<p id="form-error" class="error" role="alert"></p>
+<button id="submit" class="btn primary" type="submit">{{submit}}</button>
+</form>
+
+<section id="result" aria-live="polite" hidden>
+<h2 id="result-title">{{resultTitle}}</h2>
+<p id="result-code" class="code"></p>
+<p id="result-summary"></p>
+<p id="result-price" class="hint"></p>
+<p id="result-status" class="status"></p>
+<p id="result-paid" class="hint" hidden></p>
+<div id="payment" hidden>
+<h3>{{payTitle}}</h3>
+<canvas id="qr" width="260" height="260" role="img" aria-label="{{qrLabel}}"></canvas>
+<dl id="pay-lines" class="pay-lines"></dl>
+<p id="pay-message" class="message" hidden></p>
+<p class="hint">{{payHint}}</p>
+</div>
+<p id="saved-hint" class="hint" hidden></p>
+<button id="new-btn" class="btn" type="button">{{newRequest}}</button>
+</section>
+
+<section id="lookup" class="lookup">
+<h2>{{lookupTitle}}</h2>
+<label for="lookup-code">{{lookupLabel}}</label>
+<input id="lookup-code" type="text" placeholder="BK-XXXXXXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="11">
+<p id="lookup-error" class="error" role="alert"></p>
+<button id="lookup-btn" class="btn" type="button">{{lookupBtn}}</button>
+</section>
+</main>
+<script>/*APP_JS*/</script>
+</body>
+</html>
