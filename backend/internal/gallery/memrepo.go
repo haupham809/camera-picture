@@ -72,10 +72,12 @@ type MemRepo struct {
 	branding map[string]AlbumBranding // theo userID
 	// orderSettings theo userID; không có khoá là chưa đặt.
 	orderSettings map[string]OrderSettings
+	// payments theo chủ studio (ownerID), cũ nhất trước.
+	payments map[string][]PaymentTransaction
 }
 
 func NewMemRepo(src ImageSource) *MemRepo {
-	return &MemRepo{src: src, shares: map[string]*memShare{}, logos: map[string]WatermarkLogo{}, branding: map[string]AlbumBranding{}, orderSettings: map[string]OrderSettings{}}
+	return &MemRepo{src: src, shares: map[string]*memShare{}, logos: map[string]WatermarkLogo{}, branding: map[string]AlbumBranding{}, orderSettings: map[string]OrderSettings{}, payments: map[string][]PaymentTransaction{}}
 }
 
 func cloneShareLogo(l *ShareLogo) *ShareLogo {

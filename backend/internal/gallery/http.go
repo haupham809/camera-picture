@@ -69,6 +69,12 @@ type Deps struct {
 	ReceiptKey     []byte
 	ReceiptOldKeys [][]byte
 
+	// WebhookKey xác thực HMAC-SHA256 của webhook cổng thanh toán (PAYMENT_WEBHOOK_KEY,
+	// tối thiểu 16 byte). Rỗng là tắt: webhook trả 501, không nhận bừa.
+	WebhookKey []byte
+	// RecordAudit ghi một hoạt động (import đối soát, gắn thủ công) cho actorID. Nil thì bỏ qua.
+	RecordAudit func(ctx context.Context, actorID, action, targetKind, targetID string)
+
 	// PublicBaseURL là địa chỉ khách mở, ví dụ "https://anh.example.com". Lấy từ cấu
 	// hình chứ KHÔNG suy ra từ header Host: Host do người gọi đặt, suy ra từ nó là
 	// cho phép tạo link trỏ về tên miền của kẻ khác.
@@ -138,6 +144,8 @@ type Handler struct {
 	presence *presenceBoard
 	// Gói lab: giới hạn số ZIP cùng lúc theo tiến trình và theo đơn (như ZIP album).
 	lab labSlots
+	// Webhook thanh toán: đếm lượt theo địa chỉ (băm) trong RAM.
+	webhook webhookLimiter
 }
 
 // New kiểm tra cấu hình ngay lúc khởi động: một origin sai chính tả sẽ chỉ hiện ra
@@ -162,10 +170,13 @@ func New(d Deps) (*Handler, error) {
 			return nil, errors.New("gallery: ReceiptOldKeys có khoá không đúng 32 byte")
 		}
 	}
+	if len(d.WebhookKey) > 0 && len(d.WebhookKey) < 16 {
+		return nil, errors.New("gallery: WebhookKey cần ít nhất 16 byte")
+	}
 	h := &Handler{d: d, base: base, origins: map[string]bool{}, csrf: http.NewCrossOriginProtection(),
 		zips: zipSlots{byShare: map[string]int{}}, stall: writeStall,
 		trace: traceLimiter{hits: map[string]traceHit{}}, traceSlots: make(chan struct{}, traceConcurrency),
-		presence: newPresenceBoard(), lab: newLabSlots()}
+		presence: newPresenceBoard(), lab: newLabSlots(), webhook: webhookLimiter{hits: map[string]webhookHit{}}}
 	var list []string
 	for _, o := range d.ImageOrigins {
 		n, err := normalizeOrigin(o)
@@ -235,6 +246,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/shares/{shareID}/photo-orders/{orderID}/lab.zip", h.owner(AccessRead, h.orderLabZip))
 	mux.HandleFunc("GET /v1/shares/{shareID}/photo-orders/{orderID}/sheet.csv", h.owner(AccessRead, h.orderSheetCSV))
 	mux.HandleFunc("GET /v1/shares/{shareID}/photo-orders/{orderID}/sheet.pdf", h.owner(AccessRead, h.orderSheetPDF))
+	mux.HandleFunc("GET /v1/me/photo-payments", h.owner(AccessRead, h.listPayments))
+	mux.HandleFunc("GET /v1/me/photo-payments/orders", h.owner(AccessRead, h.pendingPaymentOrders))
+	mux.HandleFunc("POST /v1/me/photo-payments/import", h.owner(AccessManage, h.importPayments))
+	mux.HandleFunc("POST /v1/me/photo-payments/{paymentID}/match", h.owner(AccessManage, h.matchPayment))
+	mux.HandleFunc("POST /v1/payment-webhook", h.public(h.paymentWebhook))
 	mux.HandleFunc("GET /v1/me/watermark-logo", h.owner(AccessRead, h.getLogo))
 	mux.HandleFunc("PUT /v1/me/watermark-logo", h.owner(AccessManage, h.putLogo))
 	mux.HandleFunc("DELETE /v1/me/watermark-logo", h.owner(AccessManage, h.deleteLogo))
@@ -899,8 +915,13 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusNotFound, protocol.ErrCodeNotFound, "không tìm thấy")
 	case errors.Is(err, ErrStorageOffline):
 		fail(w, http.StatusServiceUnavailable, codeStorageOffline, ErrStorageOffline.Error())
-	case errors.Is(err, errTraceOff), errors.Is(err, errReceiptKeyMiss), errors.Is(err, errOrderPrintOff):
+	case errors.Is(err, errTraceOff), errors.Is(err, errReceiptKeyMiss), errors.Is(err, errOrderPrintOff),
+		errors.Is(err, errPaymentWebhookOff):
 		fail(w, http.StatusNotImplemented, protocol.ErrCodeNotConfigured, err.Error())
+	case errors.Is(err, errInvalidSignature):
+		fail(w, http.StatusUnauthorized, codeInvalidSignature, err.Error())
+	case errors.Is(err, errPaymentTooLarge):
+		fail(w, http.StatusRequestEntityTooLarge, codePayloadTooLarge, err.Error())
 	case errors.Is(err, ErrLocked):
 		fail(w, http.StatusUnauthorized, codePasswordRequired, ErrLocked.Error())
 	case errors.Is(err, ErrWrongPassword):
@@ -913,6 +934,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		fail(w, http.StatusConflict, codePhotoOrdersClosed, ErrOrdersClosed.Error())
 	case errors.Is(err, ErrOrderState):
 		fail(w, http.StatusConflict, codePhotoOrderState, ErrOrderState.Error())
+	case errors.Is(err, ErrPaymentState):
+		fail(w, http.StatusConflict, codePhotoPaymentState, ErrPaymentState.Error())
 	case errors.Is(err, ErrSelectionLocked):
 		fail(w, http.StatusConflict, codeSelectionLocked, ErrSelectionLocked.Error())
 	case errors.Is(err, ErrReceiptExists):

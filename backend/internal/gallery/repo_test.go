@@ -127,7 +127,24 @@ func (f *memFixture) photo(t *testing.T, sid string, p photoSpec) string {
 func (f *memFixture) deleteShare(_ *testing.T, shareID string) {
 	f.r.mu.Lock()
 	defer f.r.mu.Unlock()
+	// Bản Postgres xoá giao dịch đã gắn theo đơn qua ON DELETE CASCADE; bộ nhớ mô
+	// phỏng lại đúng như vậy.
+	removed := map[string]bool{}
+	if s := f.r.shares[shareID]; s != nil {
+		for _, o := range s.orders {
+			removed[o.ID] = true
+		}
+	}
 	delete(f.r.shares, shareID)
+	for owner, list := range f.r.payments {
+		kept := list[:0]
+		for _, p := range list {
+			if !removed[p.OrderID] {
+				kept = append(kept, p)
+			}
+		}
+		f.r.payments[owner] = kept
+	}
 }
 
 func (f *memFixture) receiptRowCount(_ *testing.T, shareID string) int {
