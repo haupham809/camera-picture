@@ -36,7 +36,7 @@ grep -H "^| Trạng thái\|^| Pull request" docs/tasks/T*.md
 | [TN-09](TN-09-offline-durable.md) | Chụp không mạng, không mất gì | `feature/offline-durable` | — |
 | [TN-10](TN-10-share-qr.md) | Mã QR cho link album | `feature/share-qr` | — |
 
-Số `0036`–`0037` để trống (TN-11 đã dùng `0038` trước khi TN-04–07 được nhận). Dãy đã gộp: `0034`–`0035`, `0038`, `0043`–`0048`. Số migration mới tiếp theo là `0049`.
+Số `0036`–`0037` để trống (TN-11 đã dùng `0038` trước khi TN-04–07 được nhận). Dãy đã gộp: `0034`–`0035`, `0038`, `0043`–`0049`. Số migration mới tiếp theo là `0050`.
 
 ## Đợt 3
 
@@ -61,6 +61,13 @@ Số `0036`–`0037` để trống (TN-11 đã dùng `0038` trước khi TN-04�
 | [TN-15](TN-15-album-layout.md) | Tự dàn trang album in | `feature/album-layout` | — |
 | [TN-16](TN-16-reference-look.md) | Học look từ ảnh tham chiếu | `feature/reference-look` | — |
 | [TN-17](TN-17-delivery-receipt.md) | Biên nhận giao ảnh có chữ ký khách | `feature/delivery-receipt` | 0048 |
+
+## Đợt 6 — thương mại hoá trực tiếp
+
+| Mã | Việc | Nhánh | Migration |
+|---|---|---|---|
+| [TN-18](TN-18-photo-orders.md) | Bán ảnh & đặt in cho khách | `feature/photo-orders` | 0049 |
+| [TN-19](TN-19-studio-live.md) | Theo dõi buổi chụp trực tiếp cho thành viên studio | `feature/studio-live` | — |
 
 ## Nhận việc
 
