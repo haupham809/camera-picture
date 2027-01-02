@@ -22,6 +22,12 @@ func bookingAuthzErr(err error) error {
 // owner/editor quản lý, viewer chỉ đọc, thành viên thiếu quyền 403, người ngoài 404.
 func (s *Server) SetBooking(d booking.Deps) error {
 	d.RequireAuth, d.UserID, d.Log = s.requireAuth, currentUserID, s.log
+	if d.Notify == nil {
+		d.Notify = s.notifier
+	}
+	if d.OwnerEmail == nil {
+		d.OwnerEmail = s.ownerEmail
+	}
 	d.Resolve = func(ctx context.Context, actorID, action string) (string, error) {
 		act := authz.ActionRead
 		if action == booking.AccessManage {

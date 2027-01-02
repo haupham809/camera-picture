@@ -10,9 +10,10 @@ cọc, huỷ/hoàn tất, và **tạo khách hàng + buổi chụp** từ yêu c
 > **Giới hạn trung thực.** Đây không phải hệ thống quản lý lịch trống: studio không
 > khai báo khung giờ rảnh, khách chỉ nêu ngày giờ *mong muốn*, studio tự xem và xác
 > nhận. App **không tự đối soát ngân hàng** (chưa nối TN-20), **không hoàn tiền tự
-> động**, **chưa tích hợp cổng thanh toán** và **chưa gửi email/SMS nhắc hẹn**;
+> động**, **chưa tích hợp cổng thanh toán**, **chưa gửi SMS/nhắc hẹn theo lịch**;
 > studio tự gửi link (sao chép từ Cài đặt) và tự liên hệ khách. Xác nhận đã nhận cọc
-> là thao tác thủ công.
+> là thao tác thủ công. Email xác nhận/trạng thái/cọc (best-effort, vi/en) xem
+> [docs/notifications.md](notifications.md).
 
 ## Mô hình dữ liệu (migration `0052_booking_deposit.sql`)
 
@@ -141,7 +142,9 @@ Chưa quét thử bằng app ngân hàng thật; test chỉ kiểm cấu trúc T
 - Không quản lý lịch trống thật hay chống trùng giờ: hai khách có thể xin cùng một
   khung giờ, studio tự quyết.
 - Không tự đối soát ngân hàng/webhook, không hoàn tiền tự động, chưa nối TN-20.
-- Chưa gửi email/SMS nhắc hẹn hay thông báo trạng thái cho khách.
+- Chưa gửi SMS hay nhắc hẹn theo lịch (chưa có scheduler). Thư xác nhận, trạng thái và
+  cọc gửi best-effort ở nền nếu đã cấu hình SMTP — xem
+  [docs/notifications.md](notifications.md).
 - Rate limit nằm trong bộ nhớ một tiến trình; nhiều bản sao không chia sẻ.
 - Ngày/giờ mong muốn lưu không kèm múi giờ (hiểu là giờ studio tự đọc); buổi chụp
   tạo ra đặt `started_at` theo UTC của ngày + giờ đó.

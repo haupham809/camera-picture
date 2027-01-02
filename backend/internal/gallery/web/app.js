@@ -1568,7 +1568,8 @@
     button.textContent = T('orderSending');
     errEl.textContent = '';
     try {
-      const res = await api('/orders', { method: 'POST', body: orderRules.payload(state.orderCart, customer, state.orderKey) });
+      // Gửi kèm ngôn ngữ đang xem để thư xác nhận đúng vi/en.
+      const res = await api('/orders?lang=' + encodeURIComponent(galleryI18n.lang), { method: 'POST', body: orderRules.payload(state.orderCart, customer, state.orderKey) });
       saveOrderCode(res.order.code);
       state.orderKey = '';
       state.orderCart = [];

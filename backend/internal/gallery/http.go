@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/notify"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -96,6 +97,11 @@ type Deps struct {
 	// quyền (studio). Nil nghĩa là actor thao tác trên tài khoản của chính mình.
 	Resolve func(ctx context.Context, actorID, sessionID, shareID, action string) (ownerID string, err error)
 	Log     *slog.Logger
+
+	// Notify gửi thư thông báo đơn ở nền; nil là tắt im lặng, endpoint vẫn chạy như cũ.
+	Notify *notify.Notifier
+	// OwnerEmail trả email chủ studio để báo đơn mới; rỗng hoặc không hợp lệ thì bỏ qua.
+	OwnerEmail func(ctx context.Context, ownerID string) string
 }
 
 // Hai hành động của route chủ album; chuỗi khớp với lớp authz của API.
@@ -203,7 +209,7 @@ func New(d Deps) (*Handler, error) {
 		h.d.ClientIP = remoteIP
 	}
 	h.svc = &service{repo: d.Repo, now: h.d.Now, cost: bcryptCost, canRender: d.Render != nil, canDownload: d.Open != nil,
-		receiptKey: d.ReceiptKey, receiptOldKeys: d.ReceiptOldKeys}
+		receiptKey: d.ReceiptKey, receiptOldKeys: d.ReceiptOldKeys, notify: d.Notify}
 	return h, nil
 }
 

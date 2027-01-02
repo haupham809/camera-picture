@@ -168,6 +168,9 @@ chịu trách nhiệm thu tiền/giao hàng và app không đối soát ngân h�
 
 ## Giới hạn đã biết
 
+- Email xác nhận cho khách (nếu có email hợp lệ), báo đơn mới cho studio, trạng thái
+  và xác nhận thanh toán gửi best-effort ở nền: xem [docs/notifications.md](notifications.md).
+
 - Không tự kết nối ngân hàng và không xác minh số dư; đối soát chuyển khoản là tuỳ
   chọn qua CSV/webhook có chữ ký (xem [docs/photo-payments.md](photo-payments.md)),
   không hoàn tiền tự động, chưa có cổng thanh toán (thẻ/ví).

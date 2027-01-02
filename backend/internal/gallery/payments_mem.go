@@ -52,7 +52,7 @@ func (l memPaymentLookup) orderByCode(_ context.Context, code string) (paymentOr
 }
 
 func orderInfoOf(o PhotoOrder) paymentOrderInfo {
-	return paymentOrderInfo{OrderID: o.ID, Code: o.Code, Total: o.Total, Status: o.Status, Paid: o.Paid}
+	return paymentOrderInfo{OrderID: o.ID, Code: o.Code, ShareID: o.ShareID, Total: o.Total, Status: o.Status, Paid: o.Paid}
 }
 
 // ownerKnownLocked cho biết studio đã có dấu vết trong bộ nhớ (link, cấu hình bán

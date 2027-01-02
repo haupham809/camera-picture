@@ -118,6 +118,7 @@ type PaymentResultRow struct {
 	Content    string
 	OrderID    string
 	OrderCode  string
+	ShareID    string
 	OrderTotal int64
 	PaymentID  string
 	Message    string
@@ -147,6 +148,7 @@ const (
 type paymentOrderInfo struct {
 	OrderID string
 	Code    string
+	ShareID string
 	Total   int64
 	Status  OrderStatus
 	Paid    bool
@@ -176,6 +178,7 @@ type paymentPlan struct {
 	StoreStatus PaymentMatchStatus
 	OrderID     string
 	OrderCode   string
+	ShareID     string
 	OrderTotal  int64
 	Message     string
 	Insert      bool
@@ -255,7 +258,7 @@ func planPaymentRow(ctx context.Context, look paymentLookup, source PaymentSourc
 		return paymentPlan{Status: PaymentOutcomeNotFound, Reason: reasonOrderNotFound, StoreStatus: PaymentUnmatched, Insert: true,
 			Message: "không tìm thấy đơn " + codes[0] + " trong studio này"}, nil
 	}
-	base := paymentPlan{OrderID: order.OrderID, OrderCode: order.Code, OrderTotal: order.Total, Insert: true}
+	base := paymentPlan{OrderID: order.OrderID, OrderCode: order.Code, ShareID: order.ShareID, OrderTotal: order.Total, Insert: true}
 	if claimed[order.OrderID] {
 		base.Status, base.Reason, base.StoreStatus = PaymentOutcomeNotFound, reasonOrderClaimed, PaymentUnmatched
 		base.Message = "đơn " + order.Code + " đã được gán cho giao dịch khác trong cùng lượt"
@@ -300,7 +303,7 @@ func paymentResultFromPlan(row PaymentRowInput, plan paymentPlan) PaymentResultR
 	return PaymentResultRow{
 		Line: row.Line, Status: plan.Status, Reason: plan.Reason,
 		ExternalID: row.ExternalID, Amount: row.Amount, OccurredAt: &at, Content: row.Content,
-		OrderID: plan.OrderID, OrderCode: plan.OrderCode, OrderTotal: plan.OrderTotal,
+		OrderID: plan.OrderID, OrderCode: plan.OrderCode, ShareID: plan.ShareID, OrderTotal: plan.OrderTotal,
 		Message: plan.Message, WouldImport: plan.Insert,
 	}
 }

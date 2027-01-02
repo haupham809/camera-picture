@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/notify"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -58,6 +59,10 @@ type env struct {
 	h         *Handler
 	fetch     func() ([]byte, error)
 	printFn   func(PrintRequest) ([]byte, error)
+
+	// Tuỳ chọn cho test thông báo email.
+	notifier   *notify.Notifier
+	ownerEmail func(context.Context, string) string
 }
 
 // newEnv dựng server HTTP thật. Danh tính chủ album lấy từ header X-User: việc xác
@@ -74,12 +79,21 @@ func newEnvWithKey(t *testing.T, f fixture, receiptKey []byte) *env {
 
 func newEnvWithKeys(t *testing.T, f fixture, receiptKey []byte, oldKeys [][]byte) *env {
 	t.Helper()
-	e := &env{fixture: f, t: t, clock: &clock{t: t0}, logs: &bytes.Buffer{}, ip: "203.0.113.1"}
+	return newEnvWithOptions(t, f, receiptKey, oldKeys, nil)
+}
+
+// newEnvWithOptions dựng env; tweak chạy trước khi tạo Handler để bật thêm tuỳ chọn.
+func newEnvWithOptions(t *testing.T, f fixture, receiptKey []byte, oldKeys [][]byte, tweak func(*env)) *env {
+	t.Helper()
+	e := &env{fixture: f, t: t, clock: &clock{t: t0}, logs: &bytes.Buffer{}, ip: "203.0.113.1", ownerEmail: func(context.Context, string) string { return "" }}
 	e.owner = f.user(t)
 	e.sess = f.session(t, e.owner)
 	mux := http.NewServeMux()
 	e.srv = httptest.NewServer(mux)
 	t.Cleanup(e.srv.Close)
+	if tweak != nil {
+		tweak(e)
+	}
 	h, err := New(Deps{
 		Repo: f.repo(),
 		DownloadURL: func(_ context.Context, ownerID, imageID string, tier protocol.AssetTier) (string, error) {
@@ -143,6 +157,7 @@ func newEnvWithKeys(t *testing.T, f fixture, receiptKey []byte, oldKeys [][]byte
 		},
 		UserID: func(ctx context.Context) (string, bool) { v, ok := ctx.Value(ctxKey{}).(string); return v, ok },
 		Log:    slog.New(slog.NewTextHandler(e.logs, nil)),
+		Notify: e.notifier, OwnerEmail: e.ownerEmail,
 	})
 	if err != nil {
 		t.Fatal(err)
