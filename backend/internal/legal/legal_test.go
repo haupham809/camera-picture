@@ -119,6 +119,9 @@ var disclosed = map[string]string{
 	"storage_gc":                "", // hàng đợi xoá file: chỉ có khoá file và id tài khoản
 	"retired_purchases":         "bản băm của mã giao dịch",
 	"booking_settings":          "Cấu hình đặt lịch:",
+	"booking_availability":      "Lịch làm việc:",
+	"booking_working_hours":     "Khung làm việc trong tuần:",
+	"booking_blackouts":         "Ngày và khung giờ nghỉ:",
 	"booking_packages":          "Gói dịch vụ đặt lịch:",
 	"booking_links":             "Link đặt lịch:",
 	"booking_requests":          "Yêu cầu đặt lịch:",

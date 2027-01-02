@@ -12,9 +12,10 @@ import (
 )
 
 // Đặt lịch buổi chụp có cọc: studio tự đặt gói dịch vụ và tạo link công khai;
-// khách chọn gói, ngày giờ mong muốn, để lại liên hệ rồi nhận mã yêu cầu +
-// VietQR tiền cọc. Đây KHÔNG phải hệ thống quản lý lịch trống: studio tự xem
-// yêu cầu và xác nhận. App không tự đối soát ngân hàng, không gửi email/SMS.
+// khách chọn gói, ngày giờ mong muốn (hoặc khung giờ còn trống khi studio bật
+// lịch làm việc — availability.go), để lại liên hệ rồi nhận mã yêu cầu + VietQR
+// tiền cọc. App không tự đối soát ngân hàng, không đồng bộ Google Calendar và
+// không gửi email/SMS nhắc hẹn.
 
 type RequestStatus string
 
@@ -153,13 +154,15 @@ type GuestCustomer struct {
 	Note  string `json:"note"`
 }
 
-// RequestInput là thân POST /book/{token}/requests.
+// RequestInput là thân POST /book/{token}/requests. Chế độ tự do dùng
+// DesiredDate/DesiredTime như TN-22; chế độ chọn khung gửi SlotStart (RFC3339).
 type RequestInput struct {
 	IdempotencyKey string        `json:"idempotencyKey"`
 	PackageID      string        `json:"packageId"`
 	Customer       GuestCustomer `json:"customer"`
 	DesiredDate    string        `json:"desiredDate"`
 	DesiredTime    string        `json:"desiredTime"`
+	SlotStart      string        `json:"slotStart"`
 }
 
 // BookingRequest là yêu cầu đặt lịch, kèm bản chụp gói lúc khách gửi.
@@ -179,17 +182,22 @@ type BookingRequest struct {
 	CustomerPhone      string
 	CustomerEmail      string
 	CustomerNote       string
-	DesiredDate        time.Time // 00:00 UTC của ngày khách mong muốn
-	DesiredTime        string    // "HH:MM" hoặc rỗng
-	Status             RequestStatus
-	DepositPaid        bool
-	DepositPaidAt      *time.Time
-	DepositReference   string
-	History            []HistoryEntry
-	ClientID           string
-	SessionID          string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	DesiredDate        time.Time // 00:00 UTC của ngày khách mong muốn (giờ studio)
+	DesiredTime        string    // "HH:MM" hoặc rỗng (giờ studio)
+	// Khung giờ đã chọn (chế độ slots); yêu cầu tự do để nil.
+	SlotStart        *time.Time
+	SlotEnd          *time.Time
+	SlotTimezone     string
+	HoldExpiresAt    *time.Time
+	Status           RequestStatus
+	DepositPaid      bool
+	DepositPaidAt    *time.Time
+	DepositReference string
+	History          []HistoryEntry
+	ClientID         string
+	SessionID        string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // ValidPackageID kiểm mã gói (chữ thường, số, gạch ngang) — giống mã cỡ in.
@@ -349,8 +357,12 @@ func parseDesired(date, clock string, now time.Time) (time.Time, string, error) 
 }
 
 // DesiredStart là thời điểm dùng làm ngày chụp cho buổi chụp tạo từ yêu cầu:
-// ngày mong muốn kèm giờ nếu có; hiểu theo UTC vì máy chủ không biết múi giờ studio.
+// có khung giờ thì đúng thời điểm khung (UTC); yêu cầu tự do giữ cách cũ — ngày
+// mong muốn kèm giờ hiểu theo UTC vì máy chủ không biết múi giờ studio.
 func (r BookingRequest) DesiredStart() time.Time {
+	if r.SlotStart != nil {
+		return r.SlotStart.UTC()
+	}
 	t := r.DesiredDate.UTC()
 	if r.DesiredTime != "" {
 		if d, err := time.Parse("15:04", r.DesiredTime); err == nil {

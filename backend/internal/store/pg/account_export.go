@@ -162,6 +162,17 @@ var exportSections = []exportSection{
 		SELECT bank_bin AS "bankBin", bank_account AS "bankAccount",
 		       bank_account_name AS "bankAccountName", message, updated_at AS "updatedAt"
 		FROM booking_settings WHERE user_id = $1`)},
+	{"bookingAvailability", true, exportRow(`
+		SELECT timezone, step_minutes AS "stepMinutes", capacity, hold_hours AS "holdHours",
+		       days_ahead AS "daysAhead", slots_enabled AS "slotsEnabled", updated_at AS "updatedAt"
+		FROM booking_availability WHERE user_id = $1`)},
+	{"bookingWorkingHours", false, exportRow(`
+		SELECT id, weekday, start_minute AS "startMinute", end_minute AS "endMinute"
+		FROM booking_working_hours WHERE user_id = $1 ORDER BY weekday, start_minute, id`)},
+	{"bookingBlackouts", false, exportRow(`
+		SELECT id, day AS date, start_minute AS "startMinute", end_minute AS "endMinute",
+		       reason, created_at AS "createdAt"
+		FROM booking_blackouts WHERE user_id = $1 ORDER BY day, id`)},
 	{"bookingPackages", false, exportRow(`
 		SELECT id, name, description, duration_minutes AS "durationMinutes", price_vnd AS "price",
 		       deposit_vnd AS "deposit", active, created_at AS "createdAt", updated_at AS "updatedAt"
@@ -178,7 +189,9 @@ var exportSections = []exportSection{
 		       customer_note AS "customerNote", desired_date AS "desiredDate", desired_time AS "desiredTime",
 		       status, deposit_paid AS "depositPaid", deposit_paid_at AS "depositPaidAt",
 		       deposit_reference AS "depositReference", history, client_id AS "clientId",
-		       session_id AS "sessionId", created_at AS "createdAt", updated_at AS "updatedAt"
+		       session_id AS "sessionId", created_at AS "createdAt", updated_at AS "updatedAt",
+		       slot_start AS "slotStart", slot_end AS "slotEnd", slot_timezone AS "slotTimezone",
+		       hold_expires_at AS "holdExpiresAt"
 		FROM booking_requests WHERE user_id = $1 ORDER BY created_at, id`)},
 	{"photoPayments", false, exportRow(`
 		SELECT p.id, p.source, p.external_id AS "externalId", p.amount, p.content,

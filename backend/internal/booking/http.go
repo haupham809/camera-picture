@@ -86,6 +86,8 @@ func New(d Deps) (*Handler, error) {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/booking/settings", h.owner(AccessRead, h.getSettings))
 	mux.HandleFunc("PUT /v1/me/booking/settings", h.owner(AccessManage, h.putSettings))
+	mux.HandleFunc("GET /v1/me/booking/availability", h.owner(AccessRead, h.getAvailability))
+	mux.HandleFunc("PUT /v1/me/booking/availability", h.owner(AccessManage, h.putAvailability))
 	mux.HandleFunc("GET /v1/booking/packages", h.owner(AccessRead, h.listPackages))
 	mux.HandleFunc("POST /v1/booking/packages", h.owner(AccessManage, h.createPackage))
 	mux.HandleFunc("PUT /v1/booking/packages/{packageID}", h.owner(AccessManage, h.updatePackage))
@@ -102,6 +104,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /book/{token}", h.public(h.page))
 	mux.HandleFunc("GET /book/{token}/info", h.public(h.info))
+	mux.HandleFunc("GET /book/{token}/slots", h.public(h.slots))
 	mux.HandleFunc("POST /book/{token}/requests", h.public(h.createRequest))
 	mux.HandleFunc("GET /book/{token}/requests/{code}", h.public(h.guestRequest))
 	// Mọi đường còn lại dưới /book/ dùng cùng 404 (headers + trang) như link sai.
@@ -171,6 +174,82 @@ func (h *Handler) putSettings(w http.ResponseWriter, r *http.Request, ownerID st
 		return err
 	}
 	respond(w, http.StatusOK, toSettingsPayload(st))
+	return nil
+}
+
+type workingHourPayload struct {
+	ID        string `json:"id,omitempty"`
+	Weekday   int    `json:"weekday"`
+	StartTime string `json:"startTime"`
+	EndTime   string `json:"endTime"`
+}
+
+type blackoutPayload struct {
+	ID        string `json:"id,omitempty"`
+	Date      string `json:"date"`
+	StartTime string `json:"startTime"`
+	EndTime   string `json:"endTime"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type availabilityPayload struct {
+	Timezone     string               `json:"timezone"`
+	StepMinutes  int                  `json:"stepMinutes"`
+	Capacity     int                  `json:"capacity"`
+	HoldHours    int                  `json:"holdHours"`
+	DaysAhead    int                  `json:"daysAhead"`
+	SlotsEnabled bool                 `json:"slotsEnabled"`
+	WorkingHours []workingHourPayload `json:"workingHours"`
+	Blackouts    []blackoutPayload    `json:"blackouts"`
+	UpdatedAt    time.Time            `json:"updatedAt,omitempty"`
+}
+
+func toAvailabilityPayload(a Availability) availabilityPayload {
+	a = effectiveAvailability(a)
+	hours := make([]workingHourPayload, 0, len(a.WorkingHours))
+	for _, wh := range a.WorkingHours {
+		hours = append(hours, workingHourPayload{
+			ID: wh.ID, Weekday: wh.Weekday, StartTime: formatMinutes(wh.StartMinute), EndTime: formatMinutes(wh.EndMinute),
+		})
+	}
+	blackouts := make([]blackoutPayload, 0, len(a.Blackouts))
+	for _, b := range a.Blackouts {
+		p := blackoutPayload{ID: b.ID, Date: b.Date.UTC().Format(dateLayout), Reason: b.Reason}
+		if !b.WholeDay {
+			p.StartTime, p.EndTime = formatMinutes(b.StartMinute), formatMinutes(b.EndMinute)
+		}
+		blackouts = append(blackouts, p)
+	}
+	return availabilityPayload{
+		Timezone: a.Timezone, StepMinutes: a.StepMinutes, Capacity: a.Capacity,
+		HoldHours: a.HoldHours, DaysAhead: a.DaysAhead, SlotsEnabled: a.SlotsEnabled,
+		WorkingHours: hours, Blackouts: blackouts, UpdatedAt: a.UpdatedAt,
+	}
+}
+
+func (h *Handler) getAvailability(w http.ResponseWriter, r *http.Request, ownerID string) error {
+	a, err := h.d.Repo.Availability(r.Context(), ownerID)
+	if errors.Is(err, ErrNotFound) {
+		respond(w, http.StatusOK, toAvailabilityPayload(DefaultAvailability()))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	respond(w, http.StatusOK, toAvailabilityPayload(a))
+	return nil
+}
+
+func (h *Handler) putAvailability(w http.ResponseWriter, r *http.Request, ownerID string) error {
+	var in AvailabilityInput
+	if err := decodeBody(w, r, &in); err != nil {
+		return err
+	}
+	a, err := h.svc.saveAvailability(r.Context(), ownerID, in)
+	if err != nil {
+		return err
+	}
+	respond(w, http.StatusOK, toAvailabilityPayload(a))
 	return nil
 }
 
@@ -350,6 +429,26 @@ func toHistory(h []HistoryEntry) []historyPayload {
 	return out
 }
 
+type requestSlotPayload struct {
+	SlotStart        *time.Time `json:"slotStart,omitempty"`
+	SlotEnd          *time.Time `json:"slotEnd,omitempty"`
+	SlotTimezone     string     `json:"slotTimezone,omitempty"`
+	HoldExpiresAt    *time.Time `json:"holdExpiresAt,omitempty"`
+	HoldExpiresLocal string     `json:"holdExpiresLocal,omitempty"`
+	HoldState        string     `json:"holdState,omitempty"`
+}
+
+func slotFields(r BookingRequest, now time.Time) requestSlotPayload {
+	out := requestSlotPayload{
+		SlotStart: r.SlotStart, SlotEnd: r.SlotEnd, SlotTimezone: r.SlotTimezone,
+		HoldExpiresAt: r.HoldExpiresAt, HoldState: r.HoldState(now),
+	}
+	if r.HoldExpiresAt != nil {
+		out.HoldExpiresLocal = localAt(*r.HoldExpiresAt, r.SlotTimezone).Format("2006-01-02 15:04")
+	}
+	return out
+}
+
 type ownerRequestPayload struct {
 	ID                 string           `json:"id"`
 	Code               string           `json:"code"`
@@ -372,9 +471,10 @@ type ownerRequestPayload struct {
 	SessionID          string           `json:"sessionId,omitempty"`
 	CreatedAt          time.Time        `json:"createdAt"`
 	UpdatedAt          time.Time        `json:"updatedAt"`
+	requestSlotPayload
 }
 
-func toOwnerRequestPayload(r BookingRequest) ownerRequestPayload {
+func toOwnerRequestPayload(r BookingRequest, now time.Time) ownerRequestPayload {
 	return ownerRequestPayload{
 		ID: r.ID, Code: r.Code, LinkID: r.LinkID, PackageID: r.PackageID,
 		PackageName: r.PackageName, PackageDescription: r.PackageDescription,
@@ -384,6 +484,7 @@ func toOwnerRequestPayload(r BookingRequest) ownerRequestPayload {
 		Status: r.Status, DepositPaid: r.DepositPaid, DepositPaidAt: r.DepositPaidAt, DepositReference: r.DepositReference,
 		History: toHistory(r.History), ClientID: r.ClientID, SessionID: r.SessionID,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		requestSlotPayload: slotFields(r, now),
 	}
 }
 
@@ -402,15 +503,17 @@ type guestRequestPayload struct {
 	History            []historyPayload `json:"history"`
 	CreatedAt          time.Time        `json:"createdAt"`
 	UpdatedAt          time.Time        `json:"updatedAt"`
+	requestSlotPayload
 }
 
-func toGuestRequestPayload(r BookingRequest) guestRequestPayload {
+func toGuestRequestPayload(r BookingRequest, now time.Time) guestRequestPayload {
 	return guestRequestPayload{
 		Code: r.Code, Status: r.Status, DepositPaid: r.DepositPaid,
 		PackageName: r.PackageName, PackageDescription: r.PackageDescription,
 		DurationMinutes: r.DurationMinutes, Price: r.Price, Deposit: r.Deposit, Currency: CurrencyVND,
 		DesiredDate: r.DesiredDate.UTC().Format(dateLayout), DesiredTime: r.DesiredTime,
 		History: toHistory(r.History), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		requestSlotPayload: slotFields(r, now),
 	}
 }
 
@@ -432,9 +535,10 @@ func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request, ownerID s
 	if err != nil {
 		return err
 	}
+	now := h.svc.clock()
 	out := make([]ownerRequestPayload, 0, len(list))
 	for _, req := range list {
-		out = append(out, toOwnerRequestPayload(req))
+		out = append(out, toOwnerRequestPayload(req, now))
 	}
 	respond(w, http.StatusOK, map[string]any{"requests": out})
 	return nil
@@ -445,7 +549,7 @@ func (h *Handler) getRequest(w http.ResponseWriter, r *http.Request, ownerID str
 	if err != nil {
 		return err
 	}
-	respond(w, http.StatusOK, toOwnerRequestPayload(req))
+	respond(w, http.StatusOK, toOwnerRequestPayload(req, h.svc.clock()))
 	return nil
 }
 
@@ -464,7 +568,7 @@ func (h *Handler) setRequestStatus(w http.ResponseWriter, r *http.Request, owner
 	if err != nil {
 		return err
 	}
-	respond(w, http.StatusOK, toOwnerRequestPayload(reqOut))
+	respond(w, http.StatusOK, toOwnerRequestPayload(reqOut, h.svc.clock()))
 	return nil
 }
 
@@ -487,7 +591,7 @@ func (h *Handler) setRequestDeposit(w http.ResponseWriter, r *http.Request, owne
 	if err != nil {
 		return err
 	}
-	respond(w, http.StatusOK, toOwnerRequestPayload(reqOut))
+	respond(w, http.StatusOK, toOwnerRequestPayload(reqOut, h.svc.clock()))
 	return nil
 }
 
@@ -497,7 +601,7 @@ func (h *Handler) convertRequest(w http.ResponseWriter, r *http.Request, ownerID
 		return err
 	}
 	respond(w, http.StatusOK, map[string]any{
-		"request": toOwnerRequestPayload(req), "client": cl, "session": se, "created": created,
+		"request": toOwnerRequestPayload(req, h.svc.clock()), "client": cl, "session": se, "created": created,
 	})
 	return nil
 }
@@ -577,10 +681,78 @@ func (h *Handler) info(w http.ResponseWriter, r *http.Request) error {
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	avail, err := h.svc.availabilityOrDefault(r.Context(), l.OwnerID)
+	if err != nil {
+		return err
+	}
 	respond(w, http.StatusOK, map[string]any{
 		"title": l.Title, "packages": out,
 		"bank":    guestBankPayload{BIN: st.BankBIN, Account: st.BankAccount, AccountName: st.BankAccountName},
 		"message": st.Message, "currency": CurrencyVND,
+		"slots": guestSlotsConfigPayload{
+			Enabled: avail.SlotsEnabled, Timezone: avail.Timezone, DaysAhead: avail.DaysAhead,
+			HoldHours: avail.HoldHours, StepMinutes: avail.StepMinutes,
+		},
+	})
+	return nil
+}
+
+type guestSlotsConfigPayload struct {
+	Enabled     bool   `json:"enabled"`
+	Timezone    string `json:"timezone"`
+	DaysAhead   int    `json:"daysAhead"`
+	HoldHours   int    `json:"holdHours"`
+	StepMinutes int    `json:"stepMinutes"`
+}
+
+type slotPayload struct {
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end"`
+	Date      string    `json:"date"`
+	StartTime string    `json:"startTime"`
+	EndTime   string    `json:"endTime"`
+	Weekday   int       `json:"weekday"`
+}
+
+// slots liệt kê khung giờ còn trống cho một gói trong N ngày tới theo múi giờ studio.
+func (h *Handler) slots(w http.ResponseWriter, r *http.Request) error {
+	link, err := h.svc.activeLink(r.Context(), r.PathValue("token"))
+	if err != nil {
+		return err
+	}
+	if err := h.svc.allowSlots(link.ID, h.d.ClientIP(r)); err != nil {
+		return err
+	}
+	pkgID := r.URL.Query().Get("packageId")
+	if !validID(pkgID) {
+		return fmt.Errorf("%w: gói dịch vụ không còn", ErrInvalid)
+	}
+	pkg, err := h.d.Repo.Package(r.Context(), link.OwnerID, pkgID)
+	if errors.Is(err, ErrNotFound) || (err == nil && !pkg.Active) {
+		return fmt.Errorf("%w: gói dịch vụ không còn", ErrInvalid)
+	}
+	if err != nil {
+		return err
+	}
+	avail, err := h.svc.availabilityOrDefault(r.Context(), link.OwnerID)
+	if err != nil {
+		return err
+	}
+	out := []slotPayload{}
+	if avail.SlotsEnabled {
+		list, err := h.svc.slotsFor(r.Context(), link.OwnerID, avail, pkg.DurationMinutes, h.svc.clock())
+		if err != nil {
+			return err
+		}
+		for _, sl := range list {
+			out = append(out, slotPayload{
+				Start: sl.Start, End: sl.End, Date: sl.Date, StartTime: sl.StartTime, EndTime: sl.EndTime, Weekday: sl.Weekday,
+			})
+		}
+	}
+	respond(w, http.StatusOK, map[string]any{
+		"enabled": avail.SlotsEnabled, "timezone": avail.Timezone, "daysAhead": avail.DaysAhead,
+		"holdHours": avail.HoldHours, "stepMinutes": avail.StepMinutes, "slots": out,
 	})
 	return nil
 }
@@ -607,7 +779,7 @@ func (h *Handler) createRequest(w http.ResponseWriter, r *http.Request) error {
 		status = http.StatusOK
 	}
 	body := map[string]any{
-		"request": toGuestRequestPayload(req),
+		"request": toGuestRequestPayload(req, h.svc.clock()),
 		"customer": customerPayload{
 			Name: req.CustomerName, Phone: req.CustomerPhone, Email: req.CustomerEmail, Note: req.CustomerNote,
 		},
@@ -631,7 +803,7 @@ func (h *Handler) guestRequest(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"request": toGuestRequestPayload(req)}
+	body := map[string]any{"request": toGuestRequestPayload(req, h.svc.clock())}
 	if req.Status != StatusCancelled {
 		pay, err := h.svc.paymentFor(r.Context(), req)
 		if err != nil {
@@ -690,6 +862,10 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, ErrSlotFull):
+		fail(w, http.StatusConflict, codeSlotFull, err.Error())
+	case errors.Is(err, ErrSlotUnavailable):
+		fail(w, http.StatusConflict, codeSlotUnavailable, err.Error())
 	case errors.Is(err, ErrNotFound):
 		if strings.HasPrefix(r.URL.Path, "/book/") && strings.Contains(r.Header.Get("Accept"), "text/html") {
 			lang := guestLang(r)

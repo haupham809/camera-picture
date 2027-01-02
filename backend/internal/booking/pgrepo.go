@@ -72,6 +72,146 @@ func (r *PGRepo) PutSettings(ctx context.Context, ownerID string, s BookingSetti
 	return nil
 }
 
+func (r *PGRepo) Availability(ctx context.Context, ownerID string) (Availability, error) {
+	if !validID(ownerID) {
+		return Availability{}, ErrNotFound
+	}
+	var a Availability
+	err := r.pool.QueryRow(ctx, `
+		SELECT timezone, step_minutes, capacity, hold_hours, days_ahead, slots_enabled, updated_at
+		FROM booking_availability WHERE user_id = $1`, ownerID).
+		Scan(&a.Timezone, &a.StepMinutes, &a.Capacity, &a.HoldHours, &a.DaysAhead, &a.SlotsEnabled, &a.UpdatedAt)
+	if err != nil {
+		return Availability{}, pgErr(err, "đọc cấu hình lịch")
+	}
+	a.UpdatedAt = a.UpdatedAt.UTC()
+	a.WorkingHours = []WorkingHour{}
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, weekday, start_minute, end_minute FROM booking_working_hours
+		WHERE user_id = $1 ORDER BY weekday, start_minute, end_minute`, ownerID)
+	if err != nil {
+		return Availability{}, fmt.Errorf("đọc khoảng làm việc: %w", err)
+	}
+	for rows.Next() {
+		var wh WorkingHour
+		if err := rows.Scan(&wh.ID, &wh.Weekday, &wh.StartMinute, &wh.EndMinute); err != nil {
+			rows.Close()
+			return Availability{}, fmt.Errorf("đọc khoảng làm việc: %w", err)
+		}
+		a.WorkingHours = append(a.WorkingHours, wh)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return Availability{}, err
+	}
+	rows.Close()
+	a.Blackouts = []Blackout{}
+	brows, err := r.pool.Query(ctx, `
+		SELECT id, day, start_minute, end_minute, reason, created_at FROM booking_blackouts
+		WHERE user_id = $1 ORDER BY day, start_minute NULLS FIRST, end_minute NULLS FIRST, id`, ownerID)
+	if err != nil {
+		return Availability{}, fmt.Errorf("đọc ngày nghỉ: %w", err)
+	}
+	defer brows.Close()
+	for brows.Next() {
+		var b Blackout
+		var sm, em *int
+		if err := brows.Scan(&b.ID, &b.Date, &sm, &em, &b.Reason, &b.CreatedAt); err != nil {
+			return Availability{}, fmt.Errorf("đọc ngày nghỉ: %w", err)
+		}
+		b.Date = time.Date(b.Date.UTC().Year(), b.Date.UTC().Month(), b.Date.UTC().Day(), 0, 0, 0, 0, time.UTC)
+		b.CreatedAt = b.CreatedAt.UTC()
+		if sm == nil || em == nil {
+			b.WholeDay = true
+		} else {
+			b.StartMinute, b.EndMinute = *sm, *em
+		}
+		a.Blackouts = append(a.Blackouts, b)
+	}
+	return a, brows.Err()
+}
+
+func (r *PGRepo) PutAvailability(ctx context.Context, ownerID string, a Availability) error {
+	if !validID(ownerID) {
+		return ErrNotFound
+	}
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Khoá studio để cấu hình mới không chen giữa lúc đang giữ chỗ.
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&one); err != nil {
+			return pgErr(err, "khoá người dùng")
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO booking_availability (user_id, timezone, step_minutes, capacity, hold_hours, days_ahead, slots_enabled, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (user_id) DO UPDATE SET
+				timezone = EXCLUDED.timezone, step_minutes = EXCLUDED.step_minutes,
+				capacity = EXCLUDED.capacity, hold_hours = EXCLUDED.hold_hours,
+				days_ahead = EXCLUDED.days_ahead, slots_enabled = EXCLUDED.slots_enabled,
+				updated_at = EXCLUDED.updated_at`,
+			ownerID, a.Timezone, a.StepMinutes, a.Capacity, a.HoldHours, a.DaysAhead, a.SlotsEnabled, a.UpdatedAt); err != nil {
+			return fmt.Errorf("lưu cấu hình lịch: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM booking_working_hours WHERE user_id = $1`, ownerID); err != nil {
+			return fmt.Errorf("xoá khoảng làm việc cũ: %w", err)
+		}
+		for _, wh := range a.WorkingHours {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO booking_working_hours (id, user_id, weekday, start_minute, end_minute)
+				VALUES ($1, $2, $3, $4, $5)`, wh.ID, ownerID, wh.Weekday, wh.StartMinute, wh.EndMinute); err != nil {
+				return fmt.Errorf("lưu khoảng làm việc: %w", err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM booking_blackouts WHERE user_id = $1`, ownerID); err != nil {
+			return fmt.Errorf("xoá ngày nghỉ cũ: %w", err)
+		}
+		for _, b := range a.Blackouts {
+			var sm, em *int
+			if !b.WholeDay {
+				sm, em = &b.StartMinute, &b.EndMinute
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO booking_blackouts (id, user_id, day, start_minute, end_minute, reason, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)`, b.ID, ownerID, b.Date.UTC(), sm, em, b.Reason, b.CreatedAt); err != nil {
+				return fmt.Errorf("lưu ngày nghỉ: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrSlotUnavailable) {
+			return err
+		}
+		return fmt.Errorf("lưu cấu hình lịch: %w", err)
+	}
+	return nil
+}
+
+func (r *PGRepo) SlotBookings(ctx context.Context, ownerID string, from, to, now time.Time) ([]SlotBooking, error) {
+	if !validID(ownerID) {
+		return nil, ErrNotFound
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT slot_start, slot_end FROM booking_requests
+		WHERE user_id = $1 AND slot_start IS NOT NULL AND slot_start < $3 AND slot_end > $2
+		  AND (status = 'confirmed' OR (status = 'pending' AND hold_expires_at IS NOT NULL AND hold_expires_at > $4))
+		ORDER BY slot_start, id`, ownerID, from, to, now)
+	if err != nil {
+		return nil, fmt.Errorf("đọc yêu cầu chiếm khung: %w", err)
+	}
+	defer rows.Close()
+	out := []SlotBooking{}
+	for rows.Next() {
+		var b SlotBooking
+		if err := rows.Scan(&b.Start, &b.End); err != nil {
+			return nil, fmt.Errorf("đọc yêu cầu chiếm khung: %w", err)
+		}
+		b.Start, b.End = b.Start.UTC(), b.End.UTC()
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
 const packageCols = `id, user_id, name, description, duration_minutes, price_vnd, deposit_vnd, active, position, created_at, updated_at`
 
 func scanPackage(row interface{ Scan(...any) error }) (ServicePackage, error) {
@@ -301,7 +441,7 @@ func (r *PGRepo) ActiveLink(ctx context.Context, tokenHash []byte, now time.Time
 const requestCols = `id, code, link_id, user_id, idempotency_key, package_id, package_name, package_description,
 	duration_minutes, price_vnd, deposit_vnd, customer_name, customer_phone, customer_email, customer_note,
 	desired_date, desired_time, status, deposit_paid, deposit_paid_at, deposit_reference, history,
-	client_id, session_id, created_at, updated_at`
+	client_id, session_id, created_at, updated_at, slot_start, slot_end, slot_timezone, hold_expires_at`
 
 func scanRequest(row interface{ Scan(...any) error }) (BookingRequest, error) {
 	var r BookingRequest
@@ -310,7 +450,8 @@ func scanRequest(row interface{ Scan(...any) error }) (BookingRequest, error) {
 	if err := row.Scan(&r.ID, &r.Code, &r.LinkID, &r.OwnerID, &r.IdempotencyKey, &pkgID, &r.PackageName, &r.PackageDescription,
 		&r.DurationMinutes, &r.Price, &r.Deposit, &r.CustomerName, &r.CustomerPhone, &r.CustomerEmail, &r.CustomerNote,
 		&r.DesiredDate, &r.DesiredTime, &r.Status, &r.DepositPaid, &r.DepositPaidAt, &r.DepositReference, &hist,
-		&clientID, &sessionID, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&clientID, &sessionID, &r.CreatedAt, &r.UpdatedAt,
+		&r.SlotStart, &r.SlotEnd, &r.SlotTimezone, &r.HoldExpiresAt); err != nil {
 		return BookingRequest{}, err
 	}
 	if pkgID != nil {
@@ -327,6 +468,18 @@ func scanRequest(row interface{ Scan(...any) error }) (BookingRequest, error) {
 	if r.DepositPaidAt != nil {
 		t := r.DepositPaidAt.UTC()
 		r.DepositPaidAt = &t
+	}
+	if r.SlotStart != nil {
+		t := r.SlotStart.UTC()
+		r.SlotStart = &t
+	}
+	if r.SlotEnd != nil {
+		t := r.SlotEnd.UTC()
+		r.SlotEnd = &t
+	}
+	if r.HoldExpiresAt != nil {
+		t := r.HoldExpiresAt.UTC()
+		r.HoldExpiresAt = &t
 	}
 	if len(hist) > 0 {
 		if err := json.Unmarshal(hist, &r.History); err != nil {
@@ -379,6 +532,32 @@ func (r *PGRepo) CreateRequest(ctx context.Context, link BookingLink, req *Booki
 				return err
 			}
 		}
+		if req.SlotStart != nil && req.SlotEnd != nil {
+			// Khoá dòng studio (không phải chỉ dòng link) để hai link khác nhau của
+			// cùng studio cũng xếp hàng khi tranh khung cuối.
+			var one int
+			if err := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&one); err != nil {
+				return pgErr(err, "khoá studio")
+			}
+			var capacity int
+			if err := tx.QueryRow(ctx, `SELECT capacity FROM booking_availability WHERE user_id = $1`, ownerID).Scan(&capacity); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrSlotUnavailable
+				}
+				return fmt.Errorf("đọc sức chứa khung giờ: %w", err)
+			}
+			var occupied int
+			if err := tx.QueryRow(ctx, `
+				SELECT count(*) FROM booking_requests
+				WHERE user_id = $1 AND slot_start IS NOT NULL AND slot_start < $3 AND slot_end > $2
+				  AND (status = 'confirmed' OR (status = 'pending' AND hold_expires_at IS NOT NULL AND hold_expires_at > $4))`,
+				ownerID, *req.SlotStart, *req.SlotEnd, req.CreatedAt).Scan(&occupied); err != nil {
+				return fmt.Errorf("đếm yêu cầu chiếm khung: %w", err)
+			}
+			if occupied >= capacity {
+				return ErrSlotFull
+			}
+		}
 		var total, openToday int
 		if err := tx.QueryRow(ctx, `
 			SELECT count(*),
@@ -398,12 +577,13 @@ func (r *PGRepo) CreateRequest(ctx context.Context, link BookingLink, req *Booki
 			INSERT INTO booking_requests (id, code, link_id, user_id, idempotency_key, package_id, package_name,
 				package_description, duration_minutes, price_vnd, deposit_vnd, customer_name, customer_phone,
 				customer_email, customer_note, desired_date, desired_time, status, deposit_paid, deposit_paid_at,
-				deposit_reference, history, client_id, session_id, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, false, NULL, '', $19::jsonb, NULL, NULL, $20, $21)`,
+				deposit_reference, history, client_id, session_id, created_at, updated_at,
+				slot_start, slot_end, slot_timezone, hold_expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, false, NULL, '', $19::jsonb, NULL, NULL, $20, $21, $22, $23, $24, $25)`,
 			req.ID, req.Code, link.ID, ownerID, req.IdempotencyKey, nullUUID(req.PackageID), req.PackageName,
 			req.PackageDescription, req.DurationMinutes, req.Price, req.Deposit, req.CustomerName, req.CustomerPhone,
 			req.CustomerEmail, req.CustomerNote, req.DesiredDate, req.DesiredTime, string(req.Status), hist,
-			req.CreatedAt, req.UpdatedAt); err != nil {
+			req.CreatedAt, req.UpdatedAt, req.SlotStart, req.SlotEnd, req.SlotTimezone, req.HoldExpiresAt); err != nil {
 			var pgErrObj *pgconn.PgError
 			if errors.As(err, &pgErrObj) && pgErrObj.Code == "23505" {
 				return errCodeClash
@@ -426,6 +606,18 @@ func (r *PGRepo) RequestByCode(ctx context.Context, linkID, code string) (Bookin
 		SELECT `+requestCols+` FROM booking_requests WHERE link_id = $1 AND code = $2`, linkID, code))
 	if err != nil {
 		return BookingRequest{}, pgErr(err, "đọc yêu cầu theo mã")
+	}
+	return req, nil
+}
+
+func (r *PGRepo) RequestByKey(ctx context.Context, linkID, key string) (BookingRequest, error) {
+	if !validID(linkID) || key == "" {
+		return BookingRequest{}, ErrNotFound
+	}
+	req, err := scanRequest(r.pool.QueryRow(ctx, `
+		SELECT `+requestCols+` FROM booking_requests WHERE link_id = $1 AND idempotency_key = $2`, linkID, key))
+	if err != nil {
+		return BookingRequest{}, pgErr(err, "đọc yêu cầu theo khoá")
 	}
 	return req, nil
 }
@@ -494,9 +686,10 @@ func (r *PGRepo) SetRequestStatus(ctx context.Context, ownerID, requestID string
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		var cur RequestStatus
 		var histRaw []byte
+		var slotStart, slotEnd *time.Time
 		err := tx.QueryRow(ctx, `
-			SELECT status, history FROM booking_requests WHERE id = $1 AND user_id = $2 FOR UPDATE`, requestID, ownerID).
-			Scan(&cur, &histRaw)
+			SELECT status, history, slot_start, slot_end FROM booking_requests WHERE id = $1 AND user_id = $2 FOR UPDATE`, requestID, ownerID).
+			Scan(&cur, &histRaw, &slotStart, &slotEnd)
 		if err != nil {
 			return pgErr(err, "đọc yêu cầu")
 		}
@@ -506,6 +699,32 @@ func (r *PGRepo) SetRequestStatus(ctx context.Context, ownerID, requestID string
 		}
 		if !canTransition(cur, to) {
 			return ErrState
+		}
+		// Xác nhận yêu cầu chờ đã hết hạn giữ chỗ có thể trùng khung người khác vừa
+		// đặt: kiểm lại sức chứa trong cùng giao dịch trước khi giữ chỗ vĩnh viễn.
+		if cur == StatusPending && to == StatusConfirmed && slotStart != nil && slotEnd != nil {
+			var one int
+			if err := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&one); err != nil {
+				return pgErr(err, "khoá studio")
+			}
+			var capacity int
+			if err := tx.QueryRow(ctx, `SELECT capacity FROM booking_availability WHERE user_id = $1`, ownerID).Scan(&capacity); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrSlotUnavailable
+				}
+				return fmt.Errorf("đọc sức chứa khung giờ: %w", err)
+			}
+			var occupied int
+			if err := tx.QueryRow(ctx, `
+				SELECT count(*) FROM booking_requests
+				WHERE user_id = $1 AND id <> $2 AND slot_start IS NOT NULL AND slot_start < $3 AND slot_end > $4
+				  AND (status = 'confirmed' OR (status = 'pending' AND hold_expires_at IS NOT NULL AND hold_expires_at > $5))`,
+				ownerID, requestID, *slotEnd, *slotStart, at).Scan(&occupied); err != nil {
+				return fmt.Errorf("đếm yêu cầu chiếm khung: %w", err)
+			}
+			if occupied >= capacity {
+				return ErrSlotFull
+			}
 		}
 		var hist []HistoryEntry
 		if len(histRaw) > 0 {

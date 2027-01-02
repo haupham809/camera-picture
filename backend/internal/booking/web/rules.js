@@ -20,7 +20,8 @@ const bookingRules = {
   },
 
   // Cùng luật với cleanGuestCustomer + parseDesired phía Go; máy chủ vẫn phán quyết cuối.
-  validateForm(f) {
+  // slotsMode: khách phải chọn một khung giờ thay vì tự nhập ngày giờ.
+  validateForm(f, slotsMode) {
     const v = f || {};
     if (!v.packageId) return { ok: false, errorKey: 'packageRequired' };
     const name = String(v.name || '').trim();
@@ -32,6 +33,12 @@ const bookingRules = {
     if (email && !/^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[A-Za-z]{2,}$/.test(email)) {
       return { ok: false, errorKey: 'emailInvalid' };
     }
+    if (slotsMode) {
+      const slot = String(v.slotStart || '').trim();
+      if (!slot) return { ok: false, errorKey: 'slotRequired' };
+      if (Number.isNaN(Date.parse(slot))) return { ok: false, errorKey: 'slotInvalid' };
+      return { ok: true, errorKey: '' };
+    }
     const date = String(v.date || '').trim();
     if (!date) return { ok: false, errorKey: 'dateRequired' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, errorKey: 'dateInvalid' };
@@ -42,7 +49,7 @@ const bookingRules = {
 
   payload(f, key) {
     const c = f || {};
-    return {
+    const out = {
       idempotencyKey: key,
       packageId: String(c.packageId || ''),
       customer: {
@@ -54,6 +61,24 @@ const bookingRules = {
       desiredDate: String(c.date || '').trim(),
       desiredTime: String(c.time || '').trim(),
     };
+    const slot = String(c.slotStart || '').trim();
+    if (slot) out.slotStart = slot;
+    return out;
+  },
+
+  // Gom khung giờ theo ngày địa phương của studio để vẽ nhóm chọn.
+  groupSlots(slots) {
+    const out = [];
+    let cur = null;
+    for (const slot of Array.isArray(slots) ? slots : []) {
+      const date = String(slot.date || '');
+      if (!cur || cur.date !== date) {
+        cur = { date, weekday: Number(slot.weekday) || 0, items: [] };
+        out.push(cur);
+      }
+      cur.items.push(slot);
+    }
+    return out;
   },
 
   // Các dòng cần hiển thị để khách chuyển cọc: nhãn là khoá i18n, giá trị là chữ.
