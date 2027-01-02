@@ -1830,7 +1830,7 @@ async function receiptTests() {
 }
 
 
-async function photoOrderTests() {
+async function photoOrderTests(): Promise<{ owner: ApiClient; other: ApiClient }> {
   console.log('\nĐặt ảnh in / bản số');
   const owner = newClient();
   const other = newClient();
@@ -2019,6 +2019,7 @@ async function photoOrderTests() {
   // Gồm đơn gốc của TN-18 và ba đơn tạo thêm cho đối soát chuyển khoản.
   check('link thu hồi: chủ vẫn đọc được đơn đã có', (await api.listSharePhotoOrders(share.id)).length === 4);
   box?.close();
+  return { owner, other };
 }
 
 // Dùng lại chủ + người ngoài + link đặt ảnh của photoOrderTests để không thêm tài
@@ -2370,6 +2371,106 @@ async function bookingTests(owner: ApiClient) {
   const info2 = await (await fetch(`${link2.url}/info`)).json();
   check('gói đang tắt không hiện trên trang khách', info2.packages?.length === 1 && info2.packages[0]?.id === pkg.id, JSON.stringify(info2.packages));
   await api.revokeBookingLink(link2.id);
+}
+
+async function studioReportTests(owner: ApiClient, other: ApiClient) {
+  console.log('\nBáo cáo doanh thu');
+  const api = createFeaturesApi((m, p, b) => owner.request(m, p, b));
+  const otherApi = createFeaturesApi((m, p, b) => other.request(m, p, b));
+  const ownerId = (await owner.me()).id;
+
+  // Đặt lịch cho đúng studio đã có đơn ảnh: một yêu cầu đã cọc còn mở, một chờ
+  // chưa cọc, một đã huỷ.
+  await api.putBookingSettings({ bankBin: '970436', bankAccount: '0123456789', bankAccountName: 'NGUYEN VAN AN', message: 'Ghi mã yêu cầu' });
+  const pkg = await api.createBookingPackage({ name: 'Cưới báo cáo', description: '', durationMinutes: 120, price: 3000000, deposit: 500000, active: true });
+  const link = await api.createBookingLink({ title: 'Báo cáo', expiresInDays: 7 });
+  const desired = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+  const postJson = (path: string, body: unknown) =>
+    fetch(`${link.url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const mk = async (key: string, name: string) => {
+    const res = await postJson('/requests', { idempotencyKey: key, packageId: pkg.id, customer: { name, phone: '0900000003' }, desiredDate: desired });
+    const json = await res.json();
+    // Phản hồi khách không kèm id nội bộ: lấy id từ danh sách phía studio.
+    return String(json.request?.code ?? '');
+  };
+  const codeConfirmed = await mk('itest-report-bk-0001', 'Khách Đã Cọc');
+  const codePending = await mk('itest-report-bk-0002', 'Khách Chờ');
+  const codeCancelled = await mk('itest-report-bk-0003', 'Khách Huỷ');
+  const reqs = await api.listBookingRequests();
+  const idOfCode = (code: string) => reqs.find(r => r.code === code)?.id ?? '';
+  const idConfirmed = idOfCode(codeConfirmed);
+  const idCancelled = idOfCode(codeCancelled);
+  if (!idConfirmed || !idOfCode(codePending) || !idCancelled) throw new Error('không tạo được yêu cầu đặt lịch cho báo cáo');
+  await api.setBookingRequestStatus(idConfirmed, 'confirmed');
+  await api.setBookingRequestDeposit(idConfirmed, true, 'FT-REPORT-1');
+  await api.setBookingRequestStatus(idCancelled, 'cancelled');
+
+  const now = new Date();
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1)).toISOString().slice(0, 10);
+  const to = now.toISOString().slice(0, 10);
+  const rep = await api.getStudioReport(ownerId, { from, to, groupBy: 'day' });
+
+  // Dữ liệu đơn do photoOrderTests/photoPaymentTests tạo cho studio này: đơn gốc
+  // 105.000 trả thủ công; A nhận 100.000 cho đơn 80.000; B nhận 25.000/50.000;
+  // C chưa trả (hoặc đã nhận 50.000 nếu webhook được bật).
+  const hookPaid = !!process.env.PAYMENT_WEBHOOK_KEY;
+  const revenue = 105000 + 100000 + 25000 + (hookPaid ? 50000 : 0);
+  const revenueOrders = 3 + (hookPaid ? 1 : 0);
+  check('báo cáo doanh thu đơn khớp đơn đã tạo + đối soát',
+    rep.from === `${from}T00:00:00Z` && rep.to === `${new Date(Date.parse(`${to}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)}T00:00:00Z` &&
+      rep.timezone === 'UTC' && rep.currency === 'VND' && rep.groupBy === 'day' && !!rep.generatedAt &&
+      rep.summary.revenueReceived === revenue && rep.summary.revenueOrders === revenueOrders &&
+      rep.summary.newOrders === 4 && rep.summary.newOrderValue === 285000 && rep.summary.avgOrderValue === 71250 &&
+      rep.summary.unpaidOrders === (hookPaid ? 1 : 2) && rep.summary.unpaidNotPaid === (hookPaid ? 0 : 1) &&
+      rep.summary.unpaidPartial === 1 && rep.summary.amountDue === (hookPaid ? 25000 : 75000),
+    JSON.stringify(rep.summary));
+  check('báo cáo đặt lịch: cọc đã nhận, trạng thái, giá trị dự kiến còn lại',
+    rep.summary.depositsCount === 1 && rep.summary.depositsReceived === 500000 &&
+      rep.summary.bookingRequests === 3 && rep.summary.bookingExpectedRemaining === 5500000 &&
+      rep.bookings.byStatus.pending === 1 && rep.bookings.byStatus.confirmed === 1 &&
+      rep.bookings.byStatus.cancelled === 1 && rep.bookings.byStatus.completed === 0 &&
+      rep.bookings.deposits.count === 1 && rep.bookings.deposits.amount === 500000 &&
+      rep.bookings.expectedRemaining === 5500000,
+    JSON.stringify(rep.bookings));
+  check('báo cáo theo cỡ in/dịch vụ/gói (bản chụp)',
+    rep.bySize.length === 2 && rep.bySize[0]?.key === '10x15' && rep.bySize[0]?.quantity === 4 && rep.bySize[0]?.amount === 60000 &&
+      rep.bySize[1]?.key === '13x18' && rep.bySize[1]?.quantity === 1 && rep.bySize[1]?.amount === 25000 &&
+      rep.byService.length === 2 && rep.byService.find(s => s.kind === 'print')?.amount === 85000 &&
+      rep.byService.find(s => s.kind === 'digital')?.amount === 200000 &&
+      rep.byPackage.length === 1 && rep.byPackage[0]?.name === 'Cưới báo cáo' &&
+      rep.byPackage[0]?.requests === 2 && rep.byPackage[0]?.value === 6000000,
+    JSON.stringify({ bySize: rep.bySize, byService: rep.byService, byPackage: rep.byPackage }));
+  const seriesRevenue = rep.series.reduce((n, b) => n + b.revenue, 0);
+  const seriesOrders = rep.series.reduce((n, b) => n + b.newOrders, 0);
+  const seriesDeposits = rep.series.reduce((n, b) => n + b.deposits, 0);
+  check('chuỗi theo ngày: đủ 2 bucket và cộng đúng tổng',
+    rep.series.length === 2 && rep.series[0]?.bucket === from && rep.series[1]?.bucket === to &&
+      seriesRevenue === revenue && seriesOrders === 4 && seriesDeposits === 500000,
+    JSON.stringify(rep.series));
+  check('báo cáo không lộ email/SĐT khách',
+    !JSON.stringify(rep).includes('090000000') && !JSON.stringify(rep).includes('@example.test'));
+
+  await expectError('báo cáo: from sau to bị từ chối', () => api.getStudioReport(ownerId, { from: to, to: '2020-01-01' }), 'invalid_input');
+  await expectError('báo cáo: kỳ quá 366 ngày bị từ chối', () => api.getStudioReport(ownerId, { from: '2020-01-01', to: '2026-12-31' }), 'invalid_input');
+  await expectError('người ngoài không xem được báo cáo studio', () => otherApi.getStudioReport(ownerId, { from, to, groupBy: 'day' }), 'not_found');
+
+  const csvSrc = owner.studioReportCsvSource(ownerId, { from, to, groupBy: 'day' });
+  const csvRes = await fetch(csvSrc.url, { headers: csvSrc.headers });
+  const csvBuf = Buffer.from(await csvRes.arrayBuffer());
+  const csvText = csvBuf.toString('utf8');
+  check('tải CSV báo cáo cùng bộ lọc: BOM, tiếng Việt, số nguyên',
+    csvRes.status === 200 && csvRes.headers.get('content-type') === 'text/csv; charset=utf-8' &&
+      csvBuf[0] === 0xef && csvBuf[1] === 0xbb && csvBuf[2] === 0xbf &&
+      csvText.includes('Nhóm,Mục,Kỳ,Số lượng,Số tiền (VND)') &&
+      csvText.includes(`Tổng quan,Doanh thu đã thu,,${revenueOrders},${revenue}`) &&
+      csvText.includes('Theo cỡ in,') && csvText.includes('Theo gói,Cưới báo cáo,,2,6000000') &&
+      !csvText.includes('090000000') && !csvText.includes('@example.test'),
+    `HTTP ${csvRes.status} ${csvText.slice(0, 160)}`);
+  const csvOther = other.studioReportCsvSource(ownerId, { from, to, groupBy: 'day' });
+  const csvOtherRes = await fetch(csvOther.url, { headers: csvOther.headers });
+  check('người ngoài không tải được CSV báo cáo studio (404)', csvOtherRes.status === 404, `HTTP ${csvOtherRes.status}`);
+  await csvOtherRes.body?.cancel();
+  await api.revokeBookingLink(link.id);
 }
 
 async function main() {
@@ -3104,10 +3205,13 @@ async function main() {
   await receiptTests();
 
   // --- đặt ảnh in / bản số ---
-  await photoOrderTests();
+  const orderStudio = await photoOrderTests();
 
   // --- đặt lịch chụp & cọc VietQR ---
   await bookingTests(c);
+
+  // --- báo cáo doanh thu (dùng lại studio có đơn ảnh để khớp tổng) ---
+  await studioReportTests(orderStudio.owner, orderStudio.other);
 
   // --- xoá tài khoản ---
   await deletionTests();

@@ -111,6 +111,7 @@ docs/photo-orders.md    Bán ảnh & đặt in: giỏ khách, giá studio tự �
 docs/booking.md         Đặt lịch chụp có cọc: gói dịch vụ, link công khai, VietQR cọc, tạo khách + buổi chụp
 docs/notifications.md   Email thông báo đơn ảnh & đặt lịch: sự kiện → người nhận, mẫu vi/en, công tắc, giới hạn
 docs/photo-payments.md  Đối soát chuyển khoản đơn ảnh: CSV dry-run/áp dụng, khớp mã đơn DH-xxxxxxxx, lệch tiền, webhook HMAC, giới hạn
+docs/studio-reports.md  Báo cáo doanh thu & kinh doanh studio: đã thu/còn nợ/cọc/đặt lịch, UTC, CSV, giới hạn không phải kế toán
 docs/studio-live.md     Thành viên studio theo dõi buổi chụp trực tiếp: kênh SSE, quyền, giới hạn
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
 .claude/skills/camera-*/           Skill test, review, check quy ước, git flow, chạy song song
@@ -322,6 +323,10 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   hiệu studio (bằng chứng nội bộ, không phải chữ ký số hợp pháp): [docs/delivery-receipt.md](docs/delivery-receipt.md).
 - **Bán ảnh & đặt in** — studio tự đặt giá cỡ in/bản số, bật `orders` trên link; khách thêm ảnh vào giỏ, tạm tính do máy chủ tính, nhận mã đơn + VietQR (EMVCo/Napas 247); studio đổi trạng thái, tự xác nhận nhận tiền, tải gói lab ZIP + phiếu CSV/PDF (không tự đối soát ngân hàng, chưa có cổng thanh toán): [docs/photo-orders.md](docs/photo-orders.md).
 - **Đặt lịch chụp & cọc VietQR** — studio cấu hình gói dịch vụ và link công khai `/book/{token}` (vi/en); khách chọn gói, ngày giờ mong muốn, nhận mã yêu cầu + VietQR tiền cọc; studio xác nhận, đánh dấu đã nhận cọc thủ công và tạo khách hàng + buổi chụp idempotent vào sổ khách (không quản lý lịch trống thật, không tự đối soát ngân hàng, chưa gửi email/SMS nhắc hẹn): [docs/booking.md](docs/booking.md).
+- **Báo cáo doanh thu & kinh doanh studio** — chủ studio xem đã thu, còn nợ,
+  cọc đặt lịch, đơn mới, biểu đồ theo ngày/tháng UTC và bảng theo cỡ in/dịch
+  vụ/gói (bản chụp), xuất CSV; editor/viewer 403, người ngoài 404 (không phải kế
+  toán chính thức, chưa thuế/phí/hoàn tiền/tiền mặt): [docs/studio-reports.md](docs/studio-reports.md).
 - **Email thông báo đơn ảnh & đặt lịch** — gửi best-effort ở nền qua SMTP sẵn có (khách vi/en theo `lang`, studio vi) khi tạo đơn/yêu cầu, đổi trạng thái, xác nhận tiền/cọc; công tắc `NOTIFY_EMAILS`, lỗi/thiếu SMTP không làm hỏng thao tác, không gửi trùng khi idempotent, không lưu thêm dữ liệu: [docs/notifications.md](docs/notifications.md).
 - **Thư viện preset/LUT dùng chung của studio** — chủ/editor đăng preset (Basic hoặc LUT), đổi tên, sửa, xoá, ngừng chia sẻ; mọi thành viên xem, tải LUT và áp cho ảnh của studio (kể cả xuất ảnh server), viewer chỉ đọc, người ngoài 404; giới hạn 100 preset/64 MiB LUT: [docs/studio-presets.md](docs/studio-presets.md).
 - **Thành viên studio theo dõi buổi chụp trực tiếp** — kênh sự kiện SSE mở cho chủ/editor/viewer qua `authz`;

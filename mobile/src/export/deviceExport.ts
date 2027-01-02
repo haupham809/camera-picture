@@ -54,7 +54,7 @@ export interface DeviceExportDeps {
     | 'receiptPdfSource'
     | 'photoOrderLabZipSource'
     | 'photoOrderSheetSource'
-  >;
+  > & Partial<Pick<ApiClient, 'studioReportCsvSource'>>;
   /** Đổi `asset://` thành URL tải được. */
   resolveUri(uri: string): Promise<string | null>;
   render(
@@ -216,6 +216,24 @@ export class DeviceExporter {
       () => this.deps.files.download(url, headers, name),
       uri => this.deps.share(uri, name),
       t('could_not_download_order_sheet'),
+    );
+  }
+
+  /** Lấy CSV báo cáo doanh thu của studio rồi mở bảng chia sẻ. */
+  async saveStudioReportCsv(
+    studioId: string,
+    from: string,
+    to: string,
+    groupBy: 'day' | 'month',
+  ): Promise<void> {
+    const source = this.deps.client.studioReportCsvSource;
+    if (!source) throw new UserError(t('could_not_download_studio_report'));
+    const { url, headers } = source(studioId, { from, to, groupBy });
+    const name = `bao-cao-doanh-thu-${from}-${to}.csv`;
+    await this.withFile(
+      () => this.deps.files.download(url, headers, name),
+      uri => this.deps.share(uri, name),
+      t('could_not_download_studio_report'),
     );
   }
 

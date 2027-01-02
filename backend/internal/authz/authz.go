@@ -41,6 +41,9 @@ const (
 	ActionPresetManage Action = "preset_manage"
 	// ActionStudioManage: mời, đổi vai trò, xoá thành viên, chuyển quyền chủ.
 	ActionStudioManage Action = "studio_manage"
+	// ActionFinanceRead: xem báo cáo doanh thu/kinh doanh của studio. Chỉ chủ
+	// studio: editor/viewer không thấy số tiền thu, công nợ và cọc.
+	ActionFinanceRead Action = "finance_read"
 )
 
 var (
@@ -55,7 +58,7 @@ func Allowed(role Role, action Action) bool {
 		return role == RoleOwner || role == RoleEditor || role == RoleViewer
 	case ActionWrite, ActionExport, ActionShareManage, ActionPresetManage:
 		return role == RoleOwner || role == RoleEditor
-	case ActionStudioManage:
+	case ActionStudioManage, ActionFinanceRead:
 		return role == RoleOwner
 	}
 	return false

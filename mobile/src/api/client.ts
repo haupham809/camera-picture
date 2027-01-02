@@ -1404,6 +1404,21 @@ export class ApiClient {
     };
   }
 
+  /** CSV báo cáo doanh thu của studio (chỉ chủ studio), để phía native tự tải thành file. */
+  studioReportCsvSource(
+    studioId: string,
+    filter: { from?: string; to?: string; groupBy?: 'day' | 'month' } = {},
+  ): { url: string; headers: Record<string, string> } {
+    const token = this.tokens.get();
+    const q = Object.entries(filter)
+      .filter(([, v]) => v !== undefined && v !== '')
+      .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
+    return {
+      url: `${this.baseUrl}/v1/studios/${encodeURIComponent(studioId)}/reports.csv${q.length ? '?' + q.join('&') : ''}`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  }
+
   /**
    * Ảnh hald của preset, dạng data URI.
    *

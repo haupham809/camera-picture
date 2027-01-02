@@ -110,6 +110,12 @@ func (s *Server) featureRoutes(mux *http.ServeMux) {
 			"POST /v1/booking/requests/{requestID}/status", "PUT /v1/booking/requests/{requestID}/deposit",
 			"POST /v1/booking/requests/{requestID}/convert")
 	}
+	if s.reports != nil {
+		s.reports.Register(mux)
+	} else {
+		off("báo cáo doanh thu",
+			"GET /v1/studios/{studioID}/reports", "GET /v1/studios/{studioID}/reports.csv")
+	}
 }
 
 // SetCulling bật gợi ý chọn ảnh. Người gọi tự chạy svc.Run.
