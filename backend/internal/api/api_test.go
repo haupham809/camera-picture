@@ -406,6 +406,8 @@ func TestEveryProtectedRouteRequiresAuth(t *testing.T) {
 		{"POST", "/v1/booking/requests/bat-ky/status", map[string]any{"status": "confirmed"}},
 		{"PUT", "/v1/booking/requests/bat-ky/deposit", map[string]any{"paid": true}},
 		{"POST", "/v1/booking/requests/bat-ky/convert", nil},
+		{"GET", "/v1/studios/bat-ky/reports", nil},
+		{"GET", "/v1/studios/bat-ky/reports.csv", nil},
 		{"PUT", "/v1/me/watermark-logo", map[string]any{"pngBase64": "x"}},
 		{"DELETE", "/v1/me/watermark-logo", nil},
 		{"POST", "/v1/auth/signout-everywhere", nil},
