@@ -2292,6 +2292,110 @@ async function bookingTests(owner: ApiClient) {
   const info2 = await (await fetch(`${link2.url}/info`)).json();
   check('gói đang tắt không hiện trên trang khách', info2.packages?.length === 1 && info2.packages[0]?.id === pkg.id, JSON.stringify(info2.packages));
   await api.revokeBookingLink(link2.id);
+
+  // ---- TN-25: lịch làm việc, khung giờ còn trống, giữ chỗ & tranh khung cuối ----
+  console.log('\nĐặt lịch: lịch làm việc, khung giờ & giữ chỗ');
+  const defAvail = await api.getBookingAvailability();
+  check('lịch mặc định là chế độ tự do', defAvail.timezone === 'Asia/Ho_Chi_Minh' && defAvail.slotsEnabled === false &&
+    defAvail.stepMinutes === 60 && defAvail.capacity === 1 && defAvail.holdHours === 24 && defAvail.daysAhead === 14,
+    JSON.stringify(defAvail));
+  await expectError('múi giờ lạ bị từ chối', () => api.putBookingAvailability({
+    timezone: 'Mars/Olympus', stepMinutes: 60, capacity: 1, holdHours: 24, daysAhead: 14, slotsEnabled: true,
+    workingHours: [], blackouts: [],
+  }), 'invalid_input');
+  const availIn = {
+    timezone: 'Asia/Ho_Chi_Minh', stepMinutes: 60, capacity: 1, holdHours: 24, daysAhead: 14, slotsEnabled: true,
+    workingHours: [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ weekday, startTime: '08:00', endTime: '20:00' })),
+    blackouts: [] as { date: string; startTime: string; endTime: string; reason: string }[],
+  };
+  const savedAvail = await api.putBookingAvailability(availIn);
+  check('lưu lịch làm việc + bật chế độ chọn khung', savedAvail.slotsEnabled === true && savedAvail.timezone === 'Asia/Ho_Chi_Minh' &&
+    savedAvail.workingHours.length === 7 && savedAvail.workingHours.every(w => !!w.id) && !!savedAvail.updatedAt, JSON.stringify(savedAvail));
+
+  const linkSlots = await api.createBookingLink({ title: 'Đặt theo khung', expiresInDays: 7 });
+  const slotPageEn = await fetch(linkSlots.url, { headers: { 'Accept-Language': 'en-US,en;q=0.9' } });
+  const slotHtmlEn = await slotPageEn.text();
+  check('trang công khai có khối chọn khung giờ', slotPageEn.status === 200 && slotHtmlEn.includes('id="slots-box"') &&
+    slotHtmlEn.includes('Choose an available time slot') && slotHtmlEn.includes('No available time slots'));
+  const infoSlots = await (await fetch(`${linkSlots.url}/info`)).json();
+  check('/info báo chế độ khung giờ + múi giờ studio', infoSlots.slots?.enabled === true && infoSlots.slots?.timezone === 'Asia/Ho_Chi_Minh' &&
+    infoSlots.slots?.daysAhead === 14, JSON.stringify(infoSlots.slots));
+
+  type SlotItem = { start: string; end: string; date: string; startTime: string; endTime: string; weekday: number };
+  const getSlots = async (): Promise<{ enabled: boolean; timezone: string; daysAhead: number; slots: SlotItem[] }> => {
+    const res = await fetch(`${linkSlots.url}/slots?packageId=${pkg.id}`);
+    return res.json();
+  };
+  const firstSlots = await getSlots();
+  const farDate = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  check('liệt kê khung trống theo múi giờ studio', firstSlots.enabled === true && firstSlots.timezone === 'Asia/Ho_Chi_Minh' &&
+    Array.isArray(firstSlots.slots) && firstSlots.slots.length > 0 &&
+    firstSlots.slots.every(sl => /^\d{4}-\d{2}-\d{2}$/.test(sl.date) && /^([01]\d|2[0-3]):[0-5]\d$/.test(sl.startTime) && sl.start.endsWith('Z')),
+    JSON.stringify(firstSlots.slots.slice(0, 2)));
+  // Đặt ngày nghỉ cả ngày: khung ngày đó biến mất khỏi danh sách.
+  const blockedDate = firstSlots.slots.find(sl => sl.date >= farDate)?.date ?? firstSlots.slots[0]!.date;
+  const availWithBlackout = await api.putBookingAvailability({
+    ...availIn, blackouts: [{ date: blockedDate, startTime: '', endTime: '', reason: 'Nghỉ thử' }],
+  });
+  check('lưu ngày nghỉ', availWithBlackout.blackouts.length === 1 && availWithBlackout.blackouts[0]?.date === blockedDate);
+  const afterBlackout = await getSlots();
+  const chosen = afterBlackout.slots.find(sl => sl.date >= farDate && sl.date !== blockedDate);
+  check('blackout cả ngày loại khung ngày đó', afterBlackout.slots.length > 0 && afterBlackout.slots.every(sl => sl.date !== blockedDate) && !!chosen,
+    JSON.stringify({ blockedDate, count: afterBlackout.slots.length }));
+
+  // Hai khách tranh khung cuối cùng (sức chứa 1): một thắng 201, một bị từ chối 409 slot_full.
+  const guestPayload = (key: string) => ({
+    idempotencyKey: key, packageId: pkg.id,
+    customer: { name: 'Cô dâu Lan', phone: '0900000001', email: 'lan@example.test', note: 'Chụp theo khung' },
+    slotStart: chosen!.start,
+  });
+  const postSlot = (key: string) => fetch(`${linkSlots.url}/requests`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(guestPayload(key)),
+  });
+  const [raceA, raceB] = await Promise.all([postSlot('itest-slot-race-a'), postSlot('itest-slot-race-b')]);
+  const raceStatuses = [raceA.status, raceB.status].sort();
+  const raceWinRes = raceA.status === 201 ? raceA : raceB;
+  const raceLoseRes = raceA.status === 201 ? raceB : raceA;
+  const raceWin = await raceWinRes.json();
+  const raceLose = await raceLoseRes.json();
+  const winCode = String(raceWin.request?.code ?? '');
+  check('hai khách tranh khung cuối chỉ một người thắng', raceStatuses[0] === 201 && raceStatuses[1] === 409 && raceLose.code === 'slot_full',
+    JSON.stringify({ statuses: raceStatuses, lose: raceLose }));
+  check('yêu cầu theo khung trả giờ địa phương + hạn giữ chỗ + VietQR',
+    /^BK-[A-Z0-9]{8}$/.test(winCode) && raceWin.request?.slotStart === chosen!.start &&
+      raceWin.request?.slotTimezone === 'Asia/Ho_Chi_Minh' && raceWin.request?.desiredTime === chosen!.startTime &&
+      !!raceWin.request?.holdExpiresAt && raceWin.request?.holdState === 'held' && !!raceWin.request?.holdExpiresLocal &&
+      raceWin.payment?.amount === 500000 && raceWin.payment?.content === winCode,
+    JSON.stringify(raceWin.request));
+  const guestHeld = await (await fetch(`${linkSlots.url}/requests/${winCode}`)).json();
+  check('khách tra cứu thấy đang giữ chỗ', guestHeld.request?.holdState === 'held' && !!guestHeld.request?.holdExpiresLocal);
+  const slotStartIso = chosen!.start;
+  const afterRaceSlots = await getSlots();
+  check('khung đã đặt biến mất khỏi danh sách trống', !afterRaceSlots.slots.some(sl => sl.start === slotStartIso));
+
+  const winReq = (await api.listBookingRequests()).find(r => r.code === winCode);
+  check('studio thấy khung giờ + trạng thái giữ chỗ', !!winReq && winReq.slotStart === slotStartIso && winReq.slotTimezone === 'Asia/Ho_Chi_Minh' &&
+    winReq.holdState === 'held' && !!winReq.holdExpiresLocal, JSON.stringify(winReq));
+  const confSlot = await api.setBookingRequestStatus(winReq!.id, 'confirmed');
+  check('xác nhận giữ chỗ (holdState confirmed)', confSlot.status === 'confirmed' && confSlot.holdState === 'confirmed');
+  const heldAfterConfirm = await getSlots();
+  check('đã xác nhận thì khung vẫn bị giữ', !heldAfterConfirm.slots.some(sl => sl.start === slotStartIso));
+  const convSlot = await api.convertBookingRequest(winReq!.id);
+  check('buổi chụp tạo từ khung đúng giờ khung', convSlot.created === true &&
+    new Date(convSlot.session.StartedAt).toISOString() === new Date(slotStartIso).toISOString(),
+    JSON.stringify({ want: slotStartIso, got: convSlot.session.StartedAt }));
+  const convSlot2 = await api.convertBookingRequest(winReq!.id);
+  check('convert khung lần hai không nhân bản', convSlot2.created === false && convSlot2.session.ID === convSlot.session.ID);
+
+  // Huỷ mở lại khung: khung trở lại danh sách và khách thua đặt được.
+  await api.setBookingRequestStatus(winReq!.id, 'cancelled');
+  const afterCancelSlot = await getSlots();
+  check('huỷ mở lại khung', afterCancelSlot.slots.some(sl => sl.start === slotStartIso));
+  const loserRetry = await postSlot('itest-slot-race-b');
+  const loserBody = await loserRetry.json();
+  check('khách thua đặt lại được sau khi huỷ', loserRetry.status === 201 && !!loserBody.request?.code && loserBody.request?.slotStart === slotStartIso,
+    JSON.stringify(loserBody));
+  await api.revokeBookingLink(linkSlots.id);
 }
 
 async function main() {

@@ -17,6 +17,8 @@ import { ApiError } from '@app/api/client';
 import { setLocale, t } from '@app/i18n';
 import { createFeaturesApi } from '@app/features/api';
 import type {
+  BookingAvailability,
+  BookingAvailabilityInput,
   BookingLink,
   BookingPackage,
   BookingPackageInput,
@@ -26,18 +28,25 @@ import type {
 } from '@app/features/api';
 import {
   bookingActionKey,
+  bookingAvailabilityProblem,
+  bookingClockMinutes,
   bookingCustomerLine,
+  bookingHoldLine,
+  bookingMinutesClock,
   bookingPackageProblem,
   bookingPackageSummary,
   bookingRequestWhen,
   bookingSettingsProblem,
   bookingStatusKey,
+  bookingWeekdayKey,
   BookingController,
   canTransitionBookingRequest,
+  EMPTY_BOOKING_AVAILABILITY,
   EMPTY_BOOKING_SETTINGS,
   formatBookingVnd,
   IDLE_BOOKING,
   nextBookingStatuses,
+  toBookingAvailabilityInput,
 } from '@app/state/booking';
 import type { BookingApi } from '@app/state/booking';
 
@@ -74,6 +83,23 @@ const validPackage = (): BookingPackageInput => ({
 
 const validSettings = () => ({
   bankBin: '970436', bankAccount: '0123456789', bankAccountName: 'Nguyễn Văn Anh', message: 'Ghi mã yêu cầu',
+});
+
+const validAvailability = (): BookingAvailabilityInput => ({
+  timezone: 'Asia/Ho_Chi_Minh', stepMinutes: 30, capacity: 2, holdHours: 24, daysAhead: 14, slotsEnabled: true,
+  workingHours: [
+    { weekday: 1, startTime: '09:00', endTime: '12:00' },
+    { weekday: 1, startTime: '13:30', endTime: '17:30' },
+    { weekday: 6, startTime: '08:00', endTime: '11:00' },
+  ],
+  blackouts: [
+    { date: '2027-01-02', startTime: '', endTime: '', reason: 'Nghỉ Tết' },
+    { date: '2027-01-05', startTime: '10:00', endTime: '11:00', reason: 'Họp' },
+  ],
+});
+
+const sampleAvailability = (over: Partial<BookingAvailability> = {}): BookingAvailability => ({
+  ...EMPTY_BOOKING_AVAILABILITY, ...toBookingAvailabilityInput(validAvailability()), updatedAt: '2026-12-30T08:00:00Z', ...over,
 });
 
 const samplePackage = (over: Partial<BookingPackage> = {}): BookingPackage => ({
@@ -129,6 +155,42 @@ console.log('\nĐặt lịch: luật kiểm dữ liệu');
   check('ngân hàng gửi thiếu một trường bị từ chối',
     bookingSettingsProblem({ bankBin: '970436', bankAccount: '', bankAccountName: '', message: '' }) !== null);
 
+  eq('lịch hợp lệ', bookingAvailabilityProblem(validAvailability()), null);
+  eq('lịch trống mặc định hợp lệ', bookingAvailabilityProblem(toBookingAvailabilityInput(EMPTY_BOOKING_AVAILABILITY)), null);
+  const badAvail = (name: string, mut: (a: BookingAvailabilityInput) => void) => {
+    const a = validAvailability();
+    mut(a);
+    check(name, bookingAvailabilityProblem(a) !== null);
+  };
+  badAvail('múi giờ rỗng', a => { a.timezone = '  '; });
+  badAvail('múi giờ Local', a => { a.timezone = 'local'; });
+  badAvail('múi giờ quá dài', a => { a.timezone = 'x'.repeat(65); });
+  badAvail('bước 20', a => { a.stepMinutes = 20; });
+  badAvail('bước 10', a => { a.stepMinutes = 10; });
+  badAvail('bước 245', a => { a.stepMinutes = 245; });
+  badAvail('sức chứa 0', a => { a.capacity = 0; });
+  badAvail('sức chứa 21', a => { a.capacity = 21; });
+  badAvail('giữ chỗ 0', a => { a.holdHours = 0; });
+  badAvail('giữ chỗ 169', a => { a.holdHours = 169; });
+  badAvail('số ngày 0', a => { a.daysAhead = 0; });
+  badAvail('số ngày 61', a => { a.daysAhead = 61; });
+  badAvail('thứ 0', a => { a.workingHours[0]!.weekday = 0; });
+  badAvail('giờ sai', a => { a.workingHours[0]!.startTime = '9h'; });
+  badAvail('kết thúc trước bắt đầu', a => { a.workingHours[0]!.endTime = '08:00'; });
+  badAvail('chồng giờ trong ngày', a => { a.workingHours[1] = { weekday: 1, startTime: '11:30', endTime: '13:00' }; });
+  badAvail('ngày nghỉ sai', a => { a.blackouts[0]!.date = '02/01/2027'; });
+  badAvail('nghỉ thiếu giờ', a => { a.blackouts[0]!.startTime = '09:00'; });
+  badAvail('nghỉ kết thúc trước', a => { a.blackouts[1]!.endTime = '09:00'; });
+  badAvail('lý do nghỉ dài', a => { a.blackouts[0]!.reason = 'x'.repeat(121); });
+  eq('giờ hợp lệ kề nhau', bookingAvailabilityProblem({ ...validAvailability(), workingHours: [
+    { weekday: 2, startTime: '13:00', endTime: '17:00' }, { weekday: 2, startTime: '09:00', endTime: '12:00' },
+  ] }), null);
+  eq('đổi phút↔giờ', [bookingClockMinutes('09:30'), bookingClockMinutes('25:00'), bookingMinutesClock(570), bookingMinutesClock(1440)],
+    [570, null, '09:30', '24:00']);
+  setLocale('en');
+  check('lỗi lịch dịch sang tiếng Anh', !/[àáảãạăâđêôơư]/i.test(bookingAvailabilityProblem({ ...validAvailability(), timezone: '' }) || ''));
+  setLocale('vi');
+
   setLocale('en');
   check('lỗi dịch sang tiếng Anh', !/[àáảãạăâđêôơư]/i.test(bookingSettingsProblem({ ...validSettings(), bankBin: '12' }) || ''));
   setLocale('vi');
@@ -151,10 +213,17 @@ console.log('\nĐặt lịch: trạng thái và định dạng');
   eq('ngày giờ mong muốn', [bookingRequestWhen({ desiredDate: '2027-01-15', desiredTime: '09:30' }), bookingRequestWhen({ desiredDate: '2027-01-15' })],
     ['2027-01-15 09:30', '2027-01-15']);
   eq('tóm tắt gói', bookingPackageSummary({ price: 3000000, deposit: 500000, durationMinutes: 120 }), '3.000.000 đ · 120 · 500.000 đ');
+  eq('yêu cầu theo khung kèm múi giờ', bookingRequestWhen({ desiredDate: '2027-01-06', desiredTime: '09:00', slotTimezone: 'Asia/Ho_Chi_Minh' }),
+    '2027-01-06 09:00 (Asia/Ho_Chi_Minh)');
+  eq('nhãn thứ trong tuần', bookingWeekdayKey(1), 'booking_weekday_1');
+  check('dòng giữ chỗ đang giữ hiện hạn', (bookingHoldLine({ holdState: 'held', holdExpiresLocal: '2026-12-31 16:00' }) || '').includes('2026-12-31 16:00'));
+  eq('dòng giữ chỗ đã xác nhận', bookingHoldLine({ holdState: 'confirmed' }), t('booking_hold_confirmed'));
+  eq('yêu cầu tự do không có dòng giữ chỗ', bookingHoldLine({}), null);
 }
 
 class FakeBookingApi implements BookingApi {
   settings: BookingSettings = { ...EMPTY_BOOKING_SETTINGS };
+  availability: BookingAvailability = sampleAvailability();
   packages: BookingPackage[] = [];
   links: BookingLink[] = [];
   requests: BookingRequest[] = [];
@@ -175,6 +244,24 @@ class FakeBookingApi implements BookingApi {
     this.calls.push('putSettings');
     this.settings = { ...input, updatedAt: '2026-12-30T09:00:00Z' };
     return { ...this.settings };
+  }
+  async getBookingAvailability() {
+    this.calls.push('getAvailability');
+    return {
+      ...this.availability,
+      workingHours: this.availability.workingHours.map(w => ({ ...w })),
+      blackouts: this.availability.blackouts.map(b => ({ ...b })),
+    };
+  }
+  async putBookingAvailability(input: BookingAvailabilityInput) {
+    this.calls.push('putAvailability');
+    this.availability = {
+      ...input,
+      workingHours: input.workingHours.map(w => ({ ...w })),
+      blackouts: input.blackouts.map(b => ({ ...b })),
+      updatedAt: '2026-12-30T09:00:00Z',
+    };
+    return { ...this.availability };
   }
   async listBookingPackages() {
     this.calls.push('listPackages');
@@ -279,8 +366,8 @@ async function testController() {
   eq('trạng thái ban đầu rỗng', c.getSnapshot(), IDLE_BOOKING);
   await c.reload();
   const s0 = c.getSnapshot();
-  eq('tải đủ bốn phần', [s0.settings.bankBin, s0.packages.length, s0.links.length, s0.requests.length, s0.settingsLoaded, s0.requestsLoaded],
-    ['970436', 1, 1, 1, true, true]);
+  eq('tải đủ năm phần', [s0.settings.bankBin, s0.availability.timezone, s0.availability.slotsEnabled, s0.packages.length, s0.links.length, s0.requests.length, s0.settingsLoaded, s0.availabilityLoaded, s0.requestsLoaded],
+    ['970436', 'Asia/Ho_Chi_Minh', true, 1, 1, 1, true, true, true]);
 
   // Lưu cấu hình: kiểm trước khi gọi API; lỗi ném ra để form giữ chữ đã nhập.
   let threw = false;
@@ -288,6 +375,16 @@ async function testController() {
   check('cấu hình sai không gọi API', threw && !api.calls.includes('putSettings'));
   await c.saveSettings({ ...validSettings(), bankBin: ' 970436 ', message: ' Ghi mã ' });
   check('lưu cấu hình đã trim', api.settings.bankBin === '970436' && api.settings.message === 'Ghi mã' && !!c.getSnapshot().settings.updatedAt);
+
+  // Lịch làm việc: kiểm trước khi gọi API; lưu thành công cập nhật state đã chuẩn hoá.
+  threw = false;
+  try { await c.saveAvailability({ ...validAvailability(), capacity: 0 }); } catch { threw = true; }
+  check('lịch sai không gọi API', threw && !api.calls.includes('putAvailability'));
+  const savedAvail = await c.saveAvailability({ ...validAvailability(), timezone: ' Asia/Ho_Chi_Minh ', workingHours: [{ weekday: 1, startTime: ' 09:00 ', endTime: '12:00 ' }] });
+  check('lưu lịch làm việc đã trim + có id máy chủ', savedAvail.timezone === 'Asia/Ho_Chi_Minh' && savedAvail.workingHours[0]?.startTime === '09:00' &&
+    savedAvail.slotsEnabled === true && c.getSnapshot().availability.capacity === 2 && api.calls.includes('putAvailability'));
+  const sentBody = (api as unknown as { availability: BookingAvailability }).availability;
+  check('thân PUT lịch không kèm id', !('id' in (sentBody.workingHours[0] ?? {})) && sentBody.blackouts.length === 2, JSON.stringify(sentBody));
 
   // Gói: tạo, sửa, xoá; lỗi kiểm trên máy không gọi API.
   threw = false;
@@ -381,6 +478,18 @@ async function testApi() {
   await api.putBookingSettings({ ...validSettings() });
   eq('lưu cấu hình', last(), { method: 'PUT', path: '/v1/me/booking/settings', body: validSettings() });
 
+  reply = null;
+  const defAvail = await api.getBookingAvailability();
+  eq('lịch mặc định khi null', [defAvail.timezone, defAvail.stepMinutes, defAvail.capacity, defAvail.holdHours, defAvail.daysAhead, defAvail.slotsEnabled, defAvail.workingHours.length, last()],
+    ['Asia/Ho_Chi_Minh', 60, 1, 24, 14, false, 0, { method: 'GET', path: '/v1/me/booking/availability', body: undefined }]);
+  reply = { timezone: 'America/New_York', stepMinutes: 30, capacity: 2, holdHours: 12, daysAhead: 7, slotsEnabled: true,
+    workingHours: [{ id: 'w1', weekday: 1, startTime: '09:00', endTime: '12:00' }], blackouts: [{ id: 'b1', date: '2027-01-02', startTime: '', endTime: '', reason: 'Nghỉ' }], updatedAt: 't' };
+  const gotAvail = await api.getBookingAvailability();
+  eq('đọc lịch làm việc', [gotAvail.timezone, gotAvail.workingHours[0]?.id, gotAvail.blackouts[0]?.startTime, gotAvail.updatedAt], ['America/New_York', 'w1', '', 't']);
+  const availInput = validAvailability();
+  await api.putBookingAvailability(availInput);
+  eq('lưu lịch làm việc', last(), { method: 'PUT', path: '/v1/me/booking/availability', body: availInput });
+
   reply = { packages: null };
   eq('danh sách gói null thành rỗng', (await api.listBookingPackages()).length, 0);
   reply = { packages: [{ ...samplePackage(), description: undefined, active: 1 }] };
@@ -429,12 +538,13 @@ console.log('\nĐặt lịch: trang khách (rules.js + i18n.js)');
       formatVnd(n: unknown): string;
       newKey(c: unknown): string;
       today(d: Date): string;
-      validateForm(f: unknown): { ok: boolean; errorKey: string };
-      payload(f: unknown, key: string): unknown;
+      validateForm(f: unknown, slotsMode?: boolean): { ok: boolean; errorKey: string };
+      payload(f: unknown, key: string): Record<string, unknown>;
       paymentLines(p: unknown): { key: string; value: string }[];
       statusKey(s: string): string;
       normalizeCode(v: unknown): string;
       drawQr(ctx: unknown, qr: unknown, quiet?: number): boolean;
+      groupSlots(slots: unknown): { date: string; weekday: number; items: { start: string; startTime: string }[] }[];
     };
     bookingI18n: { setLang(l: string): void; t(k: string, p?: Record<string, string>): string };
   };
@@ -460,6 +570,18 @@ console.log('\nĐặt lịch: trang khách (rules.js + i18n.js)');
     customer: { name: 'Lan', phone: '090 000 0001', email: 'lan@example.test', note: 'ghi chú' },
     desiredDate: '2027-01-15', desiredTime: '09:30',
   });
+  const slotForm = { ...form, slotStart: '2027-01-06T02:00:00Z' };
+  eq('form khung giờ cần chọn khung', bookingRules.validateForm({ ...form, slotStart: '' }, true).errorKey, 'slotRequired');
+  eq('form khung giờ sai dạng', bookingRules.validateForm({ ...form, slotStart: 'khung-rac' }, true).errorKey, 'slotInvalid');
+  eq('form khung giờ hợp lệ không cần ngày giờ', bookingRules.validateForm({ ...form, date: '', time: '', slotStart: '2027-01-06T02:00:00Z' }, true), { ok: true, errorKey: '' });
+  eq('payload khung giờ gửi kèm slotStart', bookingRules.payload(slotForm, 'k'.repeat(16)).slotStart, '2027-01-06T02:00:00Z');
+  eq('payload tự do không có slotStart', 'slotStart' in bookingRules.payload(form, 'k'.repeat(16)), false);
+  const grouped = bookingRules.groupSlots([
+    { date: '2027-01-06', weekday: 3, start: 'a', startTime: '09:00', endTime: '10:00' },
+    { date: '2027-01-06', weekday: 3, start: 'b', startTime: '10:00', endTime: '11:00' },
+    { date: '2027-01-07', weekday: 4, start: 'c', startTime: '09:00', endTime: '10:00' },
+  ]);
+  eq('gom khung theo ngày', grouped.map(g => [g.date, g.weekday, g.items.length]), [['2027-01-06', 3, 2], ['2027-01-07', 4, 1]]);
 
   const lines = bookingRules.paymentLines({ bankBin: '970436', bankAccount: '0123456789', bankAccountName: 'A', amount: 500000, content: 'BK-AB12CD34' });
   eq('dòng chuyển khoản', lines.map(x => x.key), ['bank', 'account', 'accountName', 'amount', 'content']);
@@ -484,6 +606,11 @@ console.log('\nĐặt lịch: trang khách (rules.js + i18n.js)');
   eq('trạng thái tiếng Anh', bookingI18n.t('statusPending'), 'Pending confirmation');
   bookingI18n.setLang('vi');
   eq('trạng thái tiếng Việt', bookingI18n.t('statusConfirmed'), 'Đã xác nhận');
+  check('câu khung giờ hai thứ tiếng', bookingI18n.t('slotRequired').length > 0 && bookingI18n.t('err.slotFull').length > 0 &&
+    bookingI18n.t('holdHeld', { p0: 'A', p1: 'B' }).includes('A') && bookingI18n.t('holdHeld', { p0: 'A', p1: 'B' }).includes('B'));
+  bookingI18n.setLang('en');
+  check('câu khung giờ tiếng Anh', !/[àáảãạăằắẳẵặâầấẩẫậđ]/.test(bookingI18n.t('slotRequired') + bookingI18n.t('err.slotFull') + bookingI18n.t('err.slotUnavailable')));
+  bookingI18n.setLang('vi');
 }
 
 console.log('\nĐặt lịch: màn hình Cài đặt vi/en (Vite SSR)');
@@ -504,16 +631,25 @@ async function testScreen() {
       customer: { name: 'Lan', phone: '0900000001', email: 'lan@example.test', note: 'Morning' },
       ...over,
     });
-    const req = asciiReq({ depositPaid: true, depositReference: 'FT-1', clientId: 'cl-12345678', sessionId: 'se-12345678' });
+    const req = asciiReq({
+      depositPaid: true, depositReference: 'FT-1', clientId: 'cl-12345678', sessionId: 'se-12345678',
+      slotStart: '2027-01-06T02:00:00Z', slotEnd: '2027-01-06T04:00:00Z', slotTimezone: 'Asia/Ho_Chi_Minh',
+      holdExpiresAt: '2026-12-31T09:00:00Z', holdExpiresLocal: '2026-12-31 16:00', holdState: 'held',
+    });
+    const asciiAvail = sampleAvailability({
+      workingHours: [{ id: 'w1', weekday: 1, startTime: '09:00', endTime: '12:00' }],
+      blackouts: [{ id: 'b1', date: '2027-01-02', startTime: '', endTime: '', reason: 'Holiday' }],
+    });
     const props = {
       booking: {
         settings: asciiSettings, settingsLoading: false, settingsLoaded: true, settingsSaving: false,
+        availability: asciiAvail, availabilityLoading: false, availabilityLoaded: true, availabilitySaving: false,
         packages: [asciiPkg], packagesLoading: false, packagesLoaded: true,
         links: [sampleLink({ title: 'Booking' }), sampleLink({ id: 'l2', title: 'Off', enabled: false, active: false })],
         linksLoading: false, linkUrl: 'https://anh.test/book/tok',
         requests: [req, asciiReq({ id: 'r2', code: 'BK-ZZZZ9999', status: 'confirmed', depositPaid: false })],
         requestsLoading: false, requestsLoaded: true, busyKey: null, error: null,
-        onReload: () => {}, saveSettings: noop, savePackage: noop, removePackage: noop, createLink: noop,
+        onReload: () => {}, saveSettings: noop, saveAvailability: noop, savePackage: noop, removePackage: noop, createLink: noop,
         setLinkEnabled: noop, revokeLink: noop, setStatus: noop, setDeposit: noop, convert: noop, copyText: noop,
       },
     };
@@ -522,11 +658,19 @@ async function testScreen() {
     check('BookingSection en: tiêu đề, gói, link, yêu cầu', en.includes('Session booking') && en.includes('Basic wedding') &&
       en.includes('Pending confirmation') && en.includes('Create client + session') && en.includes('Deposit received') &&
       en.includes('Copy link') && en.includes('BK-AB12CD34'));
+    const enSlotChecks = ['Working schedule', 'time slots', 'Enable time-slot mode for booking links', 'Weekly working hours',
+      'hours off', 'Holiday', '09:00', '2027-01-15 09:30 (Asia/Ho_Chi_Minh)', 'Slot held until 2026-12-31 16:00 (Asia/Ho_Chi_Minh)'];
+    check('BookingSection en: lịch làm việc, khung giờ, giữ chỗ', enSlotChecks.every(x => en.includes(x)),
+      enSlotChecks.filter(x => !en.includes(x)).join(' | '));
     check('BookingSection en: không có chữ Việt', !/[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđĐ]/.test(en), (en.match(/[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđĐ].{0,60}/g) || []).join(' | '));
     ssrI18n.setLocale('vi');
     const vi = renderToStaticMarkup(createElement(mod.BookingSection, props));
     check('BookingSection vi đổi lại câu chữ', vi.includes('Đặt lịch chụp') && vi.includes('Chờ xác nhận') &&
       vi.includes('Tạo khách + buổi chụp') && vi.includes('Đã nhận cọc'));
+    const viSlotChecks = ['Lịch làm việc', 'khung giờ', 'Khung làm việc trong tuần', 'Ngày', 'giờ nghỉ',
+      'Đang giữ chỗ đến 2026-12-31 16:00 (Asia/Ho_Chi_Minh)'];
+    check('BookingSection vi: lịch làm việc, khung giờ, giữ chỗ', viSlotChecks.every(x => vi.includes(x)),
+      viSlotChecks.filter(x => !vi.includes(x)).join(' | '));
   } finally {
     await server.close();
   }

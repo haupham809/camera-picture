@@ -14,20 +14,22 @@ import (
 // MemRepo là bản bộ nhớ của Repo cho unit test và conformance. Bản production
 // dùng PGRepo (ghi thẳng bảng clients/sessions của TN-06).
 type MemRepo struct {
-	mu       chan struct{} // khoá đơn giản thay sync.Mutex cho gọn khi clone
-	settings map[string]BookingSettings
-	packages map[string]map[string]ServicePackage
-	links    map[string]map[string]BookingLink
-	requests map[string]map[string]BookingRequest
-	clients  map[string]store.Client
-	sessions map[string]store.Session
+	mu           chan struct{} // khoá đơn giản thay sync.Mutex cho gọn khi clone
+	settings     map[string]BookingSettings
+	availability map[string]Availability
+	packages     map[string]map[string]ServicePackage
+	links        map[string]map[string]BookingLink
+	requests     map[string]map[string]BookingRequest
+	clients      map[string]store.Client
+	sessions     map[string]store.Session
 }
 
 func NewMemRepo() *MemRepo {
 	return &MemRepo{
 		mu:       make(chan struct{}, 1),
-		settings: map[string]BookingSettings{}, packages: map[string]map[string]ServicePackage{},
-		links: map[string]map[string]BookingLink{}, requests: map[string]map[string]BookingRequest{},
+		settings: map[string]BookingSettings{}, availability: map[string]Availability{},
+		packages: map[string]map[string]ServicePackage{},
+		links:    map[string]map[string]BookingLink{}, requests: map[string]map[string]BookingRequest{},
 		clients: map[string]store.Client{}, sessions: map[string]store.Session{},
 	}
 }
@@ -35,13 +37,28 @@ func NewMemRepo() *MemRepo {
 func (m *MemRepo) lock()   { m.mu <- struct{}{} }
 func (m *MemRepo) unlock() { <-m.mu }
 
+func cloneTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := *t
+	return &v
+}
+
 func cloneRequest(r BookingRequest) BookingRequest {
 	c := r
 	c.History = slices.Clone(r.History)
-	if r.DepositPaidAt != nil {
-		t := *r.DepositPaidAt
-		c.DepositPaidAt = &t
-	}
+	c.DepositPaidAt = cloneTimePtr(r.DepositPaidAt)
+	c.SlotStart = cloneTimePtr(r.SlotStart)
+	c.SlotEnd = cloneTimePtr(r.SlotEnd)
+	c.HoldExpiresAt = cloneTimePtr(r.HoldExpiresAt)
+	return c
+}
+
+func cloneAvailability(a Availability) Availability {
+	c := a
+	c.WorkingHours = slices.Clone(a.WorkingHours)
+	c.Blackouts = slices.Clone(a.Blackouts)
 	return c
 }
 
@@ -76,6 +93,48 @@ func (m *MemRepo) PutSettings(_ context.Context, ownerID string, s BookingSettin
 	defer m.unlock()
 	m.settings[ownerID] = s
 	return nil
+}
+
+func (m *MemRepo) Availability(_ context.Context, ownerID string) (Availability, error) {
+	if !validID(ownerID) {
+		return Availability{}, ErrNotFound
+	}
+	m.lock()
+	defer m.unlock()
+	a, ok := m.availability[ownerID]
+	if !ok {
+		return Availability{}, ErrNotFound
+	}
+	return cloneAvailability(a), nil
+}
+
+func (m *MemRepo) PutAvailability(_ context.Context, ownerID string, a Availability) error {
+	if !validID(ownerID) {
+		return ErrNotFound
+	}
+	m.lock()
+	defer m.unlock()
+	m.availability[ownerID] = cloneAvailability(a)
+	return nil
+}
+
+func (m *MemRepo) SlotBookings(_ context.Context, ownerID string, from, to, now time.Time) ([]SlotBooking, error) {
+	if !validID(ownerID) {
+		return nil, ErrNotFound
+	}
+	m.lock()
+	defer m.unlock()
+	out := []SlotBooking{}
+	for _, r := range m.requests[ownerID] {
+		if r.SlotStart == nil || r.SlotEnd == nil || !r.HoldsSlot(now) {
+			continue
+		}
+		if r.SlotStart.Before(to) && r.SlotEnd.After(from) {
+			out = append(out, SlotBooking{Start: *r.SlotStart, End: *r.SlotEnd})
+		}
+	}
+	slices.SortFunc(out, func(a, b SlotBooking) int { return a.Start.Compare(b.Start) })
+	return out, nil
 }
 
 func (m *MemRepo) Packages(_ context.Context, ownerID string) ([]ServicePackage, error) {
@@ -275,16 +334,40 @@ func (m *MemRepo) CreateRequest(_ context.Context, link BookingLink, r *BookingR
 		return false, ErrNotFound
 	}
 	sameLink := func(x BookingRequest) bool { return x.LinkID == l.ID }
+	// Trả lại yêu cầu cũ trước mọi kiểm tra trần/sức chứa: gửi lại cùng khoá là idempotent.
+	for _, byID := range m.requests {
+		for _, old := range byID {
+			if sameLink(old) && r.IdempotencyKey != "" && old.IdempotencyKey == r.IdempotencyKey {
+				*r = cloneRequest(old)
+				return true, nil
+			}
+		}
+	}
+	if r.SlotStart != nil && r.SlotEnd != nil {
+		avail, ok := m.availability[l.OwnerID]
+		if !ok {
+			return false, ErrSlotUnavailable
+		}
+		avail = effectiveAvailability(avail)
+		n := 0
+		for _, old := range m.requests[l.OwnerID] {
+			if old.SlotStart == nil || old.SlotEnd == nil || !old.HoldsSlot(r.CreatedAt) {
+				continue
+			}
+			if old.SlotStart.Before(*r.SlotEnd) && old.SlotEnd.After(*r.SlotStart) {
+				n++
+			}
+		}
+		if n >= avail.Capacity {
+			return false, ErrSlotFull
+		}
+	}
 	var total, openToday int
 	day := r.CreatedAt.UTC().Format(dateLayout)
 	for _, byID := range m.requests {
 		for _, old := range byID {
 			if !sameLink(old) {
 				continue
-			}
-			if r.IdempotencyKey != "" && old.IdempotencyKey == r.IdempotencyKey {
-				*r = cloneRequest(old)
-				return true, nil
 			}
 			total++
 			if old.CreatedAt.UTC().Format(dateLayout) == day && (old.Status == StatusPending || old.Status == StatusConfirmed) {
@@ -308,6 +391,22 @@ func (m *MemRepo) CreateRequest(_ context.Context, link BookingLink, r *BookingR
 	}
 	m.requests[r.OwnerID][r.ID] = cloneRequest(*r)
 	return false, nil
+}
+
+func (m *MemRepo) RequestByKey(_ context.Context, linkID, key string) (BookingRequest, error) {
+	if !validID(linkID) || key == "" {
+		return BookingRequest{}, ErrNotFound
+	}
+	m.lock()
+	defer m.unlock()
+	for _, byID := range m.requests {
+		for _, r := range byID {
+			if r.LinkID == linkID && r.IdempotencyKey == key {
+				return cloneRequest(r), nil
+			}
+		}
+	}
+	return BookingRequest{}, ErrNotFound
 }
 
 func (m *MemRepo) RequestByCode(_ context.Context, linkID, code string) (BookingRequest, error) {
@@ -387,6 +486,25 @@ func (m *MemRepo) SetRequestStatus(_ context.Context, ownerID, requestID string,
 	}
 	if !canTransition(r.Status, to) {
 		return BookingRequest{}, ErrState
+	}
+	if r.Status == StatusPending && to == StatusConfirmed && r.SlotStart != nil && r.SlotEnd != nil {
+		avail, ok := m.availability[ownerID]
+		if !ok {
+			return BookingRequest{}, ErrSlotUnavailable
+		}
+		avail = effectiveAvailability(avail)
+		n := 0
+		for _, other := range m.requests[ownerID] {
+			if other.ID == r.ID || other.SlotStart == nil || other.SlotEnd == nil || !other.HoldsSlot(at) {
+				continue
+			}
+			if other.SlotStart.Before(*r.SlotEnd) && other.SlotEnd.After(*r.SlotStart) {
+				n++
+			}
+		}
+		if n >= avail.Capacity {
+			return BookingRequest{}, ErrSlotFull
+		}
 	}
 	r.Status = to
 	r.History = append(r.History, HistoryEntry{Status: to, At: at})

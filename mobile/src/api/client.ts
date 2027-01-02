@@ -506,6 +506,8 @@ export type ApiErrorCode =
   | 'order_state'
   | 'orders_closed'
   | 'booking_state'
+  | 'slot_full'
+  | 'slot_unavailable'
   | 'payment_state'
   | 'invalid_signature'
   | 'payload_too_large'

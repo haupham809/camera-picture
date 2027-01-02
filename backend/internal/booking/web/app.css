@@ -52,3 +52,9 @@ button:disabled { opacity: .4; cursor: default; }
 .pay-lines dt { color: var(--muted); }
 .pay-lines dd { overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
 .lookup { border-top: 1px solid var(--border); padding-top: 12px; }
+
+.slots { display: grid; gap: 0.75rem; }
+.slot-day-title { margin: 0 0 0.35rem; font-weight: 600; }
+.slot-times { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.slot-opt { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.35rem 0.6rem; border: 1px solid #333; border-radius: 8px; cursor: pointer; }
+.slot-opt input { margin: 0; }

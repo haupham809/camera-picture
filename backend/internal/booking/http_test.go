@@ -755,8 +755,10 @@ func TestBookingRateLimitAndDailyCap(t *testing.T) {
 
 func TestBookingPageConstants(t *testing.T) {
 	// Mọi khoá i18n động được app.js dùng phải có trong cả hai bảng chữ.
-	for _, key := range []string{"statusPending", "statusConfirmed", "statusCancelled", "statusCompleted", "bank", "account", "accountName", "amount", "content"} {
-		if !strings.Contains(bookingI18nJS, key+":") {
+	for _, key := range []string{"statusPending", "statusConfirmed", "statusCancelled", "statusCompleted", "bank", "account", "accountName", "amount", "content",
+		"slotRequired", "slotInvalid", "slotsTz", "slotsEmpty", "slotsLoadFailed", "err.slotFull", "err.slotUnavailable",
+		"holdHeld", "holdExpired", "holdConfirmed", "holdReleased", "summarySlot", "weekday1", "weekday7"} {
+		if !strings.Contains(bookingI18nJS, key+":") && !strings.Contains(bookingI18nJS, "'"+key+"':") {
 			t.Errorf("i18n.js thiếu khoá %q", key)
 		}
 	}

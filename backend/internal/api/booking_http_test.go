@@ -109,7 +109,7 @@ func TestBookingStudioRoles(t *testing.T) {
 
 	// Ba vai trò thành viên đều đọc được.
 	for name, c := range map[string]*testClient{"owner": owner, "editor": editor, "viewer": viewer} {
-		for _, path := range []string{"/v1/me/booking/settings", "/v1/booking/packages", "/v1/booking/links", "/v1/booking/requests", "/v1/booking/requests/" + reqID} {
+		for _, path := range []string{"/v1/me/booking/settings", "/v1/me/booking/availability", "/v1/booking/packages", "/v1/booking/links", "/v1/booking/requests", "/v1/booking/requests/" + reqID} {
 			if rec := c.do(t, "GET", path, nil); rec.Code != http.StatusOK {
 				t.Errorf("%s đọc %s: %d %s", name, path, rec.Code, rec.Body.String())
 			}
@@ -122,6 +122,7 @@ func TestBookingStudioRoles(t *testing.T) {
 		body         any
 	}{
 		{"PUT", "/v1/me/booking/settings", map[string]any{"message": "x"}},
+		{"PUT", "/v1/me/booking/availability", map[string]any{"timezone": "UTC", "stepMinutes": 60, "capacity": 1, "holdHours": 24, "daysAhead": 7}},
 		{"POST", "/v1/booking/packages", pkgBody},
 		{"PUT", "/v1/booking/packages/" + pkg.ID, pkgBody},
 		{"DELETE", "/v1/booking/packages/" + pkg.ID, nil},
@@ -143,6 +144,23 @@ func TestBookingStudioRoles(t *testing.T) {
 		"bankBin": "970436", "bankAccount": "0123456789", "bankAccountName": "NGUYEN VAN AN", "message": "Ghi mã yêu cầu",
 	}); rec.Code != http.StatusOK {
 		t.Errorf("editor sửa cấu hình: %d %s", rec.Code, rec.Body.String())
+	}
+	availBody := map[string]any{
+		"timezone": "Asia/Ho_Chi_Minh", "stepMinutes": 30, "capacity": 2, "holdHours": 12, "daysAhead": 14,
+		"slotsEnabled": true,
+		"workingHours": []map[string]any{{"weekday": 1, "startTime": "09:00", "endTime": "12:00"}},
+		"blackouts":    []map[string]any{{"date": "2027-01-01", "reason": "Nghỉ"}},
+	}
+	if rec := editor.do(t, "PUT", "/v1/me/booking/availability", availBody); rec.Code != http.StatusOK {
+		t.Errorf("editor lưu lịch làm việc: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := owner.do(t, "GET", "/v1/me/booking/availability", nil); rec.Code != http.StatusOK {
+		t.Errorf("owner đọc lịch làm việc: %d %s", rec.Code, rec.Body.String())
+	} else {
+		got := decodeInto[map[string]any](t, rec)
+		if got["capacity"] != float64(2) || got["slotsEnabled"] != true || got["timezone"] != "Asia/Ho_Chi_Minh" {
+			t.Errorf("editor ghi không vào studio owner: %v", got)
+		}
 	}
 	if rec := editor.do(t, "POST", "/v1/booking/packages", map[string]any{
 		"name": "Ngoại cảnh", "durationMinutes": 90, "price": 2000000, "deposit": 0, "active": true,

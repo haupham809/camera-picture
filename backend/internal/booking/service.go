@@ -112,6 +112,13 @@ func (s *service) allowLookup(linkID, ip string) error {
 	return nil
 }
 
+func (s *service) allowSlots(linkID, ip string) error {
+	if ok, retry := s.limit.allow(hitKey("slots", linkID, ip), s.clock(), windowDuration, maxLookupPerWindow); !ok {
+		return rateError{retryAfter: retry}
+	}
+	return nil
+}
+
 func (s *service) activeLink(ctx context.Context, token string) (BookingLink, error) {
 	if !validToken(token) {
 		return BookingLink{}, ErrNotFound
@@ -191,7 +198,59 @@ func (s *service) savePackage(ctx context.Context, ownerID string, pkgID string,
 	return p, nil
 }
 
-// createRequest kiểm dữ liệu khách, chụp gói vào yêu cầu và lưu idempotent.
+// availabilityOrDefault đọc cấu hình lịch; chưa cấu hình là chế độ tự do.
+func (s *service) availabilityOrDefault(ctx context.Context, ownerID string) (Availability, error) {
+	a, err := s.repo.Availability(ctx, ownerID)
+	if errors.Is(err, ErrNotFound) {
+		return DefaultAvailability(), nil
+	}
+	if err != nil {
+		return Availability{}, err
+	}
+	return effectiveAvailability(a), nil
+}
+
+// saveAvailability kiểm cấu hình lịch rồi ghi đè toàn bộ (kèm ID mới cho khoảng
+// giờ và ngày nghỉ).
+func (s *service) saveAvailability(ctx context.Context, ownerID string, in AvailabilityInput) (Availability, error) {
+	a, err := ValidateAvailability(in)
+	if err != nil {
+		return Availability{}, err
+	}
+	now := s.clock()
+	a.UpdatedAt = now
+	for i := range a.WorkingHours {
+		a.WorkingHours[i].ID = ids.New()
+	}
+	for i := range a.Blackouts {
+		a.Blackouts[i].ID = ids.New()
+		a.Blackouts[i].CreatedAt = now
+	}
+	if err := s.repo.PutAvailability(ctx, ownerID, a); err != nil {
+		return Availability{}, err
+	}
+	return a, nil
+}
+
+// slotsFor sinh các khung giờ còn trống cho gói dài durationMinutes.
+func (s *service) slotsFor(ctx context.Context, ownerID string, a Availability, durationMinutes int, now time.Time) ([]Slot, error) {
+	a = effectiveAvailability(a)
+	loc, err := a.location()
+	if err != nil {
+		return nil, err
+	}
+	nowLocal := now.In(loc)
+	today := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
+	horizonEnd := today.AddDate(0, 0, a.DaysAhead+1)
+	booked, err := s.repo.SlotBookings(ctx, ownerID, now, horizonEnd.UTC(), now)
+	if err != nil {
+		return nil, err
+	}
+	return GenerateSlots(a, durationMinutes, booked, now)
+}
+
+// createRequest kiểm dữ liệu khách, chụp gói vào yêu cầu và lưu idempotent. Chế
+// độ slots bắt buộc gửi khung giờ; chế độ tự do giữ nguyên luật TN-22.
 func (s *service) createRequest(ctx context.Context, link BookingLink, in RequestInput, ip string) (BookingRequest, bool, error) {
 	if err := s.allowCreate(link.ID, ip); err != nil {
 		return BookingRequest{}, false, err
@@ -200,12 +259,13 @@ func (s *service) createRequest(ctx context.Context, link BookingLink, in Reques
 	if !idemKeyRe.MatchString(key) {
 		return BookingRequest{}, false, fmt.Errorf("%w: thiếu hoặc sai khoá chống gửi trùng", ErrInvalid)
 	}
-	cust, err := cleanGuestCustomer(in.Customer)
-	if err != nil {
+	// Gửi lại cùng khoá trả yêu cầu cũ kể cả khi khung giờ đã qua/hết chỗ.
+	if old, err := s.repo.RequestByKey(ctx, link.ID, key); err == nil {
+		return old, true, nil
+	} else if !errors.Is(err, ErrNotFound) {
 		return BookingRequest{}, false, err
 	}
-	now := s.clock()
-	day, clock, err := parseDesired(in.DesiredDate, in.DesiredTime, now)
+	cust, err := cleanGuestCustomer(in.Customer)
 	if err != nil {
 		return BookingRequest{}, false, err
 	}
@@ -218,6 +278,53 @@ func (s *service) createRequest(ctx context.Context, link BookingLink, in Reques
 	}
 	if err != nil {
 		return BookingRequest{}, false, err
+	}
+	now := s.clock()
+	avail, err := s.availabilityOrDefault(ctx, link.OwnerID)
+	if err != nil {
+		return BookingRequest{}, false, err
+	}
+	var (
+		day                time.Time
+		clock              string
+		slotStart, slotEnd *time.Time
+		slotTimezone       string
+		holdExpiresAt      *time.Time
+	)
+	if avail.SlotsEnabled {
+		raw := strings.TrimSpace(in.SlotStart)
+		if raw == "" {
+			return BookingRequest{}, false, fmt.Errorf("%w: hãy chọn khung giờ còn trống", ErrInvalid)
+		}
+		start, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return BookingRequest{}, false, fmt.Errorf("%w: khung giờ phải theo dạng ISO 8601 (RFC3339)", ErrInvalid)
+		}
+		slot, ok, err := SlotInSchedule(avail, start, pkg.DurationMinutes, now)
+		if err != nil {
+			return BookingRequest{}, false, err
+		}
+		if !ok {
+			return BookingRequest{}, false, fmt.Errorf("%w: khung giờ không thuộc lịch làm việc, đã qua hoặc vào giờ nghỉ", ErrSlotUnavailable)
+		}
+		loc, err := avail.location()
+		if err != nil {
+			return BookingRequest{}, false, err
+		}
+		local := slot.Start.In(loc)
+		day = time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+		clock = local.Format("15:04")
+		st, en := slot.Start, slot.End
+		hold := now.Add(time.Duration(avail.HoldHours) * time.Hour)
+		slotStart, slotEnd, slotTimezone, holdExpiresAt = &st, &en, avail.Timezone, &hold
+	} else {
+		if strings.TrimSpace(in.SlotStart) != "" {
+			return BookingRequest{}, false, fmt.Errorf("%w: link đang dùng chế độ tự do, hãy chọn ngày giờ mong muốn", ErrInvalid)
+		}
+		day, clock, err = parseDesired(in.DesiredDate, in.DesiredTime, now)
+		if err != nil {
+			return BookingRequest{}, false, err
+		}
 	}
 	if pkg.Deposit > 0 {
 		st, err := s.repo.Settings(ctx, link.OwnerID)
@@ -239,6 +346,7 @@ func (s *service) createRequest(ctx context.Context, link BookingLink, in Reques
 			DurationMinutes: pkg.DurationMinutes, Price: pkg.Price, Deposit: pkg.Deposit,
 			CustomerName: cust.Name, CustomerPhone: cust.Phone, CustomerEmail: cust.Email, CustomerNote: cust.Note,
 			DesiredDate: day, DesiredTime: clock, Status: StatusPending,
+			SlotStart: slotStart, SlotEnd: slotEnd, SlotTimezone: slotTimezone, HoldExpiresAt: holdExpiresAt,
 			History:   []HistoryEntry{{Status: StatusPending, At: now}},
 			CreatedAt: now, UpdatedAt: now,
 		}

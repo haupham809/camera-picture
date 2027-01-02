@@ -39,10 +39,19 @@
 <div id="packages" class="packages"></div>
 <p id="packages-empty" class="hint" hidden>{{noPackages}}</p>
 </fieldset>
+<fieldset id="slots-box" hidden>
+<legend>{{slots}}</legend>
+<p id="slots-tz" class="hint"></p>
+<div id="slots" class="slots"></div>
+<p id="slots-empty" class="hint" hidden>{{slotsEmpty}}</p>
+<button id="slots-retry" class="btn" type="button" hidden>{{retry}}</button>
+</fieldset>
+<div id="flex-time">
 <label for="desired-date">{{date}}</label>
 <input id="desired-date" type="date" required>
 <label for="desired-time">{{time}}</label>
 <input id="desired-time" type="time">
+</div>
 <label for="name">{{name}}</label>
 <input id="name" type="text" maxlength="80" autocomplete="name" required>
 <label for="phone">{{phone}}</label>
@@ -61,6 +70,7 @@
 <p id="result-summary"></p>
 <p id="result-price" class="hint"></p>
 <p id="result-status" class="status"></p>
+<p id="result-hold" class="hint" hidden></p>
 <p id="result-paid" class="hint" hidden></p>
 <div id="payment" hidden>
 <h3>{{payTitle}}</h3>

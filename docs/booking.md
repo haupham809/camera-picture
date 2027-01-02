@@ -1,22 +1,25 @@
 # Đặt lịch chụp & cọc VietQR
 
 Studio cấu hình gói dịch vụ và tạo link công khai `/book/{token}`. Khách chọn gói,
-ngày giờ mong muốn, để lại tên + số điện thoại (+ email, ghi chú) rồi gửi yêu cầu;
-khách nhận **mã yêu cầu** (`BK-XXXXXXXX`), thông tin chuyển khoản và **mã VietQR**
-(EMVCo / Napas 247) cho tiền cọc. Studio xem yêu cầu, xác nhận, tự đánh dấu đã nhận
-cọc, huỷ/hoàn tất, và **tạo khách hàng + buổi chụp** từ yêu cầu để đưa vào sổ khách
-(TN-06).
+ngày giờ mong muốn (hoặc **khung giờ còn trống** khi studio bật lịch làm việc — xem
+[docs/booking-availability.md](booking-availability.md)), để lại tên + số điện
+thoại (+ email, ghi chú) rồi gửi yêu cầu; khách nhận **mã yêu cầu** (`BK-XXXXXXXX`),
+thông tin chuyển khoản và **mã VietQR** (EMVCo / Napas 247) cho tiền cọc. Studio
+xem yêu cầu, xác nhận, tự đánh dấu đã nhận cọc, huỷ/hoàn tất, và **tạo khách hàng +
+buổi chụp** từ yêu cầu để đưa vào sổ khách (TN-06).
 
-> **Giới hạn trung thực.** Đây không phải hệ thống quản lý lịch trống: studio không
-> khai báo khung giờ rảnh, khách chỉ nêu ngày giờ *mong muốn*, studio tự xem và xác
-> nhận. App **không tự đối soát ngân hàng** (chưa nối TN-20), **không hoàn tiền tự
-> động**, **chưa tích hợp cổng thanh toán** và **chưa gửi email/SMS nhắc hẹn**;
-> studio tự gửi link (sao chép từ Cài đặt) và tự liên hệ khách. Xác nhận đã nhận cọc
-> là thao tác thủ công.
+> **Giới hạn trung thực.** Mặc định link chạy chế độ tự do (như TN-22): khách chỉ
+> nêu ngày giờ *mong muốn*, studio tự xem và xác nhận. Khi studio bật chế độ chọn
+> khung (TN-25), khách thấy khung còn trống theo lịch tuần + ngày nghỉ, sức chứa và
+> thời gian giữ chỗ, server giữ chỗ nguyên tử; nhưng đây vẫn **không phải hệ thống
+> lịch chuyên dụng**: không đồng bộ Google Calendar, không nhắc hẹn, không gửi
+> email/SMS. App **không tự đối soát ngân hàng** (chưa nối TN-20), **không hoàn tiền
+> tự động**, **chưa tích hợp cổng thanh toán**; studio tự gửi link (sao chép từ Cài
+> đặt) và tự liên hệ khách. Xác nhận đã nhận cọc là thao tác thủ công.
 
-## Mô hình dữ liệu (migration `0052_booking_deposit.sql`)
+## Mô hình dữ liệu (migration `0052_booking_deposit.sql` + `0053_booking_availability.sql`)
 
-Chỉ thêm bảng mới:
+TN-22 thêm các bảng mới:
 
 | Bảng | Ý nghĩa |
 |---|---|
@@ -24,6 +27,12 @@ Chỉ thêm bảng mới:
 | `booking_packages` | Gói dịch vụ: tên (≤ 80), mô tả (≤ 500), `duration_minutes` 15..1440, `price_vnd` 0..100.000.000, `deposit_vnd` 0..giá, `active`. Không có giá mặc định trong mã. |
 | `booking_links` | Link đặt lịch: tiêu đề tuỳ chọn (≤ 120), **`token_hash` SHA-256** (token thô 256 bit chỉ trả đúng một lần lúc tạo), `enabled`, `expires_at`, `revoked_at`. |
 | `booking_requests` | Yêu cầu đặt lịch: mã `BK-XXXXXXXX` duy nhất, `link_id`, `idempotency_key` (duy nhất trong link), **bản chụp gói** (tên/mô tả/thời lượng/giá/cọc), liên hệ khách, `desired_date` + `desired_time` (`HH:MM` hoặc rỗng), `status`, `deposit_paid`/`deposit_paid_at`/`deposit_reference`, `history` JSONB, `client_id`/`session_id` (`ON DELETE SET NULL`), `created_at`, `updated_at`. **Không lưu IP.** |
+
+TN-25 thêm `booking_availability` (lịch studio), `booking_working_hours` (khung
+làm việc theo thứ), `booking_blackouts` (ngày/khung giờ nghỉ) và bốn cột nullable
+trên `booking_requests` (`slot_start`, `slot_end`, `slot_timezone`,
+`hold_expires_at`); chi tiết ở [docs/booking-availability.md](booking-availability.md).
+Yêu cầu cũ giữ nguyên và vẫn là yêu cầu tự do.
 
 Xoá link xoá yêu cầu của link (`ON DELETE CASCADE`); xoá tài khoản xoá toàn bộ bảng
 trên; xoá gói chỉ gỡ `package_id` (`SET NULL`) vì yêu cầu đã có bản chụp. Xoá khách
@@ -52,21 +61,27 @@ pending ──► confirmed ──► completed
    CSS nhúng cùng cơ chế **CSP hash + Trusted Types**, không `innerHTML`, không
    script/style ngoài). Link sai, hết hạn, đã thu hồi hoặc đang tắt đều trả **cùng
    một trang 404**; mọi API dưới `/book/` cũng trả `404 not_found` giống hệt nhau.
-2. `GET /book/{token}/info` trả tiêu đề link, lời nhắn, thông tin ngân hàng và các
-   gói đang bật (trường `active`).
+2. `GET /book/{token}/info` trả tiêu đề link, lời nhắn, thông tin ngân hàng, các
+   gói đang bật (trường `active`) và `slots: {enabled, timezone, daysAhead,
+   holdHours, stepMinutes}`.
 3. Trang sinh khoá idempotency ngẫu nhiên 32 hex cho một lượt gửi; khách chọn gói,
    ngày (bắt buộc, không quá khứ, không xa quá 365 ngày), giờ (`HH:MM`, không bắt
    buộc), nhập tên + số điện thoại (bắt buộc), email (tuỳ chọn), ghi chú, bấm gửi
-   `POST /book/{token}/requests`.
-4. Máy chủ kiểm chặt, chụp gói vào yêu cầu và lưu trong giao dịch có khoá link.
-   Trả `201` (gửi lại cùng khoá: `200` cùng yêu cầu) gồm mã yêu cầu, trạng thái và
-   **payment** khi tiền cọc > 0: ngân hàng, số tài khoản, tên chủ tài khoản, số tiền
-   = cọc, nội dung = mã yêu cầu, chuỗi VietQR và ma trận QR để vẽ bằng canvas.
-   **Tiền cọc = 0 thì không có payment/VietQR.**
-5. Trang hiện mã yêu cầu + QR + thông tin chuyển khoản và lưu mã vào
-   `localStorage` của trình duyệt đó; khách tra cứu lại bằng mã qua
-   `GET /book/{token}/requests/{code}` (yêu cầu đã huỷ hoặc tiền cọc 0 thì không trả
-   payment). Khách không có nút “đã chuyển khoản”: studio tự xác nhận.
+   `POST /book/{token}/requests`. Khi studio bật chế độ chọn khung, trang gọi
+   `GET /book/{token}/slots?packageId=…` để liệt kê khung còn trống trong
+   `daysAhead` ngày theo múi giờ studio (ghi rõ giờ địa phương + tên múi giờ), ẩn
+   ô ngày/giờ và gửi `slotStart` (RFC3339) thay cho `desiredDate`/`desiredTime`.
+4. Máy chủ kiểm chặt, chụp gói vào yêu cầu và lưu trong giao dịch có khoá link
+   (chế độ khung còn khoá studio và kiểm sức chứa: xem docs/booking-availability.md).
+   Trả `201` (gửi lại cùng khoá: `200` cùng yêu cầu) gồm mã yêu cầu, trạng thái,
+   khung giờ + trạng thái giữ chỗ nếu có và **payment** khi tiền cọc > 0: ngân
+   hàng, số tài khoản, tên chủ tài khoản, số tiền = cọc, nội dung = mã yêu cầu,
+   chuỗi VietQR và ma trận QR để vẽ bằng canvas. **Tiền cọc = 0 thì không có
+   payment/VietQR.**
+5. Trang hiện mã yêu cầu + QR + thông tin chuyển khoản (kèm khung giờ + hạn giữ
+   chỗ nếu có) và lưu mã vào `localStorage` của trình duyệt đó; khách tra cứu lại
+   bằng mã qua `GET /book/{token}/requests/{code}` (yêu cầu đã huỷ hoặc tiền cọc 0
+   thì không trả payment). Khách không có nút “đã chuyển khoản”: studio tự xác nhận.
 
 ### Chống spam
 
@@ -86,6 +101,8 @@ pending ──► confirmed ──► completed
 |---|---|---|---|
 | GET | `/v1/me/booking/settings` | xem | Luôn 200; chưa đặt trả rỗng |
 | PUT | `/v1/me/booking/settings` | quản lý | Kiểm BIN/số tài khoản; có một trường ngân hàng thì phải đủ ba |
+| GET | `/v1/me/booking/availability` | xem | Lịch làm việc + khoảng giờ + ngày nghỉ; luôn 200, chưa đặt trả mặc định (chế độ tự do) |
+| PUT | `/v1/me/booking/availability` | quản lý | Ghi đè toàn bộ lịch; kiểm múi giờ IANA, bước giờ, sức chứa, giữ chỗ, ngày nhận trước, khung giờ không chồng nhau, blackout (docs/booking-availability.md) |
 | GET | `/v1/booking/packages` | xem | Kể cả gói đang tắt |
 | POST | `/v1/booking/packages` | quản lý | `201`; gói bật có cọc > 0 cần thông tin ngân hàng |
 | PUT | `/v1/booking/packages/{packageID}` | quản lý | Thay toàn bộ |
@@ -110,9 +127,9 @@ không tồn tại `404 not_found`. Tài nguyên luôn thuộc studio đang thao
   trả nguyên khách/buổi cũ (`created: false`) — bấm lại hoặc gọi song song không
   nhân bản. Chưa có thì chèn vào đúng bảng `clients` + `sessions` của TN-06 (cùng
   chuẩn hoá `internal/clients`: tên/SĐT/email/ghi chú điền sẵn từ yêu cầu; tên buổi
-  chụp `<tên gói> · <tên khách>`; **ngày chụp = ngày mong muốn + giờ nếu có**, hiểu
-  theo UTC vì máy chủ không biết múi giờ studio), rồi ghi `client_id`/`session_id`
-  vào yêu cầu.
+  chụp `<tên gói> · <tên khách>`; yêu cầu theo khung thì **ngày chụp = `slot_start`**
+  (UTC); yêu cầu tự do giữ **ngày mong muốn + giờ nếu có**, hiểu theo UTC), rồi ghi
+  `client_id`/`session_id` vào yêu cầu.
 - Liên kết hai chiều: yêu cầu trả `clientId`/`sessionId`; sổ khách (`GET
   /v1/clients/{id}`, `/sessions`) và lọc `GET /v1/booking/requests?clientId=…` /
   `?sessionId=…` tìm lại được từ phía khách/buổi chụp.
@@ -133,16 +150,24 @@ Chưa quét thử bằng app ngân hàng thật; test chỉ kiểm cấu trúc T
 
 `backend/internal/legal/web/privacy.html` nêu các bảng mới (mục 1 và mục 3) và
 `legal_test.go` buộc chính sách nhắc mọi bảng; `store/pg/account_export.go` xuất
-`bookingSettings`, `bookingPackages`, `bookingLinks` (không có token hash),
-`bookingRequests`; xoá tài khoản xoá theo `ON DELETE CASCADE`. Không lưu IP.
+`bookingSettings`, `bookingAvailability`, `bookingWorkingHours`, `bookingBlackouts`,
+`bookingPackages`, `bookingLinks` (không có token hash), `bookingRequests` (kèm
+khung giờ + hạn giữ chỗ); xoá tài khoản xoá theo `ON DELETE CASCADE`. Không lưu IP.
 
 ## Giới hạn đã biết
 
-- Không quản lý lịch trống thật hay chống trùng giờ: hai khách có thể xin cùng một
-  khung giờ, studio tự quyết.
+- Chế độ tự do (mặc định) vẫn không chống trùng giờ: studio tự quyết. Chế độ chọn
+  khung (TN-25) chỉ quản lý lịch tuần cố định + ngày nghỉ + sức chứa theo một múi
+  giờ studio, không phải hệ thống lịch chuyên dụng; không đồng bộ Google Calendar,
+  không nhắc hẹn, không chia sẻ bộ đếm hạn tốc độ hay khoá giữa nhiều tiến trình
+  ngoài cơ sở dữ liệu (khoá giữ chỗ nằm trong Postgres nên nhiều bản sao dùng chung
+  một DB vẫn đúng; bộ đếm rate limit mới là trong bộ nhớ).
+- Yêu cầu tự do cũ không chiếm sức chứa khung giờ; xác nhận yêu cầu chờ đã hết hạn
+  giữ chỗ có thể bị từ chối `slot_full` nếu khung đã kín.
 - Không tự đối soát ngân hàng/webhook, không hoàn tiền tự động, chưa nối TN-20.
 - Chưa gửi email/SMS nhắc hẹn hay thông báo trạng thái cho khách.
 - Rate limit nằm trong bộ nhớ một tiến trình; nhiều bản sao không chia sẻ.
-- Ngày/giờ mong muốn lưu không kèm múi giờ (hiểu là giờ studio tự đọc); buổi chụp
-  tạo ra đặt `started_at` theo UTC của ngày + giờ đó.
+- Ngày/giờ mong muốn của yêu cầu tự do lưu không kèm múi giờ (hiểu là giờ studio
+  tự đọc); yêu cầu theo khung lưu thời điểm UTC + múi giờ studio, buổi chụp tạo ra
+  dùng đúng `slot_start`.
 - Chưa quét VietQR bằng app ngân hàng thật trong CI.

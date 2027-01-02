@@ -1,6 +1,9 @@
-import { t } from '../i18n';
+import { t, type MessageKey } from '../i18n';
 import { toApiError, type ApiError } from '../api/client';
 import type {
+  BookingAvailability,
+  BookingAvailabilityInput,
+  BookingBlackoutInput,
   BookingConvertResult,
   BookingLink,
   BookingPackage,
@@ -9,6 +12,7 @@ import type {
   BookingRequestStatus,
   BookingSettings,
   BookingSettingsInput,
+  BookingWorkingHourInput,
   CreatedBookingLink,
 } from '../features/api';
 import { errorText } from './messages';
@@ -23,8 +27,118 @@ export const EMPTY_BOOKING_SETTINGS: BookingSettings = {
   bankBin: '', bankAccount: '', bankAccountName: '', message: '',
 };
 
+/** Mặc định khớp DefaultAvailability phía Go: chế độ tự do, giờ Việt Nam, giữ chỗ 24 giờ. */
+export const EMPTY_BOOKING_AVAILABILITY: BookingAvailability = {
+  timezone: 'Asia/Ho_Chi_Minh', stepMinutes: 60, capacity: 1, holdHours: 24, daysAhead: 14,
+  slotsEnabled: false, workingHours: [], blackouts: [],
+};
+
 const BIN_RE = /^[0-9]{6}$/;
 const ACCOUNT_RE = /^[0-9]{6,19}$/;
+const CLOCK_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function bookingClockMinutes(v: string): number | null {
+  const s = v.trim();
+  if (!CLOCK_RE.test(s)) return null;
+  return Number.parseInt(s.slice(0, 2), 10) * 60 + Number.parseInt(s.slice(3, 5), 10);
+}
+
+export function bookingMinutesClock(min: number): string {
+  const v = Math.max(0, Math.min(1440, Math.trunc(Number(min) || 0)));
+  return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
+}
+
+/** Cùng luật với ValidateAvailability phía Go; trả câu lỗi đã dịch hoặc null. */
+export function bookingAvailabilityProblem(input: BookingAvailabilityInput): string | null {
+  const tz = input.timezone.trim();
+  if (!tz || tz.length > 64 || tz.toLowerCase() === 'local') return t('booking_avail_problem_timezone');
+  if (!Number.isInteger(input.stepMinutes) || input.stepMinutes < 15 || input.stepMinutes > 240 || input.stepMinutes % 15 !== 0) {
+    return t('booking_avail_problem_step');
+  }
+  if (!Number.isInteger(input.capacity) || input.capacity < 1 || input.capacity > 20) return t('booking_avail_problem_capacity');
+  if (!Number.isInteger(input.holdHours) || input.holdHours < 1 || input.holdHours > 168) return t('booking_avail_problem_hold');
+  if (!Number.isInteger(input.daysAhead) || input.daysAhead < 1 || input.daysAhead > 60) return t('booking_avail_problem_days');
+  if (input.workingHours.length > 50) return t('booking_avail_problem_hours');
+  const hours: { weekday: number; start: number; end: number }[] = [];
+  for (const wh of input.workingHours) {
+    if (!Number.isInteger(wh.weekday) || wh.weekday < 1 || wh.weekday > 7) return t('booking_avail_problem_weekday');
+    const start = bookingClockMinutes(wh.startTime);
+    const end = bookingClockMinutes(wh.endTime);
+    if (start === null || end === null) return t('booking_avail_problem_clock');
+    if (start >= end) return t('booking_avail_problem_range');
+    hours.push({ weekday: wh.weekday, start, end });
+  }
+  hours.sort((a, b) => a.weekday - b.weekday || a.start - b.start || a.end - b.end);
+  for (let i = 1; i < hours.length; i++) {
+    const cur = hours.at(i);
+    const prev = hours.at(i - 1);
+    if (cur && prev && cur.weekday === prev.weekday && cur.start < prev.end) {
+      return t('booking_avail_problem_overlap');
+    }
+  }
+  if (input.blackouts.length > 200) return t('booking_avail_problem_blackouts');
+  for (const b of input.blackouts) {
+    if (!DATE_RE.test(b.date.trim())) return t('booking_avail_problem_blackout_date');
+    const st = b.startTime.trim();
+    const en = b.endTime.trim();
+    if (st === '' && en === '') {
+      // nghỉ cả ngày
+    } else if (st === '' || en === '') {
+      return t('booking_avail_problem_blackout_time');
+    } else {
+      const start = bookingClockMinutes(st);
+      const end = bookingClockMinutes(en);
+      if (start === null || end === null || start >= end) return t('booking_avail_problem_blackout_time');
+    }
+    if (b.reason.trim().length > 120) return t('booking_avail_problem_blackout_reason');
+  }
+  return null;
+}
+
+/** Chuẩn hoá cấu hình về thân PUT (bỏ id máy chủ trả về, trim chuỗi). */
+export function toBookingAvailabilityInput(a: BookingAvailability): BookingAvailabilityInput {
+  return {
+    timezone: a.timezone.trim(),
+    stepMinutes: a.stepMinutes,
+    capacity: a.capacity,
+    holdHours: a.holdHours,
+    daysAhead: a.daysAhead,
+    slotsEnabled: a.slotsEnabled,
+    workingHours: a.workingHours.map((w): BookingWorkingHourInput => ({
+      weekday: w.weekday, startTime: w.startTime.trim(), endTime: w.endTime.trim(),
+    })),
+    blackouts: a.blackouts.map((b): BookingBlackoutInput => ({
+      date: b.date.trim(), startTime: (b.startTime || '').trim(), endTime: (b.endTime || '').trim(), reason: (b.reason || '').trim(),
+    })),
+  };
+}
+
+const BOOKING_WEEKDAY_KEYS: Record<number, MessageKey> = {
+  1: 'booking_weekday_1', 2: 'booking_weekday_2', 3: 'booking_weekday_3', 4: 'booking_weekday_4',
+  5: 'booking_weekday_5', 6: 'booking_weekday_6', 7: 'booking_weekday_7',
+};
+
+export function bookingWeekdayKey(weekday: number): MessageKey {
+  return BOOKING_WEEKDAY_KEYS[weekday] ?? 'booking_weekday_1';
+}
+
+const BOOKING_HOLD_KEYS: Record<string, MessageKey> = {
+  held: 'booking_hold_held',
+  expired: 'booking_hold_expired',
+  confirmed: 'booking_hold_confirmed',
+  released: 'booking_hold_released',
+};
+
+/** Dòng trạng thái giữ chỗ của yêu cầu theo khung; null với yêu cầu tự do. */
+export function bookingHoldLine(req: Pick<BookingRequest, 'holdState' | 'holdExpiresLocal' | 'holdExpiresAt' | 'slotTimezone'>): string | null {
+  const key = req.holdState ? BOOKING_HOLD_KEYS[req.holdState] : undefined;
+  if (!key) return null;
+  if (req.holdState === 'held') {
+    return t(key, { p0: req.holdExpiresLocal || req.holdExpiresAt || '', p1: req.slotTimezone || '' });
+  }
+  return t(key);
+}
 
 /** Cùng luật với ValidatePackage phía Go; trả câu lỗi đã dịch hoặc null. */
 export function bookingPackageProblem(input: BookingPackageInput): string | null {
@@ -110,8 +224,9 @@ export function bookingCustomerLine(req: Pick<BookingRequest, 'customer'>): stri
   return [c.name, c.phone, c.email].filter(Boolean).join(' · ');
 }
 
-export function bookingRequestWhen(req: Pick<BookingRequest, 'desiredDate' | 'desiredTime'>): string {
-  return req.desiredTime ? `${req.desiredDate} ${req.desiredTime}` : req.desiredDate;
+export function bookingRequestWhen(req: Pick<BookingRequest, 'desiredDate' | 'desiredTime' | 'slotTimezone'>): string {
+  const base = req.desiredTime ? `${req.desiredDate} ${req.desiredTime}` : req.desiredDate;
+  return req.slotTimezone ? `${base} (${req.slotTimezone})` : base;
 }
 
 export function bookingPackageSummary(p: Pick<BookingPackage, 'price' | 'deposit' | 'durationMinutes'>): string {
@@ -125,6 +240,8 @@ function bookingErrorText(e: unknown): string {
 export interface BookingApi {
   getBookingSettings(): Promise<BookingSettings>;
   putBookingSettings(input: BookingSettingsInput): Promise<BookingSettings>;
+  getBookingAvailability(): Promise<BookingAvailability>;
+  putBookingAvailability(input: BookingAvailabilityInput): Promise<BookingAvailability>;
   listBookingPackages(): Promise<BookingPackage[]>;
   createBookingPackage(input: BookingPackageInput): Promise<BookingPackage>;
   updateBookingPackage(id: string, input: BookingPackageInput): Promise<BookingPackage>;
@@ -144,6 +261,10 @@ export interface BookingState {
   settingsLoading: boolean;
   settingsLoaded: boolean;
   settingsSaving: boolean;
+  availability: BookingAvailability;
+  availabilityLoading: boolean;
+  availabilityLoaded: boolean;
+  availabilitySaving: boolean;
   packages: readonly BookingPackage[];
   packagesLoading: boolean;
   packagesLoaded: boolean;
@@ -165,6 +286,10 @@ export const IDLE_BOOKING: BookingState = {
   settingsLoading: false,
   settingsLoaded: false,
   settingsSaving: false,
+  availability: EMPTY_BOOKING_AVAILABILITY,
+  availabilityLoading: false,
+  availabilityLoaded: false,
+  availabilitySaving: false,
   packages: [],
   packagesLoading: false,
   packagesLoaded: false,
@@ -196,11 +321,12 @@ export class BookingController extends Observable<BookingState> {
     if (!this.client) return;
     const mine = ++this.generation;
     this.set({
-      settingsLoading: true, packagesLoading: true, linksLoading: true, requestsLoading: true, error: null,
+      settingsLoading: true, availabilityLoading: true, packagesLoading: true, linksLoading: true, requestsLoading: true, error: null,
     });
     try {
-      const [settings, packages, links, requests] = await Promise.all([
+      const [settings, availability, packages, links, requests] = await Promise.all([
         this.client.getBookingSettings(),
+        this.client.getBookingAvailability(),
         this.client.listBookingPackages(),
         this.client.listBookingLinks(),
         this.client.listBookingRequests(),
@@ -209,6 +335,8 @@ export class BookingController extends Observable<BookingState> {
       this.set({
         settings: settings ?? EMPTY_BOOKING_SETTINGS,
         settingsLoading: false, settingsLoaded: true,
+        availability: { ...EMPTY_BOOKING_AVAILABILITY, ...availability },
+        availabilityLoading: false, availabilityLoaded: true,
         packages, packagesLoading: false, packagesLoaded: true,
         links, linksLoading: false,
         requests, requestsLoading: false, requestsLoaded: true,
@@ -217,7 +345,8 @@ export class BookingController extends Observable<BookingState> {
     } catch (e) {
       if (mine !== this.generation) return;
       this.set({
-        settingsLoading: false, settingsLoaded: true, packagesLoading: false, packagesLoaded: true,
+        settingsLoading: false, settingsLoaded: true, availabilityLoading: false, availabilityLoaded: true,
+        packagesLoading: false, packagesLoaded: true,
         linksLoading: false, requestsLoading: false, requestsLoaded: true, error: errorText(e),
       });
     }
@@ -243,6 +372,25 @@ export class BookingController extends Observable<BookingState> {
       throw e;
     } finally {
       this.set({ settingsSaving: false });
+    }
+  }
+
+  /** Lưu lịch làm việc, khoảng giờ, ngày nghỉ và chế độ chọn khung; ném lỗi để form giữ nội dung. */
+  async saveAvailability(input: BookingAvailabilityInput): Promise<BookingAvailability> {
+    if (!this.client) throw new Error(t('booking_busy'));
+    const problem = bookingAvailabilityProblem(input);
+    if (problem) throw new Error(problem);
+    this.set({ availabilitySaving: true, error: null });
+    try {
+      const saved = await this.client.putBookingAvailability(toBookingAvailabilityInput(input));
+      const availability = { ...EMPTY_BOOKING_AVAILABILITY, ...saved };
+      this.set({ availability, availabilityLoaded: true });
+      return availability;
+    } catch (e) {
+      this.set({ error: errorText(e) });
+      throw e;
+    } finally {
+      this.set({ availabilitySaving: false });
     }
   }
 

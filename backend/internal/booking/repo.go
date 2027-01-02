@@ -14,6 +14,15 @@ type Repo interface {
 	Settings(ctx context.Context, ownerID string) (BookingSettings, error)
 	PutSettings(ctx context.Context, ownerID string, s BookingSettings) error
 
+	// Availability trả cấu hình lịch của studio; chưa cấu hình thì ErrNotFound.
+	Availability(ctx context.Context, ownerID string) (Availability, error)
+	// PutAvailability ghi đè toàn bộ cấu hình lịch + khoảng làm việc + ngày nghỉ
+	// trong một giao dịch.
+	PutAvailability(ctx context.Context, ownerID string, a Availability) error
+	// SlotBookings trả các yêu cầu còn chiếm khung giờ tại now (đã xác nhận hoặc
+	// chờ còn hạn giữ chỗ) chồng lấn [from, to).
+	SlotBookings(ctx context.Context, ownerID string, from, to, now time.Time) ([]SlotBooking, error)
+
 	Packages(ctx context.Context, ownerID string) ([]ServicePackage, error)
 	Package(ctx context.Context, ownerID, packageID string) (ServicePackage, error)
 	CreatePackage(ctx context.Context, ownerID string, p *ServicePackage) error
@@ -33,10 +42,15 @@ type Repo interface {
 
 	// CreateRequest khoá link, kiểm link còn hiệu lực, idempotency key và trần
 	// tổng / trần yêu cầu mở trong ngày rồi chèn yêu cầu. Khoá đã dùng trả lại yêu
-	// cầu cũ (replayed=true). Bên gọi điền sẵn các trường chụp từ gói.
+	// cầu cũ (replayed=true). Với yêu cầu có khung giờ, khoá cả studio và kiểm sức
+	// chứa còn lại trong cùng giao dịch (hết chỗ trả ErrSlotFull). Bên gọi điền
+	// sẵn các trường chụp từ gói.
 	CreateRequest(ctx context.Context, link BookingLink, r *BookingRequest, maxTotal, maxOpenPerDay int) (replayed bool, err error)
 	// RequestByCode tra yêu cầu theo mã trong đúng link đó; sai mã ErrNotFound.
 	RequestByCode(ctx context.Context, linkID, code string) (BookingRequest, error)
+	// RequestByKey tra yêu cầu đã gửi trước đó theo khoá idempotency trong link;
+	// chưa có thì ErrNotFound. Dùng để trả lại yêu cầu cũ trước khi kiểm khung giờ.
+	RequestByKey(ctx context.Context, linkID, key string) (BookingRequest, error)
 	// Requests trả yêu cầu của studio, mới nhất trước; lọc theo linkId/clientId/sessionId nếu khác rỗng.
 	Requests(ctx context.Context, ownerID, linkID, clientID, sessionID string) ([]BookingRequest, error)
 	Request(ctx context.Context, ownerID, requestID string) (BookingRequest, error)
