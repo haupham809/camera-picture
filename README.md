@@ -109,6 +109,7 @@ docs/english.md         Giao diện tiếng Anh: bảng chữ có kiểu, ngôn 
 docs/delivery-receipt.md Biên nhận giao ảnh có chữ ký khách: snapshot, HMAC, PDF A4, giới hạn pháp lý
 docs/photo-orders.md    Bán ảnh & đặt in: giỏ khách, giá studio tự đặt, VietQR, gói lab ZIP, phiếu đơn
 docs/booking.md         Đặt lịch chụp có cọc: gói dịch vụ, link công khai, VietQR cọc, tạo khách + buổi chụp
+docs/notifications.md   Email thông báo đơn ảnh & đặt lịch: sự kiện → người nhận, mẫu vi/en, công tắc, giới hạn
 docs/photo-payments.md  Đối soát chuyển khoản đơn ảnh: CSV dry-run/áp dụng, khớp mã đơn DH-xxxxxxxx, lệch tiền, webhook HMAC, giới hạn
 docs/studio-live.md     Thành viên studio theo dõi buổi chụp trực tiếp: kênh SSE, quyền, giới hạn
 .claude/skills/photo-tether-app/   Kiến thức miền đã kiểm chứng
@@ -321,6 +322,7 @@ GET  /g/{token}/photos/{id}/download       một ảnh
   hiệu studio (bằng chứng nội bộ, không phải chữ ký số hợp pháp): [docs/delivery-receipt.md](docs/delivery-receipt.md).
 - **Bán ảnh & đặt in** — studio tự đặt giá cỡ in/bản số, bật `orders` trên link; khách thêm ảnh vào giỏ, tạm tính do máy chủ tính, nhận mã đơn + VietQR (EMVCo/Napas 247); studio đổi trạng thái, tự xác nhận nhận tiền, tải gói lab ZIP + phiếu CSV/PDF (không tự đối soát ngân hàng, chưa có cổng thanh toán): [docs/photo-orders.md](docs/photo-orders.md).
 - **Đặt lịch chụp & cọc VietQR** — studio cấu hình gói dịch vụ và link công khai `/book/{token}` (vi/en); khách chọn gói, ngày giờ mong muốn, nhận mã yêu cầu + VietQR tiền cọc; studio xác nhận, đánh dấu đã nhận cọc thủ công và tạo khách hàng + buổi chụp idempotent vào sổ khách (không quản lý lịch trống thật, không tự đối soát ngân hàng, chưa gửi email/SMS nhắc hẹn): [docs/booking.md](docs/booking.md).
+- **Email thông báo đơn ảnh & đặt lịch** — gửi best-effort ở nền qua SMTP sẵn có (khách vi/en theo `lang`, studio vi) khi tạo đơn/yêu cầu, đổi trạng thái, xác nhận tiền/cọc; công tắc `NOTIFY_EMAILS`, lỗi/thiếu SMTP không làm hỏng thao tác, không gửi trùng khi idempotent, không lưu thêm dữ liệu: [docs/notifications.md](docs/notifications.md).
 - **Thư viện preset/LUT dùng chung của studio** — chủ/editor đăng preset (Basic hoặc LUT), đổi tên, sửa, xoá, ngừng chia sẻ; mọi thành viên xem, tải LUT và áp cho ảnh của studio (kể cả xuất ảnh server), viewer chỉ đọc, người ngoài 404; giới hạn 100 preset/64 MiB LUT: [docs/studio-presets.md](docs/studio-presets.md).
 - **Thành viên studio theo dõi buổi chụp trực tiếp** — kênh sự kiện SSE mở cho chủ/editor/viewer qua `authz`;
   gỡ thành viên hay xoá studio đóng kênh ngay, app tự nối lại và cập nhật lưới, viewer chỉ xem — [docs/studio-live.md](docs/studio-live.md).
@@ -433,7 +435,8 @@ bản sao cùng lúc vẫn an toàn.
 | | |
 |---|---|
 | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` | Xác minh ID token, phân tách bằng dấu phẩy |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Gửi email: quên mật khẩu, xác minh email |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Gửi email: quên mật khẩu, xác minh email, thông báo đơn ảnh & đặt lịch |
+| `NOTIFY_EMAILS` | Công tắc thư thông báo đơn ảnh/đặt lịch (`0`/`false`/`off`/`no` để tắt; mặc định bật khi có `SMTP_HOST`) |
 | `STORAGE_SECRET_KEY` | Khoá base64 32 byte để mã hoá refresh token và bí mật TOTP |
 | `PROVENANCE_KEY`, `PROVENANCE_KEY_PREVIOUS` | Khoá HMAC 32 byte ký chữ ký nguồn gốc ảnh xuất; khoá cũ (phân tách dấu phẩy) chỉ để xác minh |
 | `DATABASE_URL` | Postgres. **Thiếu thì chạy trong bộ nhớ và mất sạch dữ liệu khi tắt** |

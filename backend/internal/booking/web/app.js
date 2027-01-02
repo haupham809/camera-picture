@@ -189,7 +189,8 @@
     $('submit').disabled = true;
     $('form-error').textContent = '';
     try {
-      const data = await api('/requests', { method: 'POST', body: bookingRules.payload(values, state.key) });
+      // Gửi kèm ngôn ngữ đang xem để thư xác nhận đúng vi/en.
+      const data = await api('/requests?lang=' + encodeURIComponent(bookingI18n.lang), { method: 'POST', body: bookingRules.payload(values, state.key) });
       const code = (data.request && data.request.code) || '';
       if (code) saveCode(code);
       renderResult(data, { saved: !!code, keepLookup: true });

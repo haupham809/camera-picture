@@ -14,6 +14,7 @@ import (
 
 	"github.com/hauph/camera/backend/internal/clientip"
 	"github.com/hauph/camera/backend/internal/ids"
+	"github.com/hauph/camera/backend/internal/notify"
 	"github.com/hauph/camera/backend/internal/store"
 	"github.com/hauph/camera/backend/internal/vietqr"
 )
@@ -29,6 +30,8 @@ type service struct {
 	repo  Repo
 	now   func() time.Time
 	limit *windowLimiter
+	// notify là thông báo đặt lịch qua email; nil là tắt im lặng.
+	notify *notify.Notifier
 }
 
 func (s *service) clock() time.Time { return s.now().UTC().Truncate(time.Microsecond) }

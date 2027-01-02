@@ -146,6 +146,9 @@ func (h *Handler) paymentWebhook(w http.ResponseWriter, r *http.Request) error {
 		return errors.New("webhook: kết quả đối soát không hợp lệ")
 	}
 	out := res.Rows[0]
+	if out.Inserted && out.Status == PaymentOutcomeMatched {
+		h.notifyReconciledOrders(r.Context(), req.StudioID, res.Rows, true)
+	}
 	duplicate := out.Status == PaymentOutcomeDuplicate
 	status := http.StatusCreated
 	if duplicate {
