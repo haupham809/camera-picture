@@ -7,7 +7,7 @@
 | Đợt | 8 — thương mại hoá |
 | Migration được cấp | — |
 | Vùng file chính | backend/internal (gói báo cáo mới + store/pg + memory), api, mobile màn hình báo cáo, preview tests |
-| Pull request | — |
+| Pull request | [#61](https://github.com/haupham809/camera-picture/pull/61) |
 
 ## Vì sao
 
@@ -53,7 +53,7 @@ nhiêu, gói/cỡ in nào bán chạy. Báo cáo doanh thu giúp chủ studio qu
 - [x] Chỉ chủ studio xem được; editor/viewer/người ngoài đúng quy ước authz/404
 - [x] Báo cáo 5.000 đơn nhanh (SQL aggregate, không N+1); CSV tải được
 - [x] Mobile có màn hình + biểu đồ + CSV, i18n vi/en; docs rõ giới hạn
-- [ ] Các mục chung trong [README](README.md#xong-nghĩa-là)
+- [x] Các mục chung trong [README](README.md#xong-nghĩa-là)
 
 ## Nhật ký
 
@@ -61,6 +61,8 @@ nhiêu, gói/cỡ in nào bán chạy. Báo cáo doanh thu giúp chủ studio qu
 
 ### 2027-01-02
 
+- PR [#61](https://github.com/haupham809/camera-picture/pull/61) vào `develop`; 7 commit trên
+  `feature/studio-reports` (backend, test Go, mobile, preview test, itest, docs, nhật ký).
 - **Quyết định**
   - Gói mới `backend/internal/reports` tự chứa model + ngữ nghĩa chỉ số + `MemRepo` + `PGRepo` +
     HTTP + CSV; không thêm bảng/cột, không migration, không dependency. Nguồn số liệu là các
