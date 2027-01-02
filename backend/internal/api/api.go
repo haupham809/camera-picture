@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"github.com/hauph/camera/backend/internal/export"
 	"github.com/hauph/camera/backend/internal/gallery"
 	"github.com/hauph/camera/backend/internal/legal"
+	"github.com/hauph/camera/backend/internal/notify"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/provenance"
@@ -95,6 +97,9 @@ type Server struct {
 
 	events       *events.Hub
 	eventTimings eventTimings
+
+	// notifier gửi thư thông báo đơn ảnh/đặt lịch; nil là tắt im lặng.
+	notifier *notify.Notifier
 }
 
 func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Server {
@@ -109,6 +114,19 @@ func New(s store.Store, a *auth.Service, sd StorageDeps, log *slog.Logger) *Serv
 	return &Server{store: s, auth: a, authz: authz.New(s), storage: sd, log: log, clientIP: remoteIP,
 		provGate: newProvenanceGate(),
 		refLook:  refLookLimiter{hits: map[string]refLookHit{}}, refLookSlots: make(chan struct{}, refLookConcurrency)}
+}
+
+// SetNotifier bật thư thông báo đơn ảnh và yêu cầu đặt lịch. Gọi trước
+// SetGallery/SetBooking; nil là tắt im lặng, endpoint vẫn chạy như cũ.
+func (s *Server) SetNotifier(n *notify.Notifier) { s.notifier = n }
+
+// ownerEmail trả email chủ studio để báo đơn/yêu cầu mới; lỗi thì coi như không có.
+func (s *Server) ownerEmail(ctx context.Context, ownerID string) string {
+	u, err := s.auth.UserByID(ctx, ownerID)
+	if err != nil {
+		return ""
+	}
+	return u.Email
 }
 
 // SetClientIP thay cách đọc địa chỉ người gọi. Đứng sau reverse proxy thì PHẢI gọi, nếu

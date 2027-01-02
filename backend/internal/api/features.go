@@ -380,6 +380,12 @@ func (l exportLogos) WatermarkLogo(ctx context.Context, userID string) ([]byte, 
 // objects là nil thì album chỉ hiện màu gốc, không đóng dấu, và không có ảnh trên Drive.
 func (s *Server) SetGallery(d gallery.Deps, objects ObjectStore) error {
 	d.RequireAuth, d.UserID, d.Log = s.requireAuth, currentUserID, s.log
+	if d.Notify == nil {
+		d.Notify = s.notifier
+	}
+	if d.OwnerEmail == nil {
+		d.OwnerEmail = s.ownerEmail
+	}
 	d.DownloadURL = s.galleryURL
 	d.RecordAudit = func(ctx context.Context, actorID, action, targetKind, targetID string) {
 		s.record(ctx, actorID, audit.Action(action), targetKind, targetID, nil)

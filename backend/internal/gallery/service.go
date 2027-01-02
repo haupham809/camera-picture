@@ -19,6 +19,7 @@ import (
 	"github.com/hauph/camera/backend/internal/clientip"
 	"github.com/hauph/camera/backend/internal/ids"
 	"github.com/hauph/camera/backend/internal/imaging/watermark"
+	"github.com/hauph/camera/backend/internal/notify"
 	"github.com/hauph/camera/backend/internal/protocol"
 )
 
@@ -79,6 +80,8 @@ type service struct {
 	// receiptKey rỗng là tắt biên nhận giao ảnh: không bịa chữ ký.
 	receiptKey     []byte
 	receiptOldKeys [][]byte
+	// notify là thông báo đơn ảnh qua email; nil là tắt im lặng.
+	notify *notify.Notifier
 }
 
 type createInput struct {

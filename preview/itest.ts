@@ -1173,6 +1173,31 @@ async function openMailbox(port: number) {
   };
 }
 
+/** Giải mã thư thật (quoted-printable + tiêu đề RFC 2047) để kiểm nội dung. */
+function decodeMail(raw: string): { subject: string; text: string; html: string } {
+  const sep = raw.indexOf('\r\n\r\n');
+  const head = sep >= 0 ? raw.slice(0, sep) : raw;
+  const body = sep >= 0 ? raw.slice(sep + 4) : '';
+  const bytesToUtf8 = (s: string) => Buffer.from(s, 'latin1').toString('utf8');
+  const qp = (s: string) => bytesToUtf8(s.replace(/=\r?\n/g, '').replace(/=([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))));
+  const qWord = (s: string) => qp(s.replace(/_/g, ' '));
+  const decodeWords = (s: string) => s.replace(/=\?utf-8\?([bBqQ])\?([^?]*)\?=/g, (_, enc, data) =>
+    enc.toLowerCase() === 'b' ? Buffer.from(data, 'base64').toString('utf8') : qWord(data));
+  const m = /^Subject:\s*(.*(?:\r?\n[ \t].*)*)/mi.exec(head);
+  const subject = decodeWords((m?.[1] ?? '').replace(/\r?\n[ \t]+/g, ' ').replace(/\?=\s+=\?/g, '?==?'));
+  let text = '';
+  let html = '';
+  // Thêm xuống dòng đầu để tách được cả đường biên multipart đầu tiên.
+  for (const part of ('\r\n' + body).split(/\r?\n--/).slice(1)) {
+    const at = part.indexOf('\r\n\r\n');
+    if (at < 0) continue;
+    const content = qp(part.slice(at + 4));
+    if (/Content-Type:\s*text\/html/i.test(part.slice(0, at))) html = content;
+    else if (/Content-Type:\s*text\/plain/i.test(part.slice(0, at))) text = content;
+  }
+  return { subject, text, html };
+}
+
 function mailCode(raw: string): string {
   const code = /^(\d{8})$/m.exec(raw.replace(/\r/g, ''))?.[1];
   if (!code) throw new Error('thư không có mã');
@@ -1809,8 +1834,12 @@ async function photoOrderTests(): Promise<{ owner: ApiClient; other: ApiClient }
   console.log('\nĐặt ảnh in / bản số');
   const owner = newClient();
   const other = newClient();
-  await owner.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const ownerEmail = uniqueEmail();
+  await owner.signUp(ownerEmail, 'mat-khau-du-dai-12');
   await other.signUp(uniqueEmail(), 'mat-khau-du-dai-12');
+  const smtpPort = Number(process.env.ITEST_SMTP_PORT ?? 0);
+  const mailOn = smtpPort !== 0 && (await newClient().authProviders()).email === true;
+  const box = mailOn ? await openMailbox(smtpPort) : null;
   const api = createFeaturesApi((m, p, b) => owner.request(m, p, b));
   const otherApi = createFeaturesApi((m, p, b) => other.request(m, p, b));
 
@@ -1885,7 +1914,7 @@ async function photoOrderTests(): Promise<{ owner: ApiClient; other: ApiClient }
     customer: { name: 'Cô dâu Lan', phone: '0900000001', email: 'lan@example.test', note: 'Giao trước lễ' },
     items,
   };
-  const createRes = await postJson('/orders', payload);
+  const createRes = await postJson('/orders?lang=en', payload);
   const created = await createRes.json();
   const order = created.order;
   const payment = created.payment;
@@ -1903,6 +1932,16 @@ async function photoOrderTests(): Promise<{ owner: ApiClient; other: ApiClient }
     for (let b = 0; b < 8; b++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
   }
   check('CRC16-CCITT trong VietQR khớp', String(payment?.vietQr ?? '').slice(-4) === crc.toString(16).toUpperCase().padStart(4, '0'));
+  if (box) {
+    const cust = decodeMail(await box.wait('lan@example.test', 1));
+    const studio = decodeMail(await box.wait(ownerEmail, 1));
+    check('email xác nhận đơn tiếng Anh + báo đơn mới cho studio',
+      cust.subject.includes(`Photo order ${order.code} confirmation`) && cust.text.includes(order.code) &&
+        cust.text.includes('105,000 VND') && cust.text.includes('VietQR (EMVCo):') && cust.html.includes('lang="en"') &&
+        studio.subject.includes(`Đơn ảnh mới ${order.code}`) && studio.text.includes('Cô dâu Lan') &&
+        studio.text.includes('DSC_4000.NEF'),
+      JSON.stringify({ cust: cust.subject, studio: studio.subject }));
+  }
 
   const replayRes = await postJson('/orders', payload);
   const replayed = await replayRes.json();
@@ -1925,16 +1964,27 @@ async function photoOrderTests(): Promise<{ owner: ApiClient; other: ApiClient }
   await expectError('không nhảy cóc pending→delivered',
     () => api.setPhotoOrderStatus(share.id, owned!.id, 'delivered'), 'order_state');
   const confirmed = await api.setPhotoOrderStatus(share.id, owned!.id, 'confirmed');
+  if (box) await box.wait('lan@example.test', 2);
   const confirmedAgain = await api.setPhotoOrderStatus(share.id, owned!.id, 'confirmed');
   const preparing = await api.setPhotoOrderStatus(share.id, owned!.id, 'preparing');
+  if (box) await box.wait('lan@example.test', 3);
   check('đổi trạng thái hợp lệ và idempotent',
     confirmed.status === 'confirmed' && confirmedAgain.history.length === confirmed.history.length &&
       confirmedAgain.updatedAt === confirmed.updatedAt && preparing.status === 'preparing' && preparing.history.length === 3,
     JSON.stringify([confirmed.status, confirmed.history.length, confirmedAgain.history.length, preparing.status]));
   const paid = await api.setPhotoOrderPaid(share.id, owned!.id, true);
+  if (box) await box.wait('lan@example.test', 4);
   const paidAgain = await api.setPhotoOrderPaid(share.id, owned!.id, true);
   check('xác nhận đã nhận tiền thủ công, lặp lại giữ thời điểm',
     paid.paid === true && !!paid.paidAt && paidAgain.paidAt === paid.paidAt, JSON.stringify([paid.paid, paid.paidAt, paidAgain.paidAt]));
+  if (box) {
+    await new Promise(r => setTimeout(r, 300));
+    const last = decodeMail(await box.wait('lan@example.test', 4));
+    check('đơn lặp lại không gửi trùng thư; studio chỉ nhận thư đơn mới',
+      box.count('lan@example.test') === 4 && box.count(ownerEmail) === 1 &&
+        last.subject.includes(`Đã nhận thanh toán đơn ${order.code}`),
+      JSON.stringify({ lan: box.count('lan@example.test'), studio: box.count(ownerEmail), subject: last.subject }));
+  }
 
   const zipSrc = owner.photoOrderLabZipSource(share.id, owned!.id);
   const zipRes = await fetch(zipSrc.url, { headers: zipSrc.headers });
@@ -1968,6 +2018,7 @@ async function photoOrderTests(): Promise<{ owner: ApiClient; other: ApiClient }
     `HTTP ${deadQuote.status}, ${deadCreate.status}, ${deadGet.status}`);
   // Gồm đơn gốc của TN-18 và ba đơn tạo thêm cho đối soát chuyển khoản.
   check('link thu hồi: chủ vẫn đọc được đơn đã có', (await api.listSharePhotoOrders(share.id)).length === 4);
+  box?.close();
   return { owner, other };
 }
 
@@ -2128,6 +2179,10 @@ async function photoPaymentTests(owner: ApiClient, other: ApiClient, base: strin
 async function bookingTests(owner: ApiClient) {
   console.log('\nĐặt lịch chụp & cọc VietQR');
   const api = createFeaturesApi((m, p, b) => owner.request(m, p, b));
+  const studioEmail = (await owner.me()).email;
+  const smtpPort = Number(process.env.ITEST_SMTP_PORT ?? 0);
+  const mailOn = smtpPort !== 0 && (await newClient().authProviders()).email === true;
+  const box = mailOn ? await openMailbox(smtpPort) : null;
 
   const def = await api.getBookingSettings();
   check('cấu hình đặt lịch mặc định trống', def.bankBin === '' && def.message === '', JSON.stringify(def));
@@ -2180,7 +2235,7 @@ async function bookingTests(owner: ApiClient) {
     customer: { name: 'Cô dâu Lan', phone: '0900000001', email: 'lan@example.test', note: 'Chụp buổi sáng' },
     desiredDate: desired, desiredTime: '09:30',
   };
-  const createRes = await postJson('/requests', payload);
+  const createRes = await postJson('/requests?lang=en', payload);
   const created = await createRes.json();
   const reqCode = String(created.request?.code ?? '');
   const payment = created.payment;
@@ -2198,6 +2253,16 @@ async function bookingTests(owner: ApiClient) {
     for (let b = 0; b < 8; b++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
   }
   check('CRC16-CCITT trong VietQR khớp', String(payment?.vietQr ?? '').slice(-4) === crc.toString(16).toUpperCase().padStart(4, '0'));
+  if (box) {
+    const cust = decodeMail(await box.wait('lan@example.test', 1));
+    const studio = decodeMail(await box.wait(studioEmail, 1));
+    check('email xác nhận yêu cầu đặt lịch tiếng Anh + báo studio',
+      cust.subject.includes(`Booking request ${reqCode} received`) && cust.text.includes(reqCode) &&
+        cust.text.includes('500,000 VND') && cust.text.includes('VietQR (EMVCo):') && cust.html.includes('lang="en"') &&
+        studio.subject.includes(`Yêu cầu đặt lịch mới ${reqCode}`) && studio.text.includes('Cô dâu Lan') &&
+        studio.text.includes('Cưới căn bản'),
+      JSON.stringify({ cust: cust.subject, studio: studio.subject }));
+  }
   const replayRes = await postJson('/requests', payload);
   const replayed = await replayRes.json();
   check('gửi lại cùng khoá không tạo yêu cầu mới', replayRes.status === 200 && replayed.request?.code === reqCode);
@@ -2210,6 +2275,7 @@ async function bookingTests(owner: ApiClient) {
   });
   const freeBody = await freeRes.json();
   check('gói không cọc không có VietQR', freeRes.status === 201 && !!freeBody.request?.code && !('payment' in freeBody), JSON.stringify(freeBody));
+  if (box) await box.wait(studioEmail, 2);
 
   const reqs = await api.listBookingRequests();
   const mine = reqs.find(r => r.code === reqCode);
@@ -2220,9 +2286,11 @@ async function bookingTests(owner: ApiClient) {
     JSON.stringify(reqs));
   await expectError('không nhảy cóc pending→completed', () => api.setBookingRequestStatus(mine!.id, 'completed'), 'booking_state');
   const conf = await api.setBookingRequestStatus(mine!.id, 'confirmed');
+  if (box) await box.wait('lan@example.test', 2);
   const confAgain = await api.setBookingRequestStatus(mine!.id, 'confirmed');
   check('xác nhận yêu cầu idempotent', conf.status === 'confirmed' && confAgain.history.length === conf.history.length);
   const paid = await api.setBookingRequestDeposit(mine!.id, true, 'FT-ITEST-1');
+  if (box) await box.wait('lan@example.test', 3);
   const paidAgain = await api.setBookingRequestDeposit(mine!.id, true, 'FT-ITEST-1');
   check('xác nhận cọc thủ công, giữ thời điểm',
     paid.depositPaid === true && !!paid.depositPaidAt && paid.depositReference === 'FT-ITEST-1' &&
@@ -2253,6 +2321,7 @@ async function bookingTests(owner: ApiClient) {
     allSessions.sessions.some(s => s.ID === conv.session.ID && s.ClientID === conv.client.ID));
 
   const cancelled = await api.setBookingRequestStatus(mine!.id, 'cancelled');
+  if (box) await box.wait('lan@example.test', 4);
   check('huỷ yêu cầu giữ liên kết khách/buổi',
     cancelled.status === 'cancelled' && cancelled.clientId === conv.client.ID && cancelled.sessionId === conv.session.ID);
   const stillSessions = await owner.listClientSessions(conv.client.ID);
@@ -2260,6 +2329,15 @@ async function bookingTests(owner: ApiClient) {
     stillSessions.sessions.some(s => s.ID === conv.session.ID) && (await owner.getClient(conv.client.ID)).ID === conv.client.ID);
   const guestAfterCancel = await (await fetch(`${link.url}/requests/${reqCode}`)).json();
   check('khách thấy yêu cầu đã huỷ, bỏ mã QR', guestAfterCancel.request?.status === 'cancelled' && !('payment' in guestAfterCancel));
+  if (box) {
+    await new Promise(r => setTimeout(r, 300));
+    const last = decodeMail(await box.wait('lan@example.test', 4));
+    check('yêu cầu lặp lại không gửi trùng thư; studio chỉ nhận thư yêu cầu mới',
+      box.count('lan@example.test') === 4 && box.count(studioEmail) === 2 &&
+        last.subject.includes(`Yêu cầu đặt lịch ${reqCode} đã bị huỷ`),
+      JSON.stringify({ lan: box.count('lan@example.test'), studio: box.count(studioEmail), subject: last.subject }));
+    box.close();
+  }
 
   await api.revokeBookingLink(link.id);
   const deadPage = await fetch(link.url, { headers: { Accept: 'text/html', 'Accept-Language': 'en-US' } });

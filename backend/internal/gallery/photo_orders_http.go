@@ -426,6 +426,12 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Chỉ đơn vừa tạo mới gửi thư; gửi lại cùng khoá idempotency không nhân bản email.
+	if !replayed && h.svc.notify.Enabled() {
+		n := h.orderNotice(r.Context(), o)
+		n.Lang = guestNotifyLang(r)
+		h.svc.notify.OrderCreated(n)
+	}
 	status := http.StatusCreated
 	if replayed {
 		status = http.StatusOK
@@ -510,9 +516,20 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request, uid str
 	if !ok {
 		return fmt.Errorf("%w: trạng thái đơn không hợp lệ", ErrInvalid)
 	}
-	o, err := h.d.Repo.SetPhotoOrderStatus(r.Context(), uid, r.PathValue("shareID"), r.PathValue("orderID"), to, h.svc.clock())
+	shareID, orderID := r.PathValue("shareID"), r.PathValue("orderID")
+	before, err := h.d.Repo.PhotoOrder(r.Context(), uid, shareID, orderID)
 	if err != nil {
 		return err
+	}
+	at := h.svc.clock()
+	o, err := h.d.Repo.SetPhotoOrderStatus(r.Context(), uid, shareID, orderID, to, at)
+	if err != nil {
+		return err
+	}
+	// Cùng trạng thái là idempotent: không gửi lại thư. UpdatedAt.Equal(at) loại
+	// lượt thua khi hai request song song cùng đổi một trạng thái.
+	if h.svc.notify.Enabled() && before.Status != o.Status && o.UpdatedAt.Equal(at) {
+		h.svc.notify.OrderStatusChanged(h.orderNotice(r.Context(), o))
 	}
 	respond(w, http.StatusOK, toOwnerOrderPayload(o))
 	return nil
@@ -528,9 +545,19 @@ func (h *Handler) setOrderPaid(w http.ResponseWriter, r *http.Request, uid strin
 	if req.Paid == nil {
 		return fmt.Errorf("%w: thiếu trường paid", ErrInvalid)
 	}
-	o, err := h.d.Repo.SetPhotoOrderPaid(r.Context(), uid, r.PathValue("shareID"), r.PathValue("orderID"), *req.Paid, h.svc.clock())
+	shareID, orderID := r.PathValue("shareID"), r.PathValue("orderID")
+	before, err := h.d.Repo.PhotoOrder(r.Context(), uid, shareID, orderID)
 	if err != nil {
 		return err
+	}
+	at := h.svc.clock()
+	o, err := h.d.Repo.SetPhotoOrderPaid(r.Context(), uid, shareID, orderID, *req.Paid, at)
+	if err != nil {
+		return err
+	}
+	// Chỉ báo khách khi vừa chuyển sang đã nhận tiền; bỏ xác nhận hoặc lặp lại thì im.
+	if h.svc.notify.Enabled() && *req.Paid && !before.Paid && o.Paid && o.UpdatedAt.Equal(at) {
+		h.svc.notify.OrderPaid(h.orderNotice(r.Context(), o), false)
 	}
 	respond(w, http.StatusOK, toOwnerOrderPayload(o))
 	return nil

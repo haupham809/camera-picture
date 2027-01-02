@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hauph/camera/backend/internal/notify"
 	"github.com/hauph/camera/backend/internal/protocol"
 	"github.com/hauph/camera/backend/internal/vietqr"
 )
@@ -45,6 +46,11 @@ type Deps struct {
 	// Resolve đổi actor đã đăng nhập thành chủ tài khoản studio sau khi kiểm quyền.
 	Resolve func(ctx context.Context, actorID, action string) (ownerID string, err error)
 	Log     *slog.Logger
+
+	// Notify gửi thư thông báo yêu cầu đặt lịch ở nền; nil là tắt im lặng.
+	Notify *notify.Notifier
+	// OwnerEmail trả email chủ studio để báo yêu cầu mới; rỗng hoặc không hợp lệ thì bỏ qua.
+	OwnerEmail func(ctx context.Context, ownerID string) string
 }
 
 type Handler struct {
@@ -79,7 +85,7 @@ func New(d Deps) (*Handler, error) {
 	if err := h.csrf.AddTrustedOrigin(base.Scheme + "://" + base.Host); err != nil {
 		return nil, fmt.Errorf("booking: PublicBaseURL: %w", err)
 	}
-	h.svc = &service{repo: d.Repo, now: d.Now, limit: lim}
+	h.svc = &service{repo: d.Repo, now: d.Now, limit: lim, notify: d.Notify}
 	return h, nil
 }
 
@@ -460,9 +466,20 @@ func (h *Handler) setRequestStatus(w http.ResponseWriter, r *http.Request, owner
 	if !ok {
 		return fmt.Errorf("%w: trạng thái yêu cầu không hợp lệ", ErrInvalid)
 	}
-	reqOut, err := h.d.Repo.SetRequestStatus(r.Context(), ownerID, r.PathValue("requestID"), to, h.svc.clock())
+	reqID := r.PathValue("requestID")
+	before, err := h.d.Repo.Request(r.Context(), ownerID, reqID)
 	if err != nil {
 		return err
+	}
+	at := h.svc.clock()
+	reqOut, err := h.d.Repo.SetRequestStatus(r.Context(), ownerID, reqID, to, at)
+	if err != nil {
+		return err
+	}
+	// Cùng trạng thái là idempotent: không gửi lại thư. UpdatedAt.Equal(at) loại
+	// lượt thua khi hai request song song cùng đổi một trạng thái.
+	if h.svc.notify.Enabled() && before.Status != reqOut.Status && reqOut.UpdatedAt.Equal(at) {
+		h.svc.notify.BookingStatusChanged(h.bookingNotice(r.Context(), reqOut))
 	}
 	respond(w, http.StatusOK, toOwnerRequestPayload(reqOut))
 	return nil
@@ -483,9 +500,20 @@ func (h *Handler) setRequestDeposit(w http.ResponseWriter, r *http.Request, owne
 	if err != nil {
 		return err
 	}
-	reqOut, err := h.d.Repo.SetRequestDeposit(r.Context(), ownerID, r.PathValue("requestID"), *req.Paid, ref, h.svc.clock())
+	reqID := r.PathValue("requestID")
+	before, err := h.d.Repo.Request(r.Context(), ownerID, reqID)
 	if err != nil {
 		return err
+	}
+	at := h.svc.clock()
+	reqOut, err := h.d.Repo.SetRequestDeposit(r.Context(), ownerID, reqID, *req.Paid, ref, at)
+	if err != nil {
+		return err
+	}
+	// Chỉ báo khách khi vừa chuyển sang đã nhận cọc; bỏ xác nhận, đổi mã giao dịch
+	// hoặc lặp lại thì im.
+	if h.svc.notify.Enabled() && *req.Paid && !before.DepositPaid && reqOut.DepositPaid && reqOut.UpdatedAt.Equal(at) {
+		h.svc.notify.BookingDepositPaid(h.bookingNotice(r.Context(), reqOut))
 	}
 	respond(w, http.StatusOK, toOwnerRequestPayload(reqOut))
 	return nil
@@ -601,6 +629,12 @@ func (h *Handler) createRequest(w http.ResponseWriter, r *http.Request) error {
 	pay, err := h.svc.paymentFor(r.Context(), req)
 	if err != nil {
 		return err
+	}
+	// Chỉ yêu cầu vừa tạo mới gửi thư; gửi lại cùng khoá idempotency không nhân bản email.
+	if !replayed && h.svc.notify.Enabled() {
+		n := h.bookingNotice(r.Context(), req)
+		n.Lang = guestNotifyLang(r)
+		h.svc.notify.BookingCreated(n)
 	}
 	status := http.StatusCreated
 	if replayed {

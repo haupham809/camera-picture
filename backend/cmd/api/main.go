@@ -43,6 +43,7 @@ import (
 	"github.com/hauph/camera/backend/internal/legal"
 	"github.com/hauph/camera/backend/internal/mail"
 	"github.com/hauph/camera/backend/internal/migrate"
+	"github.com/hauph/camera/backend/internal/notify"
 	"github.com/hauph/camera/backend/internal/observe"
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/provenance"
@@ -343,6 +344,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	authSvc := auth.NewService(authRepo, verifiers, time.Now)
 
 	// --- gửi email ---
+	var notifier *notify.Notifier
 	mailCfg, ok, err := mail.ConfigFromEnv(os.Getenv)
 	if err != nil {
 		return app{}, err
@@ -366,9 +368,14 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 			}
 		})
 		authSvc.SetMailer(queue)
-		log.Info("gửi email sẵn sàng", "host", mailCfg.Host)
+		if notify.EmailsEnabled(os.Getenv("NOTIFY_EMAILS")) {
+			notifier = notify.New(queue)
+			log.Info("gửi email sẵn sàng", "host", mailCfg.Host, "notifications", true)
+		} else {
+			log.Info("gửi email sẵn sàng", "host", mailCfg.Host, "notifications", false)
+		}
 	} else {
-		log.Warn("thiếu SMTP_HOST — quên mật khẩu và xác minh email bị tắt")
+		log.Warn("thiếu SMTP_HOST — quên mật khẩu, xác minh email và thông báo đơn/đặt lịch bị tắt")
 	}
 
 	// --- thanh toán ---
@@ -498,6 +505,7 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 	}
 
 	srv := api.New(mainStore, authSvc, sd, log)
+	srv.SetNotifier(notifier)
 	srv.SetPublicBaseURL(env("PUBLIC_BASE_URL", ""))
 	srv.SetPresets(presetRepo)
 	srv.SetExportRecipes(recipeRepo)

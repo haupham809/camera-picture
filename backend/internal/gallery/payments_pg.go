@@ -48,7 +48,7 @@ func (l *pgPaymentLookup) fingerprintExists(ctx context.Context, amount int64, a
 }
 
 func (l *pgPaymentLookup) orderByCode(ctx context.Context, code string) (paymentOrderInfo, bool, error) {
-	q := `SELECT o.id, o.code, o.total, o.status, o.paid
+	q := `SELECT o.id, o.code, o.share_id, o.total, o.status, o.paid
 		FROM photo_orders o JOIN gallery_shares s ON s.id = o.share_id
 		WHERE o.code = $1 AND s.owner_id = $2`
 	if l.lock {
@@ -56,7 +56,7 @@ func (l *pgPaymentLookup) orderByCode(ctx context.Context, code string) (payment
 		q += ` FOR UPDATE OF o`
 	}
 	var o paymentOrderInfo
-	if err := l.tx.QueryRow(ctx, q, code, l.ownerID).Scan(&o.OrderID, &o.Code, &o.Total, &o.Status, &o.Paid); err != nil {
+	if err := l.tx.QueryRow(ctx, q, code, l.ownerID).Scan(&o.OrderID, &o.Code, &o.ShareID, &o.Total, &o.Status, &o.Paid); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return paymentOrderInfo{}, false, nil
 		}
@@ -119,7 +119,7 @@ func (r *PGRepo) ReconcilePayments(ctx context.Context, ownerID string, source P
 				if tag.RowsAffected() == 0 {
 					// Một tiến trình khác vừa nhập cùng mã giao dịch: coi như đã nhập.
 					out.Status, out.Reason = PaymentOutcomeDuplicate, reasonAlreadyImported
-					out.OrderID, out.OrderCode, out.OrderTotal, out.Message = "", "", 0, ""
+					out.OrderID, out.OrderCode, out.ShareID, out.OrderTotal, out.Message = "", "", "", 0, ""
 					out.WouldImport = false
 					if plan.StoreStatus == PaymentMatched {
 						delete(claimed, plan.OrderID)

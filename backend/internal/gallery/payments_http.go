@@ -170,6 +170,8 @@ func (h *Handler) importPayments(w http.ResponseWriter, r *http.Request, uid str
 	}
 	if req.Apply {
 		h.auditPayment(r.Context(), "payment.import", "studio", uid)
+		// Dòng trùng/nhập lại không có Inserted nên chỉ đơn vừa tự khớp mới nhận thư.
+		h.notifyReconciledOrders(r.Context(), uid, res.Rows, true)
 	}
 	respond(w, http.StatusOK, out)
 	return nil
@@ -192,6 +194,9 @@ func (h *Handler) matchPayment(w http.ResponseWriter, r *http.Request, uid strin
 		return err
 	}
 	h.auditPayment(r.Context(), "payment.match", "payment", pay.ID)
+	if h.svc.notify.Enabled() {
+		h.svc.notify.OrderPaid(h.orderNotice(r.Context(), order), false)
+	}
 	respond(w, http.StatusOK, map[string]any{
 		"payment": toPaymentPayload(pay), "order": toOwnerOrderPayload(order),
 	})
