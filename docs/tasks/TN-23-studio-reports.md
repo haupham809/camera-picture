@@ -59,6 +59,28 @@ nhiêu, gói/cỡ in nào bán chạy. Báo cáo doanh thu giúp chủ studio qu
 
 <!-- Người làm ghi: quyết định, phần chưa kiểm chứng, việc còn lại. Mới nhất ở trên. -->
 
+### 2027-01-02 — gộp origin/develop (TN-24 email thông báo)
+
+- Gộp `origin/develop` (`4c1ae92`, PR #59 `photo_notifications`: gói `internal/notify`,
+  email thông báo đơn ảnh/đặt lịch, `NOTIFY_EMAILS`) để PR #61 hết xung đột. Giữ cả hai phía:
+  `README.md` có cả dòng `docs/notifications.md` lẫn `docs/studio-reports.md` và cả hai bullet
+  tính năng; `preview/itest.ts` giữ `box?.close()` của TN-24 trước `return { owner, other }` của
+  báo cáo. Các file dùng chung khác tự gộp đúng: `api.go`/`features.go`/`main.go` có cả
+  `SetNotifier` lẫn `SetReports`; `App.tsx`/`StorageScreen.tsx`/`client.ts`/`deviceExport.ts`/
+  `features/api.ts`/`i18n/{vi,en}.ts` đủ cả hai tính năng; `preview/package.json` giữ đủ script cũ
+  + `studio-reports-test.ts` cuối chuỗi. Không migration mới của báo cáo.
+- Đã chạy lại trên cây đã gộp:
+  - `bash .claude/skills/camera-code-check/scripts/check.sh --full` → **ĐẠT**.
+  - Go: `TEST_DATABASE_URL=…cam_38 TEST_MINIO_ENDPOINT=127.0.0.1:9110 go test -p 2 -count=1 -race
+    -timeout 20m -v ./...` → **49 package `ok`, 0 FAIL, 0 SKIP, 0 DATA RACE**, exit 0
+    (`r3/t38/test-merged.log`; thêm 1 package `internal/notify` của TN-24).
+  - `mobile npx tsc --noEmit` sạch; `preview npm test` đạt toàn bộ (gồm `studio-reports-test.ts`
+    101 đạt), `npm run typecheck` sạch, `npx vite build` OK rồi xoá `preview/dist`.
+  - Build `backend/cmd/api`, server sạch cổng 8478 (DB `cam_38`, MinIO 9110, bucket `cam-38`,
+    `RECEIPT_KEY` + `PAYMENT_WEBHOOK_KEY` giả), `ITEST_STRICT=1` → **539 đạt, 0 hỏng, 0 bỏ qua**
+    (`r3/t38/itest-merged.log`); phần kiểm email thông báo của TN-24 trong itest chỉ chạy khi có
+    `ITEST_SMTP_PORT` (không đặt ở lượt này, không tính là bỏ qua). Server đã tắt theo pid.
+
 ### 2027-01-02
 
 - PR [#61](https://github.com/haupham809/camera-picture/pull/61) vào `develop`; 7 commit trên
