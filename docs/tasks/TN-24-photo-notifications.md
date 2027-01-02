@@ -7,7 +7,7 @@
 | Đợt | 8 — thương mại hoá |
 | Migration được cấp | — |
 | Vùng file chính | backend/internal/mail (mẫu thư), gallery (đơn ảnh), booking, api, preview/itest |
-| Pull request | — |
+| Pull request | [#59](https://github.com/haupham809/camera-picture/pull/59) |
 
 ## Vì sao
 
