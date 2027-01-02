@@ -47,6 +47,7 @@ import (
 	"github.com/hauph/camera/backend/internal/preset"
 	"github.com/hauph/camera/backend/internal/provenance"
 	"github.com/hauph/camera/backend/internal/recipe"
+	"github.com/hauph/camera/backend/internal/reports"
 	"github.com/hauph/camera/backend/internal/secrets"
 	"github.com/hauph/camera/backend/internal/storage"
 	"github.com/hauph/camera/backend/internal/storage/gdrive"
@@ -596,6 +597,14 @@ func wire(ctx context.Context, log *slog.Logger, metrics *observe.Metrics) (app,
 			Now:           time.Now,
 			ClientIP:      fromHeader,
 		}); err != nil {
+			return a, err
+		}
+	}
+
+	// --- báo cáo doanh thu & kinh doanh (chỉ cần Postgres; số liệu từ đơn ảnh,
+	// đối soát và đặt lịch) ---
+	if pool != nil {
+		if err := srv.SetReports(reports.NewPGRepo(pool)); err != nil {
 			return a, err
 		}
 	}
