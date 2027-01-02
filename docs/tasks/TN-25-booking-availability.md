@@ -7,7 +7,7 @@
 | Đợt | 8 — thương mại hoá |
 | Migration được cấp | `0053_booking_availability.sql` |
 | Vùng file chính | backend/internal/booking (Go + web), store/pg + memory, api, mobile BookingSection, preview tests |
-| Pull request | — |
+| Pull request | [#60](https://github.com/haupham809/camera-picture/pull/60) |
 
 ## Vì sao
 
