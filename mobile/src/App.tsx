@@ -65,6 +65,8 @@ import type { PhotoOrderSettingsActions } from './screens/PhotoOrderSettingsSect
 import { BookingController, IDLE_BOOKING } from './state/booking';
 import type { BookingActions } from './screens/BookingSection';
 import type { PhotoPaymentsSectionActions } from './screens/PhotoPaymentsSection';
+import type { StudioReportsActions } from './screens/StudioReportsSection';
+import { IDLE_STUDIO_REPORTS, StudioReportController } from './state/studioReports';
 import { createFeaturesApi } from './features/api';
 import { previewFiles } from './platform/previewFiles';
 import { platformQueueStorage } from './platform/queueStorage';
@@ -291,6 +293,11 @@ function Shell({
     awaitingOrders: () => orderSettingsApi.listPhotoPaymentOrders(),
   }), [orderSettingsApi]);
   const photoPaymentsState = useObservable(photoPayments, IDLE_PHOTO_PAYMENTS);
+  const studioReports = useMemo(() => new StudioReportController({
+    load: ({ ownerId, from, to, groupBy }) =>
+      orderSettingsApi.getStudioReport(ownerId, { from, to, groupBy }),
+  }), [orderSettingsApi]);
+  const studioReportsState = useObservable(studioReports, IDLE_STUDIO_REPORTS);
   const [pendingInvite, setPendingInvite] = useState<string | null>(null);
   useEffect(() => {
     studio.reset();
@@ -298,7 +305,8 @@ function Shell({
     photoOrderSettings.reset();
     bookingController.reset();
     photoPayments.reset();
-  }, [studio, albumBranding, photoOrderSettings, bookingController, photoPayments, user?.id]);
+    studioReports.reset();
+  }, [studio, albumBranding, photoOrderSettings, bookingController, photoPayments, studioReports, user?.id]);
   useEffect(() => {
     // Cần vai trò studio khi vào danh sách/buổi chụp để giao diện không mời
     // thành viên chỉ xem bấm các thao tác ghi.
@@ -318,6 +326,12 @@ function Shell({
       void photoPayments.reload();
     }
   }, [bookingController, photoPayments, user, route.name]);
+  useEffect(() => {
+    // Báo cáo doanh thu chỉ dành cho chủ studio; studioState tải xong mới biết vai trò.
+    if (user && route.name === 'storage' && studioState.role === 'owner' && studioState.ownerId) {
+      void studioReports.open(studioState.ownerId);
+    }
+  }, [studioReports, studioState.role, studioState.ownerId, user, route.name]);
 
   const enter = useCallback((next: User) => {
     setUser(next);
@@ -916,6 +930,35 @@ function Shell({
     onLoadAwaitingOrders: () => void photoPayments.loadAwaitingOrders(),
     onMatch: (paymentId, orderId) => void photoPayments.matchPayment(paymentId, orderId),
   };
+
+  const studioReportsActions: StudioReportsActions | undefined =
+    studioState.role === 'owner' && studioState.ownerId
+      ? {
+          ownerId: studioReportsState.ownerId,
+          rangeKind: studioReportsState.rangeKind,
+          from: studioReportsState.from,
+          to: studioReportsState.to,
+          groupBy: studioReportsState.groupBy,
+          customFrom: studioReportsState.customFrom,
+          customTo: studioReportsState.customTo,
+          loading: studioReportsState.loading,
+          loaded: studioReportsState.loaded,
+          report: studioReportsState.report,
+          error: studioReportsState.error,
+          onSelectRange: kind => void studioReports.selectRange(kind),
+          onSetCustomFrom: value => studioReports.setCustomFrom(value),
+          onSetCustomTo: value => studioReports.setCustomTo(value),
+          onApplyCustom: () => void studioReports.applyCustom(),
+          onReload: () => void studioReports.reload(),
+          onDownloadCsv: deviceExporter
+            ? async () => {
+                const cur = studioReportsState;
+                if (!cur.ownerId) return;
+                await deviceExporter.saveStudioReportCsv(cur.ownerId, cur.from, cur.to, cur.groupBy);
+              }
+            : undefined,
+        }
+      : undefined;
 
   const studioActions: StudioActions = {
     ownerId: studioState.ownerId,
@@ -1574,6 +1617,7 @@ function Shell({
             photoOrders={photoOrderSettingsActions}
             booking={bookingActions}
             photoPayments={photoPaymentsActions}
+            reports={studioReportsActions}
             audit={{
               events: auditLog.events,
               loading: auditLog.loading,

@@ -446,6 +446,132 @@ export interface BookingConvertResult {
   created: boolean;
 }
 
+// --- báo cáo doanh thu & kinh doanh studio (TN-23) ---
+
+export type StudioReportGroupBy = 'day' | 'month';
+
+export interface StudioReportSummary {
+  revenueReceived: number;
+  revenueOrders: number;
+  newOrders: number;
+  newOrderValue: number;
+  avgOrderValue: number;
+  unpaidOrders: number;
+  unpaidNotPaid: number;
+  unpaidPartial: number;
+  amountDue: number;
+  depositsCount: number;
+  depositsReceived: number;
+  bookingExpectedRemaining: number;
+  bookingRequests: number;
+}
+
+export interface StudioReportBucket {
+  bucket: string;
+  revenue: number;
+  revenueOrders: number;
+  newOrders: number;
+  newOrderValue: number;
+  deposits: number;
+  depositCount: number;
+}
+
+export interface StudioReportBookings {
+  byStatus: { pending: number; confirmed: number; completed: number; cancelled: number; total: number };
+  deposits: { count: number; amount: number };
+  expectedRemaining: number;
+}
+
+export interface StudioReportSizeRow {
+  key: string;
+  label: string;
+  widthMm: number;
+  heightMm: number;
+  quantity: number;
+  amount: number;
+}
+
+export interface StudioReportServiceRow {
+  kind: string;
+  quantity: number;
+  amount: number;
+}
+
+export interface StudioReportPackageRow {
+  name: string;
+  requests: number;
+  value: number;
+}
+
+/** Báo cáo tổng hợp — không chứa tên/email/SĐT khách. Mọi mốc theo UTC. */
+export interface StudioReport {
+  from: string;
+  to: string;
+  groupBy: StudioReportGroupBy;
+  timezone: string;
+  currency: string;
+  generatedAt: string;
+  summary: StudioReportSummary;
+  series: StudioReportBucket[];
+  bookings: StudioReportBookings;
+  bySize: StudioReportSizeRow[];
+  byService: StudioReportServiceRow[];
+  byPackage: StudioReportPackageRow[];
+}
+
+const num = (v: unknown): number => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+/** Chuẩn hoá phản hồi report (Go trả slice rỗng thành `null`). */
+export function normalizeStudioReport(
+  res: Partial<StudioReport> | null | undefined,
+  groupBy: StudioReportGroupBy,
+): StudioReport {
+  const s = res?.summary ?? ({} as Partial<StudioReportSummary>);
+  const b = res?.bookings;
+  const st = b?.byStatus;
+  const sum = (list: Partial<StudioReportBucket>[] | null | undefined): StudioReportBucket[] =>
+    (list ?? []).map(x => ({
+      bucket: String(x.bucket ?? ''),
+      revenue: num(x.revenue), revenueOrders: num(x.revenueOrders),
+      newOrders: num(x.newOrders), newOrderValue: num(x.newOrderValue),
+      deposits: num(x.deposits), depositCount: num(x.depositCount),
+    }));
+  return {
+    from: String(res?.from ?? ''),
+    to: String(res?.to ?? ''),
+    groupBy: res?.groupBy === 'month' ? 'month' : groupBy,
+    timezone: String(res?.timezone ?? 'UTC'),
+    currency: String(res?.currency ?? 'VND'),
+    generatedAt: String(res?.generatedAt ?? ''),
+    summary: {
+      revenueReceived: num(s.revenueReceived), revenueOrders: num(s.revenueOrders),
+      newOrders: num(s.newOrders), newOrderValue: num(s.newOrderValue), avgOrderValue: num(s.avgOrderValue),
+      unpaidOrders: num(s.unpaidOrders), unpaidNotPaid: num(s.unpaidNotPaid), unpaidPartial: num(s.unpaidPartial),
+      amountDue: num(s.amountDue), depositsCount: num(s.depositsCount), depositsReceived: num(s.depositsReceived),
+      bookingExpectedRemaining: num(s.bookingExpectedRemaining), bookingRequests: num(s.bookingRequests),
+    },
+    series: sum(res?.series),
+    bookings: {
+      byStatus: {
+        pending: num(st?.pending), confirmed: num(st?.confirmed), completed: num(st?.completed),
+        cancelled: num(st?.cancelled), total: num(st?.total),
+      },
+      deposits: { count: num(b?.deposits?.count), amount: num(b?.deposits?.amount) },
+      expectedRemaining: num(b?.expectedRemaining),
+    },
+    bySize: (res?.bySize ?? []).map(x => ({
+      key: String(x.key ?? ''), label: String(x.label ?? ''),
+      widthMm: num(x.widthMm), heightMm: num(x.heightMm), quantity: num(x.quantity), amount: num(x.amount),
+    })),
+    byService: (res?.byService ?? []).map(x => ({
+      kind: String(x.kind ?? ''), quantity: num(x.quantity), amount: num(x.amount),
+    })),
+    byPackage: (res?.byPackage ?? []).map(x => ({
+      name: String(x.name ?? ''), requests: num(x.requests), value: num(x.value),
+    })),
+  };
+}
+
 // --- đối soát chuyển khoản (TN-20) ---
 
 export type PaymentSource = 'csv' | 'webhook';
@@ -971,5 +1097,18 @@ export function createFeaturesApi(request: FeatureRequest) {
     /** Tạo khách + buổi chụp từ yêu cầu; gọi lại trả nguyên bản cũ (created=false). */
     convertBookingRequest: (id: string) =>
       request<BookingConvertResult>('POST', `/v1/booking/requests/${seg(id)}/convert`),
+
+    /** Báo cáo doanh thu của studio (chỉ chủ studio; `studioId` = studioOwnerId). */
+    getStudioReport: async (
+      studioId: string,
+      filter: { from?: string; to?: string; groupBy?: StudioReportGroupBy } = {},
+    ): Promise<StudioReport> => {
+      const q = Object.entries(compact(filter)).map(([k, v]) => `${k}=${seg(String(v))}`);
+      const res = await request<Partial<StudioReport> | null>(
+        'GET',
+        `/v1/studios/${seg(studioId)}/reports${q.length ? '?' + q.join('&') : ''}`,
+      );
+      return normalizeStudioReport(res, filter.groupBy ?? 'day');
+    },
   };
 }
