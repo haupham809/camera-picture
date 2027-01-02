@@ -72,6 +72,10 @@ export function errorText(e: unknown, context: Context = 'general'): string {
       return t('this_item_no_longer_exists');
     case 'booking_state':
       return t('booking_state_invalid');
+    case 'slot_full':
+      return t('booking_slot_full');
+    case 'slot_unavailable':
+      return t('booking_slot_unavailable');
     case 'forbidden':
       return t('your_studio_role_is_not_sufficient_for_this_acti');
     case 'invalid_input':

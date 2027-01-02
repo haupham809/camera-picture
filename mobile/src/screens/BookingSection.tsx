@@ -2,6 +2,8 @@ import { t, type MessageKey } from '../i18n';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type {
+  BookingAvailability,
+  BookingAvailabilityInput,
   BookingLink,
   BookingPackage,
   BookingPackageInput,
@@ -12,12 +14,15 @@ import type {
 } from '../features/api';
 import {
   bookingCustomerLine,
+  bookingHoldLine,
   bookingPackageSummary,
   bookingRequestWhen,
   bookingStatusKey,
   bookingActionKey,
+  bookingWeekdayKey,
   nextBookingStatuses,
   formatBookingVnd,
+  toBookingAvailabilityInput,
 } from '../state/booking';
 import { Button, Card, Field, Input, Notice, SectionLabel } from '../ui/components';
 import { ToggleRow } from '../features/widgets';
@@ -29,6 +34,10 @@ export interface BookingActions {
   settingsLoading: boolean;
   settingsLoaded: boolean;
   settingsSaving: boolean;
+  availability: BookingAvailability;
+  availabilityLoading: boolean;
+  availabilityLoaded: boolean;
+  availabilitySaving: boolean;
   packages: readonly BookingPackage[];
   packagesLoading: boolean;
   packagesLoaded: boolean;
@@ -42,6 +51,7 @@ export interface BookingActions {
   error: string | null;
   onReload: () => void;
   saveSettings: (input: BookingSettingsInput) => Promise<void>;
+  saveAvailability: (input: BookingAvailabilityInput) => Promise<void>;
   savePackage: (input: BookingPackageInput, id?: string) => Promise<void>;
   removePackage: (id: string) => Promise<void>;
   createLink: (title: string, days: number) => Promise<void>;
@@ -113,6 +123,10 @@ export function BookingSection({ booking }: { booking: BookingActions }) {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsSaved, setSettingsSaved] = useState(false);
 
+  const [avail, setAvail] = useState<BookingAvailabilityInput>(() => toBookingAvailabilityInput(booking.availability));
+  const [availError, setAvailError] = useState<string | null>(null);
+  const [availSaved, setAvailSaved] = useState(false);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [draft, setDraft] = useState<PackageDraft>(EMPTY_DRAFT);
@@ -133,6 +147,63 @@ export function BookingSection({ booking }: { booking: BookingActions }) {
       message: booking.settings.message,
     });
   }, [booking.settings]);
+
+  useEffect(() => {
+    setAvail(toBookingAvailabilityInput(booking.availability));
+  }, [booking.availability]);
+
+  const patchAvail = (p: Partial<BookingAvailabilityInput>) => {
+    setAvailSaved(false);
+    setAvailError(null);
+    setAvail(a => ({ ...a, ...p }));
+  };
+  const patchWorkingHour = (idx: number, p: Partial<BookingAvailabilityInput['workingHours'][number]>) => {
+    setAvailSaved(false);
+    setAvailError(null);
+    setAvail(a => ({ ...a, workingHours: a.workingHours.map((w, i) => (i === idx ? { ...w, ...p } : w)) }));
+  };
+  const addWorkingHour = (weekday: number) => {
+    setAvailSaved(false);
+    setAvailError(null);
+    setAvail(a => ({ ...a, workingHours: [...a.workingHours, { weekday, startTime: '09:00', endTime: '17:00' }] }));
+  };
+  const removeWorkingHour = (idx: number) => {
+    setAvailSaved(false);
+    setAvailError(null);
+    setAvail(a => ({ ...a, workingHours: a.workingHours.filter((_, i) => i !== idx) }));
+  };
+  const patchBlackout = (idx: number, p: Partial<BookingAvailabilityInput['blackouts'][number]>) => {
+    setAvailSaved(false);
+    setAvailError(null);
+    setAvail(a => ({ ...a, blackouts: a.blackouts.map((b, i) => (i === idx ? { ...b, ...p } : b)) }));
+  };
+  const addBlackout = () => {
+    setAvailSaved(false);
+    setAvailError(null);
+    setAvail(a => ({ ...a, blackouts: [...a.blackouts, { date: '', startTime: '', endTime: '', reason: '' }] }));
+  };
+  const removeBlackout = (idx: number) => {
+    setAvailSaved(false);
+    setAvailError(null);
+    setAvail(a => ({ ...a, blackouts: a.blackouts.filter((_, i) => i !== idx) }));
+  };
+
+  const submitAvailability = async () => {
+    setAvailError(null);
+    try {
+      const trimmed: BookingAvailabilityInput = {
+        ...avail,
+        workingHours: avail.workingHours.map(w => ({ weekday: w.weekday, startTime: w.startTime.trim(), endTime: w.endTime.trim() })),
+        blackouts: avail.blackouts.map(b => ({
+          date: b.date.trim(), startTime: b.startTime.trim(), endTime: b.endTime.trim(), reason: b.reason.trim(),
+        })),
+      };
+      await booking.saveAvailability(trimmed);
+      setAvailSaved(true);
+    } catch (e) {
+      setAvailError(formErrorText(e));
+    }
+  };
 
   const patchSettings = (p: Partial<BookingSettingsInput>) => {
     setSettingsSaved(false);
@@ -243,6 +314,105 @@ export function BookingSection({ booking }: { booking: BookingActions }) {
             onPress={() => void submitSettings()}
           />
 
+          {/* ---- Lịch làm việc, khung giờ & ngày nghỉ ---- */}
+          <SectionLabel>{t('booking_availability_title')}</SectionLabel>
+          <Notice tone="info">{t('booking_availability_hint')}</Notice>
+          <ToggleRow
+            label={t('booking_availability_slots_enabled')}
+            value={avail.slotsEnabled}
+            onChange={v => patchAvail({ slotsEnabled: v })}
+          />
+          <Field label={t('booking_availability_timezone')} hint={t('booking_availability_timezone_hint')}>
+            <Input value={avail.timezone} onChangeText={v => patchAvail({ timezone: v })} maxLength={64} autoCapitalize="none" />
+          </Field>
+          <Field label={t('booking_availability_step')} hint={t('booking_availability_step_hint')}>
+            <Input
+              value={Number.isFinite(avail.stepMinutes) ? String(avail.stepMinutes) : ''}
+              onChangeText={v => patchAvail({ stepMinutes: intOrNaN(v) })}
+              inputMode="numeric" maxLength={3}
+            />
+          </Field>
+          <Field label={t('booking_availability_capacity')}>
+            <Input
+              value={Number.isFinite(avail.capacity) ? String(avail.capacity) : ''}
+              onChangeText={v => patchAvail({ capacity: intOrNaN(v) })}
+              inputMode="numeric" maxLength={2}
+            />
+          </Field>
+          <Field label={t('booking_availability_hold_hours')}>
+            <Input
+              value={Number.isFinite(avail.holdHours) ? String(avail.holdHours) : ''}
+              onChangeText={v => patchAvail({ holdHours: intOrNaN(v) })}
+              inputMode="numeric" maxLength={3}
+            />
+          </Field>
+          <Field label={t('booking_availability_days_ahead')}>
+            <Input
+              value={Number.isFinite(avail.daysAhead) ? String(avail.daysAhead) : ''}
+              onChangeText={v => patchAvail({ daysAhead: intOrNaN(v) })}
+              inputMode="numeric" maxLength={2}
+            />
+          </Field>
+
+          <Text style={s.sub}>{t('booking_availability_hours_title')}</Text>
+          {avail.workingHours.length === 0 ? <Text style={s.caption}>{t('booking_availability_hours_empty')}</Text> : null}
+          {avail.workingHours.map((wh, idx) => (
+            <View key={`wh-${idx}`} style={s.box}>
+              <Text style={s.title}>{t(bookingWeekdayKey(wh.weekday))}</Text>
+              <View style={s.row}>
+                <Field label={t('booking_availability_from')}>
+                  <Input value={wh.startTime} onChangeText={v => patchWorkingHour(idx, { startTime: v })} maxLength={5} />
+                </Field>
+                <Field label={t('booking_availability_to')}>
+                  <Input value={wh.endTime} onChangeText={v => patchWorkingHour(idx, { endTime: v })} maxLength={5} />
+                </Field>
+              </View>
+              <Button label={t('booking_availability_remove')} variant="ghost" disabled={busy} onPress={() => removeWorkingHour(idx)} />
+            </View>
+          ))}
+          <View style={s.row}>
+            {[1, 2, 3, 4, 5, 6, 7].map(day => (
+              <Button
+                key={`add-wh-${day}`}
+                label={t('booking_availability_add_hours', { p0: t(bookingWeekdayKey(day)) })}
+                variant="secondary"
+                disabled={busy}
+                onPress={() => addWorkingHour(day)}
+              />
+            ))}
+          </View>
+
+          <Text style={s.sub}>{t('booking_availability_blackouts_title')}</Text>
+          {avail.blackouts.length === 0 ? <Text style={s.caption}>{t('booking_availability_blackouts_empty')}</Text> : null}
+          {avail.blackouts.map((b, idx) => (
+            <View key={`bo-${idx}`} style={s.box}>
+              <Field label={t('booking_availability_blackout_date')}>
+                <Input value={b.date} onChangeText={v => patchBlackout(idx, { date: v })} maxLength={10} placeholder="YYYY-MM-DD" />
+              </Field>
+              <View style={s.row}>
+                <Field label={t('booking_availability_blackout_from')}>
+                  <Input value={b.startTime} onChangeText={v => patchBlackout(idx, { startTime: v })} maxLength={5} />
+                </Field>
+                <Field label={t('booking_availability_blackout_to')}>
+                  <Input value={b.endTime} onChangeText={v => patchBlackout(idx, { endTime: v })} maxLength={5} />
+                </Field>
+              </View>
+              <Field label={t('booking_availability_blackout_reason')}>
+                <Input value={b.reason} onChangeText={v => patchBlackout(idx, { reason: v })} maxLength={120} />
+              </Field>
+              <Button label={t('booking_availability_remove')} variant="ghost" disabled={busy} onPress={() => removeBlackout(idx)} />
+            </View>
+          ))}
+          <Button label={t('booking_availability_blackout_add')} variant="secondary" disabled={busy} onPress={addBlackout} />
+          {availError ? <Notice tone="danger">{availError}</Notice> : null}
+          {availSaved ? <Notice tone="info">{t('booking_availability_saved')}</Notice> : null}
+          <Button
+            label={t('booking_availability_save')}
+            loading={booking.availabilitySaving}
+            disabled={busy}
+            onPress={() => void submitAvailability()}
+          />
+
           {/* ---- Gói dịch vụ ---- */}
           <SectionLabel>{t('booking_packages_title')}</SectionLabel>
           {booking.packages.length === 0 ? <Text style={s.caption}>{t('booking_no_packages')}</Text> : null}
@@ -341,11 +511,13 @@ export function BookingSection({ booking }: { booking: BookingActions }) {
           {booking.requests.length === 0 ? <Text style={s.caption}>{t('booking_requests_empty')}</Text> : null}
           {booking.requests.map(req => {
             const actions = nextBookingStatuses(req.status);
+            const holdLine = bookingHoldLine(req);
             return (
               <View key={req.id} style={s.box}>
                 <Text style={s.title}>{req.code} · {t(bookingStatusKey(req.status))}</Text>
                 <Text style={s.sub}>{bookingCustomerLine(req)}</Text>
                 <Text style={s.sub}>{req.packageName} · {bookingRequestWhen(req)}</Text>
+                {holdLine ? <Text style={s.sub}>{holdLine}</Text> : null}
                 <Text style={s.sub}>
                   {t('booking_vnd', { p0: formatBookingVnd(req.price) })} · {t('booking_package_deposit')}: {t('booking_vnd', { p0: formatBookingVnd(req.deposit) })}
                 </Text>

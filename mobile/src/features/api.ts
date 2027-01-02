@@ -374,6 +374,53 @@ export interface BookingSettings {
 
 export type BookingSettingsInput = Omit<BookingSettings, 'updatedAt'>;
 
+export interface BookingWorkingHourInput {
+  /** ISO: 1 = thứ Hai … 7 = Chủ nhật. */
+  weekday: number;
+  startTime: string;
+  endTime: string;
+}
+
+export interface BookingBlackoutInput {
+  date: string;
+  startTime: string;
+  endTime: string;
+  reason: string;
+}
+
+export interface BookingWorkingHour extends BookingWorkingHourInput {
+  id?: string;
+}
+
+export interface BookingBlackout extends BookingBlackoutInput {
+  id?: string;
+}
+
+/** Cấu hình lịch làm việc + khung giờ của studio (TN-25). */
+export interface BookingAvailability {
+  timezone: string;
+  stepMinutes: number;
+  capacity: number;
+  holdHours: number;
+  daysAhead: number;
+  /** true: link của studio dùng chế độ chọn khung; false: chế độ tự do như TN-22. */
+  slotsEnabled: boolean;
+  workingHours: BookingWorkingHour[];
+  blackouts: BookingBlackout[];
+  updatedAt?: string;
+}
+
+export interface BookingAvailabilityInput {
+  timezone: string;
+  stepMinutes: number;
+  capacity: number;
+  holdHours: number;
+  daysAhead: number;
+  slotsEnabled: boolean;
+  workingHours: BookingWorkingHourInput[];
+  blackouts: BookingBlackoutInput[];
+}
+
 export interface BookingPackage {
   id: string;
   name: string;
@@ -427,6 +474,13 @@ export interface BookingRequest {
   customer: { name: string; phone?: string; email?: string; note?: string };
   desiredDate: string;
   desiredTime?: string;
+  /** Khung giờ đã chọn (chế độ slots); vắng mặt với yêu cầu tự do. */
+  slotStart?: string;
+  slotEnd?: string;
+  slotTimezone?: string;
+  holdExpiresAt?: string;
+  holdExpiresLocal?: string;
+  holdState?: 'held' | 'expired' | 'confirmed' | 'released';
   status: BookingRequestStatus;
   depositPaid: boolean;
   depositPaidAt?: string;
@@ -917,6 +971,29 @@ export function createFeaturesApi(request: FeatureRequest) {
 
     putBookingSettings: (input: BookingSettingsInput) =>
       request<BookingSettings>('PUT', '/v1/me/booking/settings', input),
+
+    getBookingAvailability: async (): Promise<BookingAvailability> => {
+      const res = await request<Partial<BookingAvailability> | null>('GET', '/v1/me/booking/availability');
+      return {
+        timezone: String(res?.timezone ?? 'Asia/Ho_Chi_Minh'),
+        stepMinutes: Number(res?.stepMinutes ?? 60),
+        capacity: Number(res?.capacity ?? 1),
+        holdHours: Number(res?.holdHours ?? 24),
+        daysAhead: Number(res?.daysAhead ?? 14),
+        slotsEnabled: !!res?.slotsEnabled,
+        workingHours: (res?.workingHours ?? []).map(w => ({
+          id: w.id, weekday: Number(w.weekday), startTime: String(w.startTime ?? ''), endTime: String(w.endTime ?? ''),
+        })),
+        blackouts: (res?.blackouts ?? []).map(b => ({
+          id: b.id, date: String(b.date ?? ''), startTime: String(b.startTime ?? ''),
+          endTime: String(b.endTime ?? ''), reason: String(b.reason ?? ''),
+        })),
+        updatedAt: res?.updatedAt,
+      };
+    },
+
+    putBookingAvailability: (input: BookingAvailabilityInput) =>
+      request<BookingAvailability>('PUT', '/v1/me/booking/availability', input),
 
     listBookingPackages: async (): Promise<BookingPackage[]> => {
       const res = await request<{ packages?: BookingPackage[] | null }>('GET', '/v1/booking/packages');

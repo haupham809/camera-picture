@@ -848,6 +848,10 @@ function Shell({
     settingsLoading: bookingState.settingsLoading,
     settingsLoaded: bookingState.settingsLoaded,
     settingsSaving: bookingState.settingsSaving,
+    availability: bookingState.availability,
+    availabilityLoading: bookingState.availabilityLoading,
+    availabilityLoaded: bookingState.availabilityLoaded,
+    availabilitySaving: bookingState.availabilitySaving,
     packages: bookingState.packages,
     packagesLoading: bookingState.packagesLoading,
     packagesLoaded: bookingState.packagesLoaded,
@@ -862,6 +866,9 @@ function Shell({
     onReload: () => void bookingController.reload(),
     saveSettings: async input => {
       await bookingController.saveSettings(input);
+    },
+    saveAvailability: async input => {
+      await bookingController.saveAvailability(input);
     },
     savePackage: async (input, id) => {
       await bookingController.savePackage(input, id);
